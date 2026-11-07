@@ -1,0 +1,30 @@
+[Unit]
+Description=Proxypanel: Anmeldedienst der Zugriffslisten
+After=network.target
+
+[Service]
+Type=simple
+User=proxypanel
+Group=proxypanel
+ExecStart=/usr/local/bin/proxypanel auth
+Restart=always
+RestartSec=1
+UMask=0077
+Environment=GOMEMLIMIT=64MiB
+MemoryMax=128M
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=/var/lib/proxypanel/auth
+# Er braucht nur Loopback, ins Netz kann er auch bei einer Lücke nicht.
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+# Gebaute Programme
+/proxypanel
+*.test
+
+# Laufzeitdaten und Geheimnisse gehören nie ins Repo
+*.db
+*.db-*
+*.sqlite*
+*.pem
+*.key
+*.crt
+*.mmdb
+.env
+.env.*

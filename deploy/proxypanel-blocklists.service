@@ -1,0 +1,10 @@
+[Unit]
+Description=Proxypanel: Blocklisten laden
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/proxypanel agent blocklists
+# Scheitert das Laden am Speicher, bleibt das bisherige Regelwerk aktiv.
+MemoryMax=200M
+Nice=10

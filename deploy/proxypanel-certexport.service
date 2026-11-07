@@ -1,0 +1,30 @@
+[Unit]
+Description=Proxypanel: Zertifikate für andere Anwendungen bereitstellen
+After=caddy.service
+
+[Service]
+Type=simple
+# Nur dieser Benutzer darf Caddys Zertifikate lesen. Das Panel darf es bewusst nicht direkt.
+User=caddy
+Group=caddy
+ExecStart=/usr/local/bin/proxypanel certexport
+Restart=always
+RestartSec=5
+UMask=0027
+Environment=GOMEMLIMIT=32MiB
+MemoryMax=64M
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+# Er braucht kein Netz, Schlüssel können also nicht abfließen.
+PrivateNetwork=true
+ReadWritePaths=/var/lib/proxypanel/acme-export
+ReadOnlyPaths=/var/lib/caddy /var/lib/proxypanel/caddy
+
+[Install]
+WantedBy=multi-user.target

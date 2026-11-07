@@ -1,0 +1,486 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	vulnInterval      = 24 * time.Hour
+	vulnStartDelay    = 30 * time.Second
+	agentStaleRunning = agentTimeout + 5*time.Minute
+)
+
+// deps.txt schreibt der Bau mit "go list -deps": alle wirklich eingebundenen Pakete.
+//
+//go:embed deps.txt
+var usedPackages string
+
+// affectsUsedPackages prüft, ob eine Schwachstelle ein genutztes Paket betrifft. Ohne genaue
+// Angabe in der Datenbank zählt sie im Zweifel als betroffen.
+func affectsUsedPackages(imports []string, used map[string]bool) bool {
+	if len(imports) == 0 || len(used) == 0 {
+		return true
+	}
+	for _, p := range imports {
+		if used[p] {
+			return true
+		}
+	}
+	return false
+}
+
+func usedPackageSet() map[string]bool {
+	used := map[string]bool{}
+	for _, line := range strings.Fields(usedPackages) {
+		used[line] = true
+	}
+	return used
+}
+
+// vulnImports fragt die betroffenen Pakete einer Schwachstelle ab.
+func (a *App) vulnImports(ctx context.Context, id string) []string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.osvAPI+"/v1/vulns/"+url.PathEscape(id), nil)
+	if err != nil {
+		return nil
+	}
+	client := &http.Client{Timeout: 20 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	var doc struct {
+		Affected []struct {
+			EcosystemSpecific struct {
+				Imports []struct {
+					Path string `json:"path"`
+				} `json:"imports"`
+			} `json:"ecosystem_specific"`
+		} `json:"affected"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&doc) != nil {
+		return nil
+	}
+	paths := []string{}
+	for _, af := range doc.Affected {
+		for _, i := range af.EcosystemSpecific.Imports {
+			paths = append(paths, i.Path)
+		}
+	}
+	return paths
+}
+
+type ModuleVersion struct {
+	Path    string `json:"path"`
+	Version string `json:"version"`
+}
+
+type Vuln struct {
+	Module  string `json:"module"`
+	Version string `json:"version"`
+	ID      string `json:"id"`
+}
+
+type VulnReport struct {
+	CheckedAt int64  `json:"checked_at"`
+	Error     string `json:"error,omitempty"`
+	Vulns     []Vuln `json:"vulns"`
+}
+
+// buildModules liefert die in dieses Programm einkompilierten Versionen.
+func buildModules() (string, []ModuleVersion) {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "", nil
+	}
+	mods := []ModuleVersion{}
+	for _, d := range info.Deps {
+		v := d
+		if d.Replace != nil {
+			v = d.Replace
+		}
+		mods = append(mods, ModuleVersion{Path: v.Path, Version: v.Version})
+	}
+	return info.GoVersion, mods
+}
+
+// queryOSV fragt die öffentliche Schwachstellen-Datenbank ab. Übertragen werden nur
+// Modulnamen und Versionen.
+func (a *App) queryOSV(ctx context.Context, goVersion string, mods []ModuleVersion) ([]Vuln, error) {
+	type pkg struct {
+		Ecosystem string `json:"ecosystem"`
+		Name      string `json:"name"`
+	}
+	type query struct {
+		Package pkg    `json:"package"`
+		Version string `json:"version"`
+	}
+	all := append([]ModuleVersion{{Path: "stdlib", Version: strings.TrimPrefix(goVersion, "go")}}, mods...)
+	queries := make([]query, len(all))
+	for i, m := range all {
+		queries[i] = query{pkg{"Go", m.Path}, strings.TrimPrefix(m.Version, "v")}
+	}
+	body, err := json.Marshal(map[string]any{"queries": queries})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.osvAPI+"/v1/querybatch", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("OSV antwortet mit HTTP %d", resp.StatusCode)
+	}
+	var out struct {
+		Results []struct {
+			Vulns []struct {
+				ID string `json:"id"`
+			} `json:"vulns"`
+		} `json:"results"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out); err != nil {
+		return nil, err
+	}
+	if len(out.Results) != len(all) {
+		return nil, errors.New("unvollständige Antwort von OSV")
+	}
+	used := usedPackageSet()
+	vulns := []Vuln{}
+	for i, r := range out.Results {
+		for _, v := range r.Vulns {
+			if !affectsUsedPackages(a.vulnImports(ctx, v.ID), used) {
+				continue
+			}
+			vulns = append(vulns, Vuln{Module: all[i].Path, Version: all[i].Version, ID: v.ID})
+		}
+	}
+	return vulns, nil
+}
+
+func (a *App) checkVulns(ctx context.Context) {
+	goVersion, mods := buildModules()
+	if goVersion == "" {
+		return
+	}
+	report := VulnReport{CheckedAt: time.Now().UnixMilli(), Vulns: []Vuln{}}
+	vulns, err := a.queryOSV(ctx, goVersion, mods)
+	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		report.Error = "Schwachstellenprüfung fehlgeschlagen: " + err.Error()
+		log.Print(report.Error)
+	} else {
+		report.Vulns = vulns
+	}
+	raw, err := json.Marshal(report)
+	if err != nil {
+		return
+	}
+	if err := setSetting(a.db.sql, "vuln_report", string(raw)); err != nil {
+		log.Printf("Schwachstellenprüfung: %v", err)
+	}
+}
+
+func (a *App) runVulnChecks(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(vulnStartDelay):
+	}
+	for {
+		a.checkVulns(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(vulnInterval):
+		}
+	}
+}
+
+func (a *App) loadVulnReport() VulnReport {
+	report := VulnReport{Vulns: []Vuln{}}
+	if raw, err := getSetting(a.db.sql, "vuln_report"); err == nil && raw != "" {
+		_ = json.Unmarshal([]byte(raw), &report)
+	}
+	return report
+}
+
+// --- Austausch mit dem Agenten -------------------------------------------
+
+func (a *App) requestPath() string { return filepath.Join(a.cfg.AgentDir, "request", "request") }
+func (a *App) policyPath() string  { return filepath.Join(a.cfg.AgentDir, "request", "policy.json") }
+
+func (a *App) readAgentStatus() (*AgentStatus, error) {
+	raw, err := os.ReadFile(filepath.Join(a.cfg.AgentDir, "status.json"))
+	if err != nil {
+		return nil, err
+	}
+	var s AgentStatus
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return nil, err
+	}
+	// Ein abgestürzter Lauf darf die Oberfläche nicht dauerhaft sperren.
+	if s.Running != "" && time.Since(time.UnixMilli(s.RunningSince)) > agentStaleRunning {
+		s.Running, s.RunningSince = "", 0
+	}
+	return &s, nil
+}
+
+func (a *App) readPolicy() AutoPolicy {
+	p := defaultPolicy()
+	raw, err := os.ReadFile(a.policyPath())
+	if err != nil {
+		return p
+	}
+	var loaded AutoPolicy
+	if json.Unmarshal(raw, &loaded) == nil && loaded.valid() {
+		return loaded
+	}
+	return p
+}
+
+type updatesView struct {
+	Agent      *AgentStatus    `json:"agent"`
+	AgentError string          `json:"agent_error,omitempty"`
+	Queued     bool            `json:"queued"`
+	Policy     AutoPolicy      `json:"policy"`
+	GoVersion  string          `json:"go_version"`
+	Modules    []ModuleVersion `json:"modules"`
+	Vulns      VulnReport      `json:"vulns"`
+	GeoIPDate  int64           `json:"geoip_date"`
+}
+
+func (a *App) handleGetUpdates(w http.ResponseWriter, _ *http.Request, _ string) {
+	view := updatesView{Policy: a.readPolicy(), Vulns: a.loadVulnReport()}
+	view.GoVersion, view.Modules = buildModules()
+	status, err := a.readAgentStatus()
+	switch {
+	case err == nil:
+		view.Agent = status
+	case !os.IsNotExist(err):
+		view.AgentError = "Der Status des Update-Dienstes ist nicht lesbar"
+		log.Printf("Agent-Status: %v", err)
+	}
+	if _, err := os.Stat(a.requestPath()); err == nil {
+		view.Queued = true
+	}
+	if fi, err := os.Stat(filepath.Join(a.cfg.DataDir, "geoip.mmdb")); err == nil {
+		view.GeoIPDate = fi.ModTime().UnixMilli()
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (a *App) handleUpdateRequest(w http.ResponseWriter, r *http.Request, _ string) {
+	var in struct {
+		Action string `json:"action"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !validAction(in.Action) {
+		writeError(w, http.StatusBadRequest, "Unbekannter Auftrag")
+		return
+	}
+	if status, err := a.readAgentStatus(); err == nil && status.Running != "" {
+		writeError(w, http.StatusConflict, "Es läuft bereits ein Update")
+		return
+	}
+	if _, err := os.Stat(a.requestPath()); err == nil {
+		writeError(w, http.StatusConflict, "Es wartet bereits ein Auftrag")
+		return
+	}
+	if err := writeFileAtomic(a.requestPath(), []byte(in.Action+"\n"), 0o600); err != nil {
+		log.Printf("Update-Auftrag: %v", err)
+		writeError(w, http.StatusBadGateway, "Der Auftrag konnte nicht abgelegt werden")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]bool{"ok": true})
+}
+
+func (a *App) handlePutPolicy(w http.ResponseWriter, r *http.Request, _ string) {
+	var in AutoPolicy
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if !in.valid() {
+		writeError(w, http.StatusBadRequest, "Unbekannte Einstellung für automatische Updates")
+		return
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := writeFileAtomic(a.policyPath(), raw, 0o600); err != nil {
+		log.Printf("Update-Einstellung: %v", err)
+		writeError(w, http.StatusBadGateway, "Die Einstellung konnte nicht gespeichert werden")
+		return
+	}
+	writeJSON(w, http.StatusOK, in)
+}
+
+// --- Benachrichtigung ----------------------------------------------------
+
+func actionLabel(action string) string {
+	switch action {
+	case actionSecurity:
+		return "Sicherheitsupdates"
+	case actionAll:
+		return "Alle Updates"
+	case actionCaddy:
+		return "Caddy"
+	case actionPanel:
+		return "Proxypanel"
+	case actionGeoIP:
+		return "Länder-Datenbank"
+	}
+	return action
+}
+
+func composeRunMessage(r AgentRun) notifyMessage {
+	var b strings.Builder
+	subject := "Proxypanel: " + actionLabel(r.Action) + " installiert"
+	if r.OK {
+		fmt.Fprintf(&b, "✅ %s installiert (%s)\n", actionLabel(r.Action), r.Trigger)
+	} else {
+		subject = "Proxypanel: " + actionLabel(r.Action) + " fehlgeschlagen"
+		fmt.Fprintf(&b, "⚠️ %s fehlgeschlagen (%s)\n%s\n", actionLabel(r.Action), r.Trigger, r.Error)
+	}
+	const shown = 15
+	for i, c := range r.Changes {
+		if i == shown {
+			fmt.Fprintf(&b, "… und %d weitere\n", len(r.Changes)-shown)
+			break
+		}
+		fmt.Fprintf(&b, "%s: %s → %s\n", c.Package, c.From, c.To)
+	}
+	return notifyMessage{Subject: subject, Text: b.String()}
+}
+
+func composeVulnMessage(vulns []Vuln) notifyMessage {
+	var b strings.Builder
+	fmt.Fprintf(&b, "⚠️ %s im Proxypanel gefunden\n", plural(len(vulns), "neue Schwachstelle", "neue Schwachstellen"))
+	for i, v := range vulns {
+		if i == 10 {
+			fmt.Fprintf(&b, "… und %d weitere\n", len(vulns)-10)
+			break
+		}
+		fmt.Fprintf(&b, "%s in %s %s\n", v.ID, v.Module, v.Version)
+	}
+	return notifyMessage{Subject: "Proxypanel: neue Schwachstellen", Text: b.String()}
+}
+
+// deliverAll versendet an alle aktiven Kanäle. Ohne aktiven Kanal gilt das als erledigt,
+// damit später eingerichtete Kanäle nicht mit Altlasten starten.
+func (a *App) deliverAll(ctx context.Context, msg notifyMessage) error {
+	cfg, err := a.db.loadNotifyConfig(a.db.sql)
+	if err != nil {
+		return err
+	}
+	var failed error
+	sent := 0
+	for channel, enabled := range map[string]bool{channelTelegram: cfg.Telegram.Enabled, channelEmail: cfg.Email.Enabled} {
+		if !enabled {
+			continue
+		}
+		if err := a.deliver(ctx, channel, cfg, msg); err != nil {
+			failed = err
+			continue
+		}
+		sent++
+	}
+	if sent == 0 {
+		return failed
+	}
+	return nil
+}
+
+// notifyUpdates meldet automatische und gescheiterte Läufe sowie neue Schwachstellen.
+func (a *App) notifyUpdates(ctx context.Context) {
+	if status, err := a.readAgentStatus(); err == nil {
+		raw, _ := getSetting(a.db.sql, "notify_update_run")
+		cursor, _ := strconv.ParseInt(raw, 10, 64)
+		newest := cursor
+		pending := []AgentRun{}
+		for _, r := range status.Runs {
+			if r.ID > newest {
+				newest = r.ID
+			}
+			if r.ID > cursor && raw != "" && (r.Trigger == triggerAuto || !r.OK) {
+				pending = append(pending, r)
+			}
+		}
+		delivered := true
+		for i := len(pending) - 1; i >= 0; i-- {
+			if err := a.deliverAll(ctx, composeRunMessage(pending[i])); err != nil {
+				log.Printf("Update-Benachrichtigung: %v", err)
+				delivered = false
+				break
+			}
+		}
+		if delivered && (newest != cursor || raw == "") {
+			if err := setSetting(a.db.sql, "notify_update_run", strconv.FormatInt(newest, 10)); err != nil {
+				log.Printf("Update-Benachrichtigung: %v", err)
+			}
+		}
+	}
+
+	report := a.loadVulnReport()
+	if report.CheckedAt == 0 || report.Error != "" {
+		return
+	}
+	raw, _ := getSetting(a.db.sql, "notify_vulns")
+	known := map[string]bool{}
+	var ids []string
+	if raw != "" {
+		_ = json.Unmarshal([]byte(raw), &ids)
+	}
+	for _, id := range ids {
+		known[id] = true
+	}
+	fresh := []Vuln{}
+	current := []string{}
+	for _, v := range report.Vulns {
+		current = append(current, v.ID)
+		if !known[v.ID] {
+			fresh = append(fresh, v)
+		}
+	}
+	if raw != "" && len(fresh) > 0 {
+		if err := a.deliverAll(ctx, composeVulnMessage(fresh)); err != nil {
+			log.Printf("Schwachstellen-Benachrichtigung: %v", err)
+			return
+		}
+	}
+	if encoded, err := json.Marshal(current); err == nil && string(encoded) != raw {
+		if err := setSetting(a.db.sql, "notify_vulns", string(encoded)); err != nil {
+			log.Printf("Schwachstellen-Benachrichtigung: %v", err)
+		}
+	}
+}

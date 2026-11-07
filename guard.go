@@ -1,0 +1,1003 @@
+package main
+
+// Automatische IP-Sperre. Das Panel wertet das Access-Log aus und legt die Liste der gesperrten
+// Adressen ab, ein eigener Root-Dienst lädt sie in nftables. Diese Regeln liegen getrennt von der
+// Ländersperre in einer eigenen Tabelle, damit das Neuladen nur wenige Millisekunden dauert und
+// auch dann klappt, während der Update-Agent gerade arbeitet.
+//
+// Die Erkennung arbeitet nur mit dem, was im Log steht. Anwendungen, die ein falsches Passwort
+// mit Status 200 beantworten, lassen sich an Anmeldefehlern daher nicht erkennen.
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"log"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const (
+	banTable       = "proxypanel_bans"
+	banRequestName = "bans-request"
+	banDataName    = "bans.json"
+	banStatusName  = "bans-status.json"
+	maxBans        = 100_000
+	maxBanFileSize = 16 << 20
+
+	maxGuardWindows  = 50_000
+	guardReload      = 30 * time.Second
+	guardPreviewSpan = 24 * time.Hour
+	guardPreviewRows = 500_000
+	banKeepExpired   = 90 * 24 * time.Hour
+	banNotifyEvery   = time.Hour
+
+	banReasonScan     = "scan"
+	banReasonNotFound = "not_found"
+	banReasonAuth     = "auth"
+	banReasonUnknown  = "unknown_hosts"
+	banReasonManual   = "manual"
+
+	banSourceAuto   = "auto"
+	banSourceManual = "manual"
+)
+
+// GuardConfig enthält die Schwellen pro Zeitfenster. 0 schaltet eine einzelne Regel ab.
+type GuardConfig struct {
+	Enabled       bool     `json:"enabled"`
+	WindowMinutes int      `json:"window_minutes"`
+	ScanHits      int      `json:"scan_hits"`
+	NotFound      int      `json:"not_found"`
+	AuthFails     int      `json:"auth_fails"`
+	UnknownHosts  int      `json:"unknown_hosts"`
+	BanHours      int      `json:"ban_hours"`
+	Exempt        []string `json:"exempt"`
+	Notify        bool     `json:"notify"`
+}
+
+func defaultGuardConfig() GuardConfig {
+	return GuardConfig{
+		Enabled: true, WindowMinutes: 10, ScanHits: 3, NotFound: 30, AuthFails: 30, UnknownHosts: 5,
+		BanHours: 24, Exempt: []string{},
+	}
+}
+
+func (c *GuardConfig) Validate() error {
+	check := func(v, lo, hi int, name string) error {
+		if v != 0 && (v < lo || v > hi) {
+			return invalid("%s muss 0 (aus) oder zwischen %d und %d sein", name, lo, hi)
+		}
+		return nil
+	}
+	if c.WindowMinutes < 1 || c.WindowMinutes > 120 {
+		return invalid("Das Zeitfenster muss zwischen 1 und 120 Minuten liegen")
+	}
+	if c.BanHours < 1 || c.BanHours > 8760 {
+		return invalid("Die Sperrdauer muss zwischen 1 und 8760 Stunden liegen")
+	}
+	for _, e := range []error{
+		check(c.ScanHits, 1, 100, "Scan-Pfade"),
+		check(c.NotFound, 5, 1000, "Nicht gefundene Seiten"),
+		check(c.AuthFails, 3, 1000, "Anmeldefehler"),
+		check(c.UnknownHosts, 2, 100, "Unbekannte Hostnamen"),
+	} {
+		if e != nil {
+			return e
+		}
+	}
+	exempt, err := normalizeCIDRs(c.Exempt)
+	if err != nil {
+		return err
+	}
+	c.Exempt = exempt
+	return nil
+}
+
+func (d *DB) loadGuardConfig(q querier) (GuardConfig, error) {
+	c := defaultGuardConfig()
+	raw, err := getSetting(q, "guard_config")
+	if err != nil || raw == "" {
+		return c, err
+	}
+	if err := json.Unmarshal([]byte(raw), &c); err != nil {
+		return defaultGuardConfig(), err
+	}
+	if c.Exempt == nil {
+		c.Exempt = []string{}
+	}
+	return c, nil
+}
+
+// --- Erkennung -----------------------------------------------------------
+
+// Diese Pfade hat kein Mensch und keine Anwendung auf einem fremden Server zu suchen. Sie zählen
+// auch bei Status 200, weil viele Single-Page-Apps auf alles ihre Startseite ausliefern.
+var scanPathRe = regexp.MustCompile(`(?:^|/)\.(?:env(?:[._/-]|$)|git(?:/|$|ignore$|config$|-credentials$)|svn/|hg/|aws/|ssh/|docker/|kube/|npmrc$|htpasswd$|htaccess$|ds_store$|config/gcloud|bash_history$|vscode/|idea/)|phpinfo|php-?info\.php|/wp-config|/vendor/phpunit|/boaform|/shell\.php|/etc/passwd|\.\./|%2e%2e`)
+
+// Diese Pfade gibt es bei manchen echten Anwendungen, etwa WordPress oder der CGI-Oberfläche
+// von NUT. Sie zählen darum nur, wenn der Server sie nicht ausliefern konnte.
+var scanMissingRe = regexp.MustCompile(`/wp-login\.php|/xmlrpc\.php|/wp-admin|/wp-content|/wp-includes|/phpmyadmin|/pma/|/adminer|/cgi-bin/|/(?:info|test|pi|p|php|i|phpversion|server-info|server-status)\.php|/actuator|/solr/|/manager/html|/owa/|/ecp/`)
+
+// Anmeldungen mancher Anwendungen, die falsche Passwörter mit 400 oder 422 beantworten.
+var loginPathRe = regexp.MustCompile(`login|signin|sign-in|/auth|token|session`)
+
+type banDecision struct {
+	Key     string `json:"ip"`
+	Reason  string `json:"reason"`
+	Detail  string `json:"detail"`
+	Host    string `json:"host"`
+	Country string `json:"country"`
+	TS      int64  `json:"ts"`
+}
+
+type ipWindow struct {
+	start    int64
+	total    int
+	notFound int
+	auth     int
+	scan     map[uint64]struct{}
+	missing  map[uint64]struct{}
+	unknown  map[uint64]struct{}
+}
+
+func hashString(s string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(s))
+	return h.Sum64()
+}
+
+// addBounded begrenzt die Größe der Mengen. Mehr als die Schwelle muss niemand zählen.
+func addBounded(m map[uint64]struct{}, s string) map[uint64]struct{} {
+	if m == nil {
+		m = map[uint64]struct{}{}
+	}
+	if len(m) < 2048 {
+		m[hashString(s)] = struct{}{}
+	}
+	return m
+}
+
+// detector wertet Zugriffe aus. Er rechnet nur mit den Zeitstempeln der Zeilen und lässt sich
+// darum auch über gespeicherte Zugriffe laufen.
+type detector struct {
+	cfg     GuardConfig
+	known   map[string]bool
+	exempt  []netip.Prefix
+	banned  map[string]bool
+	windows map[string]*ipWindow
+}
+
+func newDetector(cfg GuardConfig, known map[string]bool, exempt []netip.Prefix, banned map[string]bool) *detector {
+	if banned == nil {
+		banned = map[string]bool{}
+	}
+	return &detector{cfg: cfg, known: known, exempt: exempt, banned: banned, windows: map[string]*ipWindow{}}
+}
+
+// banKey liefert die zu sperrende Einheit: IPv4 einzeln, IPv6 als /64, weil einem einzelnen
+// Anschluss dort ein ganzes Netz gehört und Scanner darin beliebig wechseln können.
+func banKey(raw string) (netip.Prefix, bool) {
+	addr, err := netip.ParseAddr(raw)
+	if err != nil {
+		return netip.Prefix{}, false
+	}
+	addr = addr.Unmap().WithZone("")
+	bits := 32
+	if addr.Is6() {
+		bits = 64
+	}
+	p, err := addr.Prefix(bits)
+	return p, err == nil
+}
+
+func prefixKey(p netip.Prefix) string {
+	if p.IsSingleIP() {
+		return p.Addr().String()
+	}
+	return p.String()
+}
+
+// parseBanTarget ist die Umkehrung von prefixKey und nimmt auch einzelne Adressen an.
+func parseBanTarget(s string) (netip.Prefix, error) {
+	if p, err := netip.ParsePrefix(s); err == nil {
+		return netip.PrefixFrom(p.Addr().Unmap(), p.Bits()).Masked(), nil
+	}
+	addr, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	addr = addr.Unmap().WithZone("")
+	return netip.PrefixFrom(addr, addr.BitLen()), nil
+}
+
+func overlapsAny(p netip.Prefix, list []netip.Prefix) bool {
+	for _, e := range list {
+		if e.Overlaps(p) {
+			return true
+		}
+	}
+	return false
+}
+
+func parsePrefixes(lists ...[]string) []netip.Prefix {
+	out := []netip.Prefix{}
+	for _, list := range lists {
+		for _, s := range list {
+			if p, err := parseBanTarget(s); err == nil {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+func (d *detector) sweep(now int64) {
+	window := int64(d.cfg.WindowMinutes) * 60_000
+	for k, w := range d.windows {
+		if now-w.start > window {
+			delete(d.windows, k)
+		}
+	}
+	// Mehr aktive Adressen als erwartet: lieber Zählerstände verlieren als den Speicher füllen.
+	if len(d.windows) > maxGuardWindows {
+		d.windows = map[string]*ipWindow{}
+	}
+}
+
+// feed verarbeitet eine Zeile und meldet eine neue Sperre, sobald eine Regel auslöst.
+func (d *detector) feed(r RequestRow) *banDecision {
+	prefix, ok := banKey(r.IP)
+	if !ok || !blockable(prefix) || overlapsAny(prefix, d.exempt) {
+		return nil
+	}
+	key := prefixKey(prefix)
+	if d.banned[key] || strings.HasPrefix(r.Path, "/.well-known/acme-challenge/") {
+		return nil
+	}
+	window := int64(d.cfg.WindowMinutes) * 60_000
+	w := d.windows[key]
+	if w == nil || r.TS-w.start > window {
+		if w == nil && len(d.windows) >= maxGuardWindows {
+			d.sweep(r.TS)
+		}
+		w = &ipWindow{start: r.TS}
+		d.windows[key] = w
+	}
+	w.total++
+	path := strings.ToLower(r.Path)
+	failed := r.Status >= 400 && r.Status < 500
+	if scanPathRe.MatchString(path) || (failed && scanMissingRe.MatchString(path)) {
+		w.scan = addBounded(w.scan, path)
+	}
+	if r.Status == 404 {
+		w.notFound++
+		w.missing = addBounded(w.missing, path)
+	}
+	if r.Status == 401 || r.Status == 403 || r.Status == 407 ||
+		((r.Status == 400 || r.Status == 422 || r.Status == 429) && r.Method == http.MethodPost && loginPathRe.MatchString(path)) {
+		w.auth++
+	}
+	if !d.known[r.Host] {
+		w.unknown = addBounded(w.unknown, r.Host)
+	}
+
+	// Bei Seiten und Anmeldefehlern müssen auch zwei Drittel aller Anfragen scheitern. Eine Mediathek
+	// mit fehlenden Vorschaubildern erzeugt schnell eine 404 pro erfolgreicher Anfrage.
+	var reason, detail string
+	switch {
+	case d.cfg.ScanHits > 0 && len(w.scan) >= d.cfg.ScanHits:
+		reason, detail = banReasonScan, fmt.Sprintf("%d Scan-Pfade, zuletzt %s", len(w.scan), truncate(r.Path, 120))
+	case d.cfg.AuthFails > 0 && w.auth >= d.cfg.AuthFails && w.auth*3 >= w.total*2:
+		reason, detail = banReasonAuth, fmt.Sprintf("%d Anmeldefehler bei %d Anfragen", w.auth, w.total)
+	case d.cfg.NotFound > 0 && len(w.missing) >= d.cfg.NotFound && w.notFound*3 >= w.total*2:
+		reason, detail = banReasonNotFound, fmt.Sprintf("%d nicht gefundene Seiten bei %d Anfragen", len(w.missing), w.total)
+	case d.cfg.UnknownHosts > 0 && len(w.unknown) >= d.cfg.UnknownHosts:
+		reason, detail = banReasonUnknown, fmt.Sprintf("%d unbekannte Hostnamen, zuletzt %s", len(w.unknown), truncate(r.Host, 80))
+	default:
+		return nil
+	}
+	d.banned[key] = true
+	delete(d.windows, key)
+	return &banDecision{Key: key, Reason: reason, Detail: detail, Host: r.Host, Country: r.Country, TS: r.TS}
+}
+
+// --- Laufzeit ------------------------------------------------------------
+
+type guardState struct {
+	mu        sync.Mutex
+	det       *detector
+	loaded    time.Time
+	publishMu sync.Mutex
+	published string
+}
+
+// guardInputs lädt alles, was die Erkennung aus der Datenbank braucht.
+func (a *App) guardInputs() (GuardConfig, map[string]bool, []netip.Prefix, error) {
+	cfg, err := a.db.loadGuardConfig(a.db.sql)
+	if err != nil {
+		return cfg, nil, nil, err
+	}
+	hosts, err := a.db.ListHosts(a.db.sql)
+	if err != nil {
+		return cfg, nil, nil, err
+	}
+	settings, err := a.db.GetSettings(a.db.sql)
+	if err != nil {
+		return cfg, nil, nil, err
+	}
+	known := map[string]bool{}
+	for _, h := range hosts {
+		if h.Enabled {
+			for _, d := range h.Domains {
+				known[d] = true
+			}
+		}
+	}
+	return cfg, known, parsePrefixes(cfg.Exempt, settings.InternalRanges, settings.TrustedProxies), nil
+}
+
+func (a *App) resetGuard() {
+	a.guard.mu.Lock()
+	a.guard.loaded = time.Time{}
+	a.guard.mu.Unlock()
+}
+
+// guardObserve wertet neu eingelesene Zeilen aus. Fehler dürfen das Einlesen nie aufhalten.
+func (a *App) guardObserve(ctx context.Context, rows []RequestRow) {
+	now := time.Now()
+	a.guard.mu.Lock()
+	if a.guard.det == nil || now.Sub(a.guard.loaded) > guardReload {
+		cfg, known, exempt, err := a.guardInputs()
+		if err != nil {
+			a.guard.mu.Unlock()
+			log.Printf("IP-Sperre: %v", err)
+			return
+		}
+		banned, err := a.db.activeBanKeys(now)
+		if err != nil {
+			a.guard.mu.Unlock()
+			log.Printf("IP-Sperre: %v", err)
+			return
+		}
+		next := newDetector(cfg, known, exempt, banned)
+		// Zählerstände übernehmen, solange das Zeitfenster gleich bleibt.
+		if a.guard.det != nil && a.guard.det.cfg.WindowMinutes == cfg.WindowMinutes {
+			next.windows = a.guard.det.windows
+		}
+		next.sweep(now.UnixMilli())
+		a.guard.det, a.guard.loaded = next, now
+	}
+	det := a.guard.det
+	var decisions []banDecision
+	if det.cfg.Enabled {
+		// Ältere Zeilen stammen aus einem erneuten Einlesen und sagen nichts über jetzt aus.
+		oldest := now.Add(-time.Duration(det.cfg.WindowMinutes) * time.Minute).UnixMilli()
+		for _, r := range rows {
+			if r.TS < oldest {
+				continue
+			}
+			if dec := det.feed(r); dec != nil {
+				decisions = append(decisions, *dec)
+			}
+		}
+	}
+	cfg := det.cfg
+	a.guard.mu.Unlock()
+	if len(decisions) == 0 {
+		return
+	}
+	if _, err := a.db.saveBans(decisions, cfg.BanHours, banSourceAuto, now); err != nil {
+		log.Printf("IP-Sperre: %v", err)
+		a.resetGuard() // Beim nächsten Mal neu entscheiden, statt die Adresse zu überspringen.
+		return
+	}
+	for _, dec := range decisions {
+		log.Printf("IP-Sperre: %s gesperrt (%s)", dec.Key, dec.Reason)
+	}
+	if err := a.publishBans(); err != nil {
+		log.Printf("IP-Sperre: %v", err)
+	}
+}
+
+// runGuard hebt abgelaufene Sperren auf und stellt sicher, dass die Liste beim Agenten liegt.
+func (a *App) runGuard(ctx context.Context) {
+	for {
+		if err := a.publishBans(); err != nil && ctx.Err() == nil {
+			log.Printf("IP-Sperre: %v", err)
+		}
+		a.notifyBans(ctx, time.Now())
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(30 * time.Second):
+		}
+	}
+}
+
+// --- Datenbank -----------------------------------------------------------
+
+type IPBan struct {
+	IP        string `json:"ip"`
+	Reason    string `json:"reason"`
+	Detail    string `json:"detail"`
+	Host      string `json:"host"`
+	Country   string `json:"country"`
+	Source    string `json:"source"`
+	Strikes   int    `json:"strikes"`
+	CreatedAt int64  `json:"created_at"`
+	ExpiresAt int64  `json:"expires_at"` // 0 bedeutet dauerhaft.
+}
+
+// banDuration verlängert die Sperre bei Wiederholungstätern: einmal, sieben- und dreißigfach.
+func banDuration(hours, strikes int) time.Duration {
+	factor := 1
+	switch {
+	case strikes >= 3:
+		factor = 30
+	case strikes == 2:
+		factor = 7
+	}
+	d := time.Duration(hours) * time.Duration(factor) * time.Hour
+	if d > 365*24*time.Hour {
+		d = 365 * 24 * time.Hour
+	}
+	return d
+}
+
+// saveBans legt Sperren an und meldet, wie viele neu sind. Bestehende aktive Sperren bleiben.
+func (d *DB) saveBans(decisions []banDecision, hours int, source string, now time.Time) (int, error) {
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var active int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM ip_bans WHERE expires_at=0 OR expires_at>?`, now.UnixMilli()).Scan(&active); err != nil {
+		return 0, err
+	}
+	added := 0
+	for _, dec := range decisions {
+		if active+added >= maxBans {
+			return added, invalid("Die Sperrliste ist voll (%d Einträge)", maxBans)
+		}
+		var expires int64
+		strikes := 0
+		err := tx.QueryRow(`SELECT expires_at, strikes FROM ip_bans WHERE ip=?`, dec.Key).Scan(&expires, &strikes)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return added, err
+		case expires == 0 || expires > now.UnixMilli():
+			continue
+		}
+		strikes++
+		_, err = tx.Exec(`INSERT OR REPLACE INTO ip_bans(ip,reason,detail,host,country,source,strikes,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+			dec.Key, dec.Reason, dec.Detail, dec.Host, dec.Country, source, strikes, now.UnixMilli(), now.Add(banDuration(hours, strikes)).UnixMilli())
+		if err != nil {
+			return added, err
+		}
+		added++
+	}
+	return added, tx.Commit()
+}
+
+func (d *DB) activeBans(now time.Time, limit int) ([]IPBan, error) {
+	query := `SELECT ip,reason,detail,host,country,source,strikes,created_at,expires_at FROM ip_bans WHERE expires_at=0 OR expires_at>? ORDER BY created_at DESC, ip`
+	args := []any{now.UnixMilli()}
+	if limit > 0 {
+		query += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := d.sql.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []IPBan{}
+	for rows.Next() {
+		var b IPBan
+		if err := rows.Scan(&b.IP, &b.Reason, &b.Detail, &b.Host, &b.Country, &b.Source, &b.Strikes, &b.CreatedAt, &b.ExpiresAt); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) activeBanKeys(now time.Time) (map[string]bool, error) {
+	bans, err := d.activeBans(now, 0)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(bans))
+	for _, b := range bans {
+		out[b.IP] = true
+	}
+	return out, nil
+}
+
+// --- Übergabe an den Agenten ---------------------------------------------
+
+type banEntry struct {
+	IP      string `json:"ip"`
+	Expires int64  `json:"expires"`
+}
+
+type banFile struct {
+	Bans []banEntry `json:"bans"`
+}
+
+// BanStatus schreibt der Agent. Die Datei ist vom Panel nur lesbar.
+type BanStatus struct {
+	AppliedAt int64  `json:"applied_at"`
+	Count     int    `json:"count"`
+	Error     string `json:"error,omitempty"`
+	Dropped   int64  `json:"dropped"`
+}
+
+// publishBans legt die Liste ab, wenn sie sich geändert hat, und stößt den Agenten an.
+func (a *App) publishBans() error {
+	if a.cfg.AgentDir == "" {
+		return nil
+	}
+	a.guard.publishMu.Lock()
+	defer a.guard.publishMu.Unlock()
+	bans, err := a.db.activeBans(time.Now(), 0)
+	if err != nil {
+		return err
+	}
+	entries := make([]banEntry, len(bans))
+	for i, b := range bans {
+		entries[i] = banEntry{IP: b.IP, Expires: b.ExpiresAt}
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].IP < entries[j].IP })
+	raw, err := json.Marshal(banFile{Bans: entries})
+	if err != nil {
+		return err
+	}
+	if string(raw) == a.guard.published {
+		return nil
+	}
+	dir := filepath.Join(a.cfg.AgentDir, "request")
+	if err := writeFileAtomic(filepath.Join(dir, banDataName), raw, 0o600); err != nil {
+		return err
+	}
+	if err := writeFileAtomic(filepath.Join(dir, banRequestName), []byte("bans\n"), 0o600); err != nil {
+		return err
+	}
+	a.guard.published = string(raw)
+	return nil
+}
+
+// parseBanFile prüft jede Zeile. Die Datei stammt vom rechtelosen Panel und wird nur als Daten
+// behandelt: Private Netze bleiben auch dann ungesperrt, wenn sie darin stehen.
+func parseBanFile(raw []byte, now time.Time) (v4, v6 []addrRange, count int, err error) {
+	var f banFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return nil, nil, 0, err
+	}
+	for _, e := range f.Bans {
+		if count >= maxBans {
+			break
+		}
+		if e.Expires != 0 && e.Expires <= now.UnixMilli() {
+			continue
+		}
+		p, err := parseBanTarget(e.IP)
+		if err != nil || !blockable(p) {
+			continue
+		}
+		count++
+		if p.Addr().Is4() {
+			v4 = append(v4, prefixRange(p))
+		} else {
+			v6 = append(v6, prefixRange(p))
+		}
+	}
+	return mergeRanges(v4), mergeRanges(v6), count, nil
+}
+
+func writeElements(b *strings.Builder, table, set string, ranges []addrRange) {
+	if len(ranges) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "add element inet %s %s {\n", table, set)
+	for _, r := range ranges {
+		if r.from == r.to {
+			fmt.Fprintf(b, "  %s,\n", r.from)
+		} else {
+			fmt.Fprintf(b, "  %s-%s,\n", r.from, r.to)
+		}
+	}
+	b.WriteString("}\n")
+}
+
+// buildBanRules wird atomar geladen. Die Tabelle bleibt dabei bestehen, damit der Zähler weiterläuft.
+//
+// Anders als bei der Ländersperre sind bestehende Verbindungen nicht ausgenommen, sonst könnte
+// ein Scanner über seine offene Verbindung weitermachen. Port 80 ist mit gesperrt: Let's Encrypt
+// ruft nur den Challenge-Pfad auf, und der löst keine Regel aus.
+func buildBanRules(v4, v6 []addrRange) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `table inet %[1]s {
+  set banned4 { type ipv4_addr; flags interval; }
+  set banned6 { type ipv6_addr; flags interval; }
+  counter dropped { }
+  chain input { type filter hook input priority -20; policy accept; }
+}
+flush set inet %[1]s banned4
+flush set inet %[1]s banned6
+flush chain inet %[1]s input
+`, banTable)
+	writeElements(&b, banTable, "banned4", v4)
+	writeElements(&b, banTable, "banned6", v6)
+	fmt.Fprintf(&b, `add rule inet %[1]s input ip saddr @banned4 tcp dport { 80, 443 } counter name dropped drop
+add rule inet %[1]s input ip saddr @banned4 udp dport 443 counter name dropped drop
+add rule inet %[1]s input ip6 saddr @banned6 tcp dport { 80, 443 } counter name dropped drop
+add rule inet %[1]s input ip6 saddr @banned6 udp dport 443 counter name dropped drop
+`, banTable)
+	return b.String()
+}
+
+// applyBans lädt die Liste in nftables. Scheitert das, bleibt das bisherige Regelwerk aktiv.
+func (a *agent) applyBans(ctx context.Context) BanStatus {
+	st := BanStatus{AppliedAt: a.now().UnixMilli()}
+	var v4, v6 []addrRange
+	raw, err := readUntrusted(filepath.Join(a.requestDir(), banDataName), maxBanFileSize)
+	switch {
+	case err == nil:
+		v4, v6, st.Count, err = parseBanFile(raw, a.now())
+		if err != nil {
+			st.Error = "Die Sperrliste ist ungültig: " + err.Error()
+			return st
+		}
+	case !os.IsNotExist(err):
+		st.Error = "Die Sperrliste ist nicht lesbar: " + err.Error()
+		return st
+	}
+	rules := filepath.Join(a.dir, "bans.nft")
+	if err := os.WriteFile(rules, []byte(buildBanRules(v4, v6)), 0o600); err != nil {
+		st.Error = err.Error()
+		return st
+	}
+	if out, err := a.run(ctx, nil, "nft", "-f", rules); err != nil {
+		st.Error = "Die Sperrliste konnte nicht geladen werden: " + tail(out, 300)
+		return st
+	}
+	st.Dropped = a.readDropped(ctx, banTable)
+	return st
+}
+
+// runBans verarbeitet einen Auftrag des Panels. Der Auftrag wird vor dem Lesen entfernt: Kommt
+// währenddessen eine neue Liste, startet die Path-Unit danach noch einmal.
+func (a *agent) runBans(ctx context.Context) {
+	lock, err := os.OpenFile(filepath.Join(a.dir, "bans.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		log.Fatalf("Agent: %v", err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		log.Fatalf("Agent: %v", err)
+	}
+	if err := os.Remove(filepath.Join(a.requestDir(), banRequestName)); err != nil && !os.IsNotExist(err) {
+		log.Printf("Agent: %v", err)
+	}
+	st := a.applyBans(ctx)
+	if st.Error != "" {
+		log.Printf("Agent: %s", st.Error)
+	}
+	raw, err := json.Marshal(st)
+	if err != nil {
+		log.Printf("Agent: %v", err)
+		return
+	}
+	if err := a.writeShared(banStatusName, raw); err != nil {
+		log.Printf("Agent: %v", err)
+	}
+}
+
+func (a *App) readBanStatus() (*BanStatus, error) {
+	raw, err := os.ReadFile(filepath.Join(a.cfg.AgentDir, banStatusName))
+	if err != nil {
+		return nil, err
+	}
+	var st BanStatus
+	return &st, json.Unmarshal(raw, &st)
+}
+
+// --- Benachrichtigung ----------------------------------------------------
+
+func composeBanMessage(bans []IPBan) notifyMessage {
+	var b strings.Builder
+	fmt.Fprintf(&b, "🛡️ %s automatisch gesperrt\n", plural(len(bans), "IP-Adresse", "IP-Adressen"))
+	for i, ban := range bans {
+		if i == 10 {
+			fmt.Fprintf(&b, "… und %d weitere\n", len(bans)-10)
+			break
+		}
+		fmt.Fprintf(&b, "%s (%s): %s\n", ban.IP, ban.Country, ban.Detail)
+	}
+	return notifyMessage{Subject: "Proxypanel: IP-Adressen gesperrt", Text: b.String()}
+}
+
+// notifyBans sendet höchstens einmal pro Stunde eine Sammelnachricht, Scanner kommen in Wellen.
+func (a *App) notifyBans(ctx context.Context, now time.Time) {
+	cfg, err := a.db.loadGuardConfig(a.db.sql)
+	if err != nil {
+		log.Printf("IP-Sperre: %v", err)
+		return
+	}
+	raw, _ := getSetting(a.db.sql, "notify_ban_last")
+	last, _ := strconv.ParseInt(raw, 10, 64)
+	// Ausgeschaltet läuft der Zeitpunkt mit, damit beim Einschalten keine Altlasten kommen.
+	if !cfg.Notify || last == 0 {
+		if err := setSetting(a.db.sql, "notify_ban_last", strconv.FormatInt(now.UnixMilli(), 10)); err != nil {
+			log.Printf("IP-Sperre: %v", err)
+		}
+		return
+	}
+	if now.Sub(time.UnixMilli(last)) < banNotifyEvery {
+		return
+	}
+	bans, err := a.db.activeBans(now, 0)
+	if err != nil {
+		log.Printf("IP-Sperre: %v", err)
+		return
+	}
+	fresh := []IPBan{}
+	for _, b := range bans {
+		if b.Source == banSourceAuto && b.CreatedAt > last {
+			fresh = append(fresh, b)
+		}
+	}
+	if len(fresh) > 0 {
+		if err := a.deliverAll(ctx, composeBanMessage(fresh)); err != nil {
+			log.Printf("IP-Sperre: Benachrichtigung fehlgeschlagen: %v", err)
+			return
+		}
+	}
+	if err := setSetting(a.db.sql, "notify_ban_last", strconv.FormatInt(now.UnixMilli(), 10)); err != nil {
+		log.Printf("IP-Sperre: %v", err)
+	}
+}
+
+// --- API -----------------------------------------------------------------
+
+func (a *App) handlePutGuard(w http.ResponseWriter, r *http.Request, _ string) {
+	var c GuardConfig
+	if !readJSON(w, r, &c) {
+		return
+	}
+	if err := c.Validate(); err != nil {
+		writeErr(w, err)
+		return
+	}
+	raw, err := json.Marshal(c)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := setSetting(a.db.sql, "guard_config", string(raw)); err != nil {
+		writeErr(w, err)
+		return
+	}
+	a.resetGuard()
+	// "Nie sperren" gilt auch für die Blocklisten.
+	a.kickBlocklists()
+	writeJSON(w, http.StatusOK, c)
+}
+
+// guardPreview lässt die aktuellen Regeln über die Zugriffe der letzten 24 Stunden laufen.
+func (a *App) guardPreview(ctx context.Context, cfg GuardConfig, now time.Time) ([]banDecision, error) {
+	_, known, exempt, err := a.guardInputs()
+	if err != nil {
+		return nil, err
+	}
+	banned, err := a.db.activeBanKeys(now)
+	if err != nil {
+		return nil, err
+	}
+	det := newDetector(cfg, known, exempt, banned)
+	rows, err := a.db.sql.QueryContext(ctx, `SELECT ts,host,method,path,status,ip,country FROM requests WHERE ts>? ORDER BY ts LIMIT ?`,
+		now.Add(-guardPreviewSpan).UnixMilli(), guardPreviewRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []banDecision{}
+	for rows.Next() {
+		var r RequestRow
+		if err := rows.Scan(&r.TS, &r.Host, &r.Method, &r.Path, &r.Status, &r.IP, &r.Country); err != nil {
+			return nil, err
+		}
+		if dec := det.feed(r); dec != nil {
+			out = append(out, *dec)
+		}
+	}
+	return out, rows.Err()
+}
+
+func (a *App) handleGuardScan(w http.ResponseWriter, r *http.Request, _ string) {
+	var in struct {
+		Apply bool `json:"apply"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	cfg, err := a.db.loadGuardConfig(a.db.sql)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	now := time.Now()
+	decisions, err := a.guardPreview(r.Context(), cfg, now)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	added := 0
+	if in.Apply {
+		if added, err = a.db.saveBans(decisions, cfg.BanHours, banSourceAuto, now); err != nil {
+			writeErr(w, err)
+			return
+		}
+		a.resetGuard()
+		if err := a.publishBans(); err != nil {
+			log.Printf("IP-Sperre: %v", err)
+			writeError(w, http.StatusBadGateway, "Die Sperrliste konnte nicht abgelegt werden")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"matches": decisions, "added": added})
+}
+
+func (a *App) handleAddBan(w http.ResponseWriter, r *http.Request, _ string) {
+	var in struct {
+		IP    string `json:"ip"`
+		Hours int    `json:"hours"` // 0 bedeutet dauerhaft.
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Hours < 0 || in.Hours > 87600 {
+		writeError(w, http.StatusBadRequest, "Die Sperrdauer ist ungültig")
+		return
+	}
+	p, err := parseBanTarget(strings.TrimSpace(in.IP))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "Bitte eine IP-Adresse oder einen CIDR-Bereich angeben")
+		return
+	}
+	// Eine einzelne IPv6-Adresse sperrt wie die Erkennung den Anschluss.
+	if p.Addr().Is6() && p.IsSingleIP() {
+		p, _ = p.Addr().Prefix(64)
+	}
+	if !blockable(p) {
+		writeError(w, http.StatusBadRequest, "Private und besondere Adressbereiche können nicht gesperrt werden")
+		return
+	}
+	if (p.Addr().Is4() && p.Bits() < 8) || (p.Addr().Is6() && p.Bits() < 32) {
+		writeError(w, http.StatusBadRequest, "Der Bereich ist zu groß")
+		return
+	}
+	_, _, exempt, err := a.guardInputs()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if overlapsAny(p, exempt) {
+		writeError(w, http.StatusBadRequest, "Diese Adresse steht auf der Liste „Nie sperren“ oder gehört zu den internen Netzen")
+		return
+	}
+	now := time.Now()
+	var expires int64
+	if in.Hours > 0 {
+		expires = now.Add(time.Duration(in.Hours) * time.Hour).UnixMilli()
+	}
+	country := ""
+	if a.geo != nil {
+		country = a.geo.Country(p.Addr().String())
+	}
+	_, err = a.db.sql.Exec(`INSERT OR REPLACE INTO ip_bans(ip,reason,detail,host,country,source,strikes,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+		prefixKey(p), banReasonManual, "Von Hand gesperrt", "", country, banSourceManual, 1, now.UnixMilli(), expires)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	a.resetGuard()
+	if err := a.publishBans(); err != nil {
+		log.Printf("IP-Sperre: %v", err)
+		writeError(w, http.StatusBadGateway, "Die Sperrliste konnte nicht abgelegt werden")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"ip": prefixKey(p)})
+}
+
+// handleDeleteBan hebt eine Sperre auf. Mit exempt=1 kommt die Adresse auf die Liste „Nie sperren“.
+func (a *App) handleDeleteBan(w http.ResponseWriter, r *http.Request, _ string) {
+	p, err := parseBanTarget(r.URL.Query().Get("ip"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "Ungültige Adresse")
+		return
+	}
+	key := prefixKey(p)
+	tx, err := a.db.sql.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM ip_bans WHERE ip=?`, key); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if r.URL.Query().Get("exempt") == "1" {
+		cfg, err := a.db.loadGuardConfig(tx)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		cfg.Exempt = append(cfg.Exempt, p.String())
+		if err := cfg.Validate(); err != nil {
+			writeErr(w, err)
+			return
+		}
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if err := setSetting(tx, "guard_config", string(raw)); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeErr(w, err)
+		return
+	}
+	// Auch die Zählerstände vergessen, sonst sperrt die nächste Zeile die Adresse gleich wieder.
+	a.guard.mu.Lock()
+	a.guard.loaded = time.Time{}
+	if a.guard.det != nil {
+		delete(a.guard.det.windows, key)
+	}
+	a.guard.mu.Unlock()
+	if err := a.publishBans(); err != nil {
+		log.Printf("IP-Sperre: %v", err)
+		writeError(w, http.StatusBadGateway, "Die Sperrliste konnte nicht abgelegt werden")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *App) handlePutHideServer(w http.ResponseWriter, r *http.Request, _ string) {
+	var in struct {
+		Enabled bool `json:"enabled"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	value := "0"
+	if in.Enabled {
+		value = "1"
+	}
+	err := a.applyChange(r.Context(), func(tx *sql.Tx) error { return setSetting(tx, "hide_server", value) })
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"enabled": in.Enabled})
+}

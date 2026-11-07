@@ -1,0 +1,9 @@
+[Unit]
+Description=Proxypanel: auf Änderungen der Blocklisten warten
+
+[Path]
+PathExists=/var/lib/proxypanel-agent/request/blocklists-request
+Unit=proxypanel-blocklists.service
+
+[Install]
+WantedBy=multi-user.target

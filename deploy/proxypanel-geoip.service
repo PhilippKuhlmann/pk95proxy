@@ -1,0 +1,8 @@
+[Unit]
+Description=Länder-Datenbank für Proxypanel aktualisieren
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/proxypanel-update-geoip

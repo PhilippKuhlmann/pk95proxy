@@ -1,0 +1,449 @@
+# Proxypanel
+
+Ersatz für Nginx Proxy Manager: [Caddy](https://caddyserver.com) als Reverse Proxy mit
+automatischem TLS, dazu ein kleines Go-Programm für Host-Verwaltung, Live-Zugriffe und Statistik.
+
+- Oberfläche: `http://192.168.10.95:8080`, Benutzer `admin`
+- Startpasswort: `/var/lib/proxypanel/initial-admin-password` (die Datei verschwindet, sobald
+  das Passwort unter *Einstellungen* geändert wurde)
+
+## Umstieg von NPM
+
+Durchgeführt am 6.11.2026. Der Rückweg bleibt offen, solange NPM läuft: Router-Weiterleitungen und
+AdGuard-Umschreibungen wieder auf `192.168.10.254` stellen.
+
+1. Hosts **deaktiviert** anlegen. Deaktivierte Hosts fehlen in der Caddy-Konfiguration, es werden
+   also keine Zertifikate angefragt. Das schützt vor dem Rate-Limit von Let's Encrypt.
+2. In Home Assistant `192.168.10.95` zusätzlich unter `trusted_proxies` eintragen, sonst antwortet es
+   mit `400`. Andere Dienste können die NPM-Adresse ebenfalls hinterlegt haben.
+3. Am Router Port 80/TCP und 443/TCP auf `192.168.10.95` stellen, für HTTP/3 optional auch 443/UDP.
+4. Erst einen Host aktivieren und das Zertifikat prüfen, dann die übrigen.
+5. In AdGuard die Umschreibungen auf `192.168.10.95` stellen. Vorher laufen interne Zugriffe weiter
+   über NPM und fehlen in der Statistik.
+6. NPM erst nach einigen Tagen ohne Probleme abschalten und danach seine Adresse aus den
+   `trusted_proxies` von Home Assistant entfernen.
+
+Hinter Cloudflare oder einem anderen vorgeschalteten Proxy dessen IP-Bereiche unter *Einstellungen →
+Vertrauenswürdige Proxys* eintragen. Sonst erscheint in der Statistik die IP des Proxys. Geräte, die
+den Router statt AdGuard als DNS nutzen, kommen über die öffentliche IP und erscheinen als
+`192.168.10.1`.
+
+## Funktionsumfang
+
+**Enthalten:** Proxy-Hosts mit mehreren Domains, HTTP/HTTPS-Ziele (auch selbstsigniert), WebSockets,
+HSTS, Zertifikatsstatus, Health Checks, Benachrichtigungen, Zugriffslisten, Standardseite, Länderkarte, Länder sperren oder freigeben, automatische IP-Sperre, Sicherheits-Header, Updates, Statistik über 1 Std. bis
+30 Tage, Live-Zugriffslog mit Filtern, Länder-Erkennung, Bot-Erkennung.
+
+**Nicht enthalten (anders als NPM):** Custom Locations,
+eigene Nginx-Konfiguration, Wildcard-Zertifikate (DNS-Verfahren), mehrere Benutzer.
+
+## Standardseite
+
+**Standardseite** unter *Einstellungen → Standardseite*: die Antwort auf Port 80 und 443 für Namen und
+IP-Adressen ohne Host. Zur Wahl stehen Fehlerseite 404, eigene HTML-Seite, Weiterleitung und Verbindung
+schließen. Auf Port 443 zeigt der Browser zuerst eine Zertifikatswarnung, weil es für unbekannte Namen kein
+gültiges Zertifikat geben kann. Das Ersatzzertifikat `proxypanel-default.internal` verrät dabei keine echte
+Domain. Bei „Verbindung schließen“ scheitert der Handshake, solche Versuche fehlen dann in den Zugriffen.
+
+## Health Checks
+
+Das Panel prüft jedes aktive Ziel jede Minute direkt, nicht über Caddy. Diese Anfragen erscheinen also
+nicht in der Statistik, wohl aber im Log des Dienstes (User-Agent `Proxypanel-Healthcheck/1`).
+
+- **Erreichbar:** jede HTTP-Antwort unter 500, auch `302` oder `401`. Der Dienst antwortet dann, er
+  verlangt nur etwas vom Client. Weiterleitungen werden nicht verfolgt.
+- **Ausgefallen:** zwei Fehlschläge in Folge. Ein erster Fehlschlag wird nach 15 s wiederholt, bis dahin
+  steht der Host auf „Unsicher“.
+- **Verlauf:** Einzelprüfungen und Ereignisse bleiben 31 Tage gespeichert.
+
+Geprüft wird die Strecke von diesem Container zum Ziel, also nicht, ob der Dienst aus dem Internet oder
+hinter Caddy funktioniert.
+
+## Benachrichtigungen
+
+Einrichtung unter *Einstellungen → Benachrichtigungen*, für Telegram und E-Mail (SMTP).
+
+- **Inhalt:** eine Nachricht bei jedem Ausfall und jeder Erholung, mit Grund, Dauer und allen aktuell
+  ausgefallenen Hosts. Es gibt keine wiederholten Erinnerungen während eines Ausfalls.
+- **Zeitverhalten:** Ein Ausfall wird nach etwa 40 bis 100 Sekunden gemeldet. Ereignisse innerhalb von
+  rund 20 Sekunden landen in einer Sammelnachricht.
+- **Warteschlange:** Scheitert der Versand, wird er mit wachsendem Abstand wiederholt (30 Sekunden bis
+  15 Minuten), auch über Neustarts hinweg. Ereignisse von vor dem Einschalten eines Kanals werden nicht
+  nachgeliefert.
+- **Geheimnisse:** Bot-Token und SMTP-Passwort liegen in der Datenbank (`0600`, Benutzer `proxypanel`) und
+  werden von der API nie zurückgegeben. Das Panel läuft über HTTP, beim Speichern gehen sie also
+  unverschlüsselt durchs LAN.
+- **Mailserver:** Das Zertifikat wird immer geprüft. Fehlt STARTTLS, bricht der Versand ab, statt
+  unverschlüsselt weiterzumachen. Zugangsdaten gehen nie über eine unverschlüsselte Verbindung.
+
+**Grenze:** Das Panel läuft selbst auf diesem Container. Ist er aus oder hat er kein Internet, kommt keine
+Nachricht, im zweiten Fall erst danach. Dagegen hilft nur eine Überwachung von außen.
+
+## Updates
+
+Seite *Updates* im Panel: Versionen aller Komponenten, ausstehende Pakete, Verlauf und automatische Updates.
+
+Das Panel läuft ohne Rechte. Updates führt der Root-Dienst `proxypanel-agent` aus, den das Panel nur über eine
+Auftragsdatei aus einer festen Liste anstößt (`/var/lib/proxypanel-agent/request`). Inhalte aus diesem Verzeichnis gelten
+als nicht vertrauenswürdig: Der Dienst liest sie ohne Symlinks und führt sie nie als Befehl aus. Ein kompromittiertes
+Panel kann so Updates oder die Ländersperre auslösen, aber keine eigenen Befehle als Root starten.
+
+| Komponente | Quelle | Absicherung |
+|---|---|---|
+| Debian-Pakete | apt | Sicherheitsupdates laut Herkunft `*-Security`, Konfigurationen bleiben erhalten |
+| Caddy | offizielles Caddy-Paket | Prüft nach dem Update Dienst und Port 443, sonst Rückfall auf die alte Version |
+| Proxypanel | Neubau aus `/root/reverseproxy` mit neuestem Go und aktuellen Bibliotheken | Tests müssen bestehen, Bau im Speicherkäfig (800 MB), Rückfall bei Startfehlern |
+| Länder-Datenbank | DB-IP, monatlich | |
+
+**Automatik:** jede Nacht zwischen 3:30 und 4:00 Uhr (`proxypanel-update.timer`). Vorgabe: Sicherheitsupdates, Caddy und
+Panel-Neubau, einzeln abschaltbar. Automatische und fehlgeschlagene Läufe werden über die Benachrichtigungen gemeldet.
+Nur der Fall „Caddy startet nicht“ fällt automatisch zurück, andere Pakete lassen sich nicht zuverlässig zurückrollen.
+Der Kernel kommt vom Proxmox-Host und muss dort aktualisiert werden.
+
+**Schwachstellen:** Das Panel gleicht täglich seine Go-Version und Bibliotheken mit [OSV](https://osv.dev) ab (übertragen
+werden nur Modulnamen und Versionen). Gezählt wird nur, was ein wirklich eingebundenes Paket betrifft (`deps.txt`).
+
+## Download und Upload
+
+Die *Übersicht* zeigt die Datenmenge aus Sicht der Besucher: **Download** sind die von Caddy ausgelieferten Daten,
+**Upload** die an Caddy gesendeten. Beide Diagramme haben eine eigene Skala, weil sich die Werte oft um ein Vielfaches
+unterscheiden. Gezählt werden nur Inhalte ohne Header und TLS, auch Zugriffe aus dem LAN. Der Wert passt deshalb nicht zur
+Anzeige des Routers.
+
+## Host-Arten
+
+Unter *Hosts* legst du pro Domain fest, was passiert:
+
+- **Reverse Proxy:** leitet an einen Dienst weiter.
+- **Weiterleitung:** schickt Besucher mit 301, 302, 307 oder 308 zu einer anderen Adresse, auf Wunsch mit Pfad und Abfrage.
+- **404-Host:** belegt die Domain mit gültigem Zertifikat und antwortet immer mit 404.
+- **Statusseite:** zeigt öffentlich, welche der ausgewählten Dienste laufen.
+
+Eine Statusseite ist eine statische Datei, die das Panel jede Minute neu erzeugt und Caddy direkt ausliefert. Das Panel
+bleibt so aus dem Internet unerreichbar. Die Seite enthält nur Domains, Zustände, Verfügbarkeit und Zeitpunkte, keine
+Ziele, internen Adressen oder Fehlertexte. Fällt das Panel aus, bleibt der letzte Stand stehen, das zeigt der Zeitstempel.
+
+## Fehlerseiten
+
+Auf der Seite *Fehlerseiten* stellst du ein, was Besucher im Browser sehen, wenn Caddy selbst einen Fehler meldet.
+Es gibt vier Gruppen: nicht erreichbar (502, 503, 504), kein Zugriff (401, 403), nicht gefunden (404) und sonstige Fehler. Pro
+Gruppe gibt es Titel und Text oder eine eigene HTML-Seite, in der `{{code}}` für den Status steht.
+
+- **Nur für Browser:** Eine Seite bekommt nur, wer HTML annimmt. Apps und APIs erhalten den Status ohne Inhalt.
+- **Fehler der Anwendung bleiben:** Sendet ein Dienst selbst eine 500 oder 503, wird sie unverändert durchgereicht.
+- **Gilt für alle Hosts:** Eigene Seiten pro Host gibt es nicht.
+- **Standardseite:** Unbekannte Domains zeigen die 404-Seite nur, wenn als Standardseite „Fehlerseite 404“ gewählt ist.
+
+## HTTP-Versionen und Verschlüsselung
+
+**HTTP/1.1, HTTP/2 und HTTP/3** liefert Caddy ohne Zusatzmodul. HTTP/3 läuft über QUIC auf **UDP-Port 443**. Der Router muss diesen Port
+also zusätzlich zu TCP 443 weiterleiten, sonst fallen Clients still auf HTTP/2 zurück. Die Übersicht zeigt, welche Versionen genutzt
+werden. 0-RTT ist bei HTTP/3 abgeschaltet, weil solche Daten wiederholt eingespielt werden können.
+
+Pro Host unter *Hosts → Bearbeiten → Verschlüsselung*:
+
+- **HTTPS erzwingen (Vorgabe):** Port 80 leitet auf HTTPS weiter. Abgeschaltet ist der Dienst auch unverschlüsselt erreichbar, das geht nicht
+  zusammen mit HSTS oder einer Zugriffsliste mit Benutzern.
+- **HSTS:** Browser merken sich ein Jahr lang, nur noch HTTPS zu verwenden.
+- **TLS-Mindestversion:** 1.2 oder 1.3. HTTP/3 nutzt immer TLS 1.3.
+- **An BSI TR-02102-2 (2026-01) ausrichten:** siehe unten.
+
+Hat ein Host eigene TLS-Regeln, muss der Name im TLS-Handshake zum Host passen, sonst gibt es 421. So lassen sich die Regeln nicht über die
+Verbindung eines anderen Hosts umgehen. Anfragen ohne passenden Namen (SNI) an solche Hosts sind damit nicht möglich.
+
+### BSI TR-02102-2
+
+Die Option setzt die Empfehlungen der Fassung 2026-01 um, soweit Caddy sie zulässt. Die Grundlage ist `crypto/tls` aus Go.
+
+| Bereich | Umsetzung | Richtlinie |
+|---|---|---|
+| Versionen | TLS 1.2 und 1.3, auf Wunsch nur 1.3 | TLS 1.3 bevorzugt, TLS 1.2 bis 2031, ältere nicht |
+| Cipher-Suiten TLS 1.2 | ECDHE mit AES-GCM | Tabelle 3. CBC nur mit Encrypt-then-MAC, das Go nicht kann, darum nicht aktiviert |
+| Schlüsseleinigung | secp256r1, secp384r1, secp521r1 | Tabellen 6 und 10. Brainpool wird bevorzugt, secp ist zulässig, wenn es nicht verfügbar ist |
+| 0-RTT | Abgeschaltet | Abschnitt 3.4.1 |
+| Kompression, Heartbeat | Gibt es in Go nicht | Abschnitte 3.3.4.3 und 3.3.4.6 |
+
+**Das erfüllt die Option nicht vollständig:**
+
+- **ChaCha20 in TLS 1.3:** Go lässt sich die Cipher-Suiten von TLS 1.3 nicht vorschreiben, `TLS_CHACHA20_POLY1305_SHA256` bleibt verfügbar. Sie steht
+  nicht in Tabelle 13. Clients mit AES-Hardware bekommen AES, die Suite bleibt aber wählbar. Für eine förmliche Konformität reicht das nicht.
+- **Zertifikat:** Die Richtlinie verlangt bei RSA mindestens 3000 Bit und rät von PKCS #1 v1.5 ab. Let's Encrypt liefert hier ECDSA mit P-256, das passt. Ein eigenes RSA-Zertifikat musst du selbst prüfen.
+- **Strecke zum Ziel:** Die Option gilt zwischen Besucher und Proxy, nicht zwischen Proxy und Dienst. Auch Abschnitt 4 (Schlüsselspeicherung, Zufallszahlen) deckt sie nicht ab.
+
+**Nachteil:** Mit der Option entfällt X25519MLKEM768, die quantensichere Schlüsseleinigung, die aktuelle Browser sonst nutzen. Das BSI empfiehlt
+X25519 und dieses Verfahren nicht und will erst SecP256r1MLKEM768 aufnehmen, sobald der RFC vorliegt. Klassische Verfahren allein empfiehlt es nur bis Ende 2031.
+Ohne Vorgabe, die Option einzuhalten, ist die Standardeinstellung gegen spätere Entschlüsselung daher besser geschützt.
+
+## Zugriffslisten
+
+Die Seite *Zugriffslisten* legt wiederverwendbare Regeln an, die du unter *Hosts → Bearbeiten → Zugriff* einem Reverse Proxy oder einer
+Statusseite zuweist. Eine Liste enthält Benutzer mit Passwort (bcrypt), erlaubte und gesperrte IP-Adressen.
+
+| Art | Erlaubte Adresse | Andere Adresse |
+|---|---|---|
+| **Beides nötig** | Login-Seite | Kein Zugriff, auch kein Login |
+| **Eine Bedingung genügt** | Direkt durch | Login-Seite |
+
+Gesperrte Adressen kommen nie durch. Stehen keine erlaubten Adressen in einer „Beides nötig“-Liste, reicht die Anmeldung von überall. Die
+Wartungsseite gilt vor der Anmeldung, bei reinen IP-Listen danach.
+
+**Die Liste „Intern“** ist von Anfang an da und lässt sich nicht löschen. Sie legt fest, was überall als intern gilt: für Hosts mit dieser Liste, für Streams mit „Nur intern“, für die Wartungs-Ausnahme und die automatische IP-Sperre, die diese Netze nie sperrt. Sie enthält nur Netze, keine Benutzer. Ein Host ohne Liste ist öffentlich. Andere Adressen erhalten eine
+403. Die Zertifikatsprüfung von Let's Encrypt ist davon nicht betroffen, interne Hosts bekommen also trotzdem ein gültiges Zertifikat. Der Name steht dann aber in den öffentlichen Zertifikatslogs und im öffentlichen DNS.
+
+Geräte, die den Router statt AdGuard als DNS nutzen, kommen per Hairpin-NAT als `192.168.10.1` an und zählen damit als intern.
+
+**Listen ohne Benutzer** prüft Caddy selbst, ohne Anmeldedienst und ohne Login-Seite. Sie laufen also auch, wenn der Dienst ausfällt, und vertragen sich mit HTTP ohne HTTPS-Zwang.
+
+- **Login-Seite statt Dialog:** Ein eigener Dienst `proxypanel-auth` zeigt sie. Er lauscht nur auf `127.0.0.1:8081` und hat keine
+  Verwaltungsfunktionen, das Panel bleibt aus dem Internet unerreichbar. Abmelden geht unter `/.proxypanel-auth/logout` auf dem jeweiligen Host.
+- **Sitzungen:** Signiertes Cookie (HMAC-SHA-256) mit `HttpOnly`, `Secure` und `SameSite=Lax`, gültig für genau diesen Host und einstellbar von einer Stunde bis 30 Tage.
+  Ein neues Passwort oder das Löschen des Benutzers beendet die Sitzung, Abmelden löscht nur das Cookie im Browser. Das Cookie wird nicht an den Dienst weitergegeben.
+- **Schutz:** Nach 8 Fehlversuchen ist die Adresse 15 Minuten gesperrt, Fehlversuche zählen auch für die automatische IP-Sperre.
+  Fällt der Dienst aus, antworten geschützte Hosts mit 502, sie stehen also nie offen.
+- **Grenzen:** Apps und Schnittstellen können sich nicht auf einer Webseite anmelden, sie brauchen „Eine Bedingung genügt“ mit erlaubter Adresse. Eine Liste
+  verlangt HTTPS und lässt sich nicht mit dem einfachen Passwortschutz kombinieren. Der Dienst selbst erfährt nicht, wer angemeldet ist, und jeder Host verlangt eine eigene Anmeldung.
+
+## Häufige Angriffe blockieren
+
+Im Host unter *Zugriff* schaltest du pro Reverse Proxy die Regeln von „Block Common Exploits“ aus Nginx Proxy Manager an. Ab Werk ist das aus. Treffer bekommen 403 über die normale Fehlerseite, noch vor Zugriffsliste und Wartung.
+
+- **Abfrage:** SQL-Injection, Datei-Injection, Angriffsmuster wie `proc/self/environ` und die Spam-Wörter aus NPM. Anders als in NPM gelten die SQL- und Skript-Regeln unabhängig von Groß- und Kleinschreibung, sonst käme `UNION SELECT` durch.
+- **User-Agent:** die Liste aus NPM, etwa `libwww-perl` und `Indy Library`.
+- **Pfad, zusätzlich zu NPM:** `/.git`, `/.env` samt Varianten wie `/.env.local` und `/wp-config.php` samt Sicherungen wie `/wp-config.php.bak`. `/repo.git` eines Git-Servers bleibt erlaubt, `.gitignore` und `.github` ebenso.
+- **Fehlalarme:** Die NPM-Regeln treffen auch unkodierte Adressen wie `?redirect=http://…` und Suchanfragen mit einem der Spam-Wörter. Antwortet eine Anwendung plötzlich mit 403, schalte den Filter für diesen Host ab.
+- **Grenzen:** Das ist kein WAF, sondern ein Filter gegen plumpe Massenscans. Kodierte Angriffe kommen durch, er ersetzt also keine Updates der Anwendungen.
+
+## Wartung
+
+Ein Reverse Proxy lässt sich mit dem Baustellen-Hütchen in der Host-Liste oder unter *Hosts → Bearbeiten → Wartung* auf Wartung
+setzen. Besucher sehen dann sofort die Wartungsseite, das Ziel wird nicht mehr angesprochen.
+
+- **Seite:** Titel, Text und eigenes HTML stehen auf der Seite *Fehlerseiten*, pro Host lässt sich der Text ersetzen. Die Seite lädt
+  sich alle 30 Sekunden selbst neu, Browser kommen also von allein zurück. Apps und APIs bekommen nur den Status.
+- **Status 503 mit `Retry-After`:** Suchmaschinen und Clients wissen so, dass es nur vorübergehend ist.
+- **Intern erreichbar:** Optional bleibt der Dienst aus den internen Netzen normal erreichbar, zum Testen während der Wartung. Ist das
+  aktiv, siehst du die Wartungsseite aus deinem LAN nicht.
+- **Überwachung:** Während der Wartung gibt es keine Health Checks, keine Ausfallmeldungen und keine Verfügbarkeitswerte. Die Statusseite zeigt
+  „Wartung“. Nach dem Ende startet sofort eine neue Prüfung.
+- **IP-Regeln bleiben:** Ein Host mit der Liste „Intern“ zeigt Fremden weiter die 403, nicht die Wartungsseite.
+
+## Zertifikate
+
+Die Seite *Zertifikate* zeigt pro Domain, was Besucher tatsächlich bekommen, und ermittelt das per TLS-Handshake. Eigene
+Zertifikate (PEM, auch Wildcard) gelten automatisch für alle passenden Domains. Für solche Domains holt Caddy keines.
+
+### Let's Encrypt für andere Anwendungen
+
+Unter *Zertifikate → Let's Encrypt für andere Anwendungen* legst du Zertifikate für beliebige Domains an, auch ohne passenden Host, und lädst
+`fullchain.pem` und `privkey.pem` herunter. Caddy holt und erneuert sie wie alle anderen. Zertifikate der Hosts lassen sich so ebenfalls herunterladen.
+
+- **Voraussetzung:** Die Domain zeigt per DNS auf diesen Server, Port 80 ist aus dem Internet erreichbar. Geprüft wird über HTTP, darum eine Domain pro Eintrag und keine Wildcards. Das Panel prüft vorab nur, ob es einen DNS-Eintrag gibt. Bei einem Wildcard-Eintrag besteht jeder Name diese Prüfung, und Let's Encrypt stellt sofort aus.
+- **Erneuerung:** Caddy erneuert von selbst, deine Anwendung bekommt das aber nicht mit. Du bekommst eine Benachrichtigung, sobald ein neues Zertifikat bereitliegt, und musst es dort austauschen.
+- **Export:** Die Dateien kopiert der Dienst `proxypanel-certexport`. Er läuft als `caddy`, ohne Netz, und das Panel selbst kommt nicht an Caddys Speicher.
+- **Schlüssel:** Der Download ist nur angemeldet möglich und wird im Journal des Panels protokolliert. Das Panel läuft über HTTP, der Schlüssel geht beim Download also unverschlüsselt durchs Netz. Der Ordner `/var/lib/proxypanel/acme-export` enthält private Schlüssel im Klartext.
+- **Öffentlich sichtbar:** Jede Domain steht danach dauerhaft in den öffentlichen Zertifikatslogs.
+- **Abholen per Skript:** Die Dateien liegen unter `/var/lib/proxypanel/acme-export/<domain>/fullchain.pem` und `privkey.pem`, der Pfad bleibt bei Erneuerungen gleich. Lesen dürfen root und die Gruppe `proxypanel-certs`. Diese Gruppe sieht die Schlüssel aller hier angelegten Zertifikate, aber nicht die Datenbank, Caddys Speicher oder hochgeladene Schlüssel. `status.json` im selben Ordner nennt Fingerprint und Ablaufdatum. Ein geprüftes Beispiel steht in `deploy/fetch-cert.example.sh`.
+
+  ```bash
+  useradd --create-home --shell /bin/sh --groups proxypanel-certs certsync
+  ```
+
+  In `~certsync/.ssh/authorized_keys` den Schlüssel mit `restrict` eintragen: `restrict ssh-ed25519 AAAA… name@rechner`. Das sperrt Weiterleitungen und Terminal, einzelne Befehle bleiben möglich.
+
+**Eigene Zertifikate hochladen:**
+
+- **Prüfung beim Hochladen:** Schlüssel passt zum Zertifikat, nicht abgelaufen, Domains vorhanden, RSA mindestens 2048 Bit,
+  kein passwortgeschützter Schlüssel. Selbstsignierte Zertifikate sind erlaubt und werden gekennzeichnet.
+- **Speicherort:** `/var/lib/proxypanel/caddy/certs`, lesbar für Panel und Caddy. Die API gibt den Schlüssel nie zurück.
+  Backups dieses Ordners enthalten also private Schlüssel im Klartext.
+- **Ablauf:** Warnung per Benachrichtigung 30, 14, 7 Tage und 1 Tag vorher, bei automatischen Zertifikaten 7 Tage und 1 Tag vorher.
+  Ein abgelaufenes eigenes Zertifikat wird aus Caddy entfernt, für öffentliche Domains übernimmt dann wieder Let's Encrypt.
+
+## Streams
+
+Die Seite *Streams* leitet TCP- und UDP-Ports weiter, ohne Domain und ohne Zertifikat. Caddy kann das ohne Fremd-Plugin
+nicht, darum übernimmt das der eigene Dienst `proxypanel-streams`. Er läuft als `proxypanel` und darf nur zusätzlich Ports
+unter 1024 öffnen. Er läuft weiter, wenn das Panel neu startet, wird bei einem Panel-Update aber kurz neu gestartet.
+
+- **Zugriff:** Vorgabe ist „Nur intern“. IP-Sperren und Länderregeln gelten auch hier, bestehende Verbindungen einer
+  neu gesperrten Adresse werden getrennt. Länderregeln wirken für Streams auf jedem Port, nicht nur auf 443.
+- **Grenzen:** höchstens 1024 Verbindungen pro Stream und 64 pro Adresse, 1024 UDP-Sitzungen. UDP-Sitzungen enden nach 60 Sekunden Stille,
+  einzelne UDP-Antworten über 16 KB werden abgeschnitten. Das Ziel sieht die Adresse dieses Servers, nicht die des Besuchers.
+- **Gesperrt als Ziel oder Port:** dieser Server selbst als Ziel sowie die Ports 22, 25, 80, 443, 2019 und 8080.
+- **Router:** Für den Zugriff aus dem Internet muss der Router den Port an diesen Server weiterleiten.
+
+## Länder sperren oder freigeben
+
+Seite *Sicherheit*. Zwei Modi stehen zur Wahl, jeder behält seine eigene Länderliste:
+
+- **Gewählte Länder sperren:** Alle anderen dürfen zugreifen.
+- **Nur gewählte Länder freigeben:** Alle anderen werden abgewiesen, auch Adressen ohne bekanntes Land. Eine leere
+  Freigabe ist nicht möglich, und findet die Datenbank für die Länder keine Netze, bleibt die bisherige Regel aktiv.
+
+Verbindungen werden per `nftables` auf Port 443 verworfen (TCP und UDP), bevor sie Caddy erreichen. Das gilt für alle
+Hosts. Die Länderzuordnung stammt aus der DB-IP-Datenbank und ist nicht perfekt.
+
+- **Port 80 bleibt offen:** Let's Encrypt prüft von Servern in mehreren Ländern aus, dort gibt es nur die Weiterleitung
+  auf HTTPS. Mit aktiver Sperre ist die Prüfung über Port 443 (`tls-alpn`) abgeschaltet.
+- **Keine Selbstaussperrung im LAN:** Private Adressbereiche können nie gesperrt werden.
+- **Grenzen:** Eine Sperre hält keine gezielten Angreifer auf (VPN, Cloud-Server im erlaubten Land). Gesperrte Verbindungen
+  erscheinen nicht in den Zugriffen, die Seite zeigt nur einen Zähler (Stand der letzten Prüfung).
+- **Neustart:** `proxypanel-firewall.service` lädt die Sperre beim Booten vor Caddy, auch nach jeder neuen Länder-Datenbank.
+
+## Blocklisten
+
+Unter *Sicherheit → Blocklisten* schaltest du fertige Listen einzeln an. Ab Werk ist alles aus, und solange nichts an ist, lädt das Panel nichts herunter.
+
+| Schalter | Quelle |
+|---|---|
+| Gesamtliste (empfohlen) | Spamhaus DROP, FireHOL, blocklist.de, DShield und Botnetze zusammen, ohne Tor, Cloud und KI-Bots |
+| Spamhaus DROP | `spamhaus.org/drop`, IPv4 und IPv6 |
+| FireHOL | `firehol_level1` |
+| blocklist.de | `lists.blocklist.de/lists/all.txt` |
+| DShield | `dshield.netset` über FireHOL |
+| Botnetze | Feodo Tracker von abuse.ch |
+| Tor | Ausgangsknoten von `check.torproject.org` |
+| Cloud-Netze | AWS, Google Cloud, Oracle Cloud, DigitalOcean |
+| KI-Bots | Veröffentlichte Adressen von OpenAI und Perplexity |
+
+- **Vor TLS:** Die Listen liegen in der nftables-Tabelle `proxypanel_blocklists`. Pakete an Port 443 (TCP und UDP) werden verworfen, bevor Caddy sie sieht.
+- **Port 80 bleibt offen,** weil Let's Encrypt unter anderem aus der Cloud prüft. Dort gibt es nur die Weiterleitung auf HTTPS. Hosts mit erlaubtem HTTP und Streams sind von den Listen nicht geschützt. Mit aktiver Liste prüft Caddy nur noch über Port 80.
+- **Nie gesperrt:** private Netze, die Liste „Intern“, vertrauenswürdige Proxys und die Einträge unter *Automatische IP-Sperre → Nie sperren*. Das gilt auch, wenn eine Liste sie enthält: FireHOL führt zum Beispiel `10.0.0.0/8`.
+- **Aktualisierung:** alle 6 Stunden. Scheitert ein Abruf oder enthält die Antwort keine Adressen, bleibt die letzte Fassung aktiv, und das Panel versucht es alle 30 Minuten erneut. Netze größer als /8 (IPv4) oder /16 (IPv6) werden verworfen.
+- **Neue Listen ohne Update:** Jede Liste per HTTPS lässt sich als eigene Liste eintragen, in Text, CSV oder JSON. Einen zentralen Katalog, der von selbst wächst, gibt es nicht: Ein fremder Dienst könnte darüber bestimmen, wen dieser Server aussperrt. Die fest eingebauten Quellen ändern sich nur mit einer neuen Panel-Version.
+- **KI-Bots:** Die Liste erkennt nur Anbieter, die ihre Adressen veröffentlichen.
+- **Cloud-Netze:** Azure, Hetzner und andere fehlen. Der Schalter sperrt auch nützliche Dienste aus diesen Netzen, etwa externes Monitoring.
+
+## Automatische IP-Sperre
+
+Seite *Sicherheit*. Das Panel wertet jede Zeile des Access-Logs aus und sperrt auffällige Adressen auf Port 80 und 443
+(eigene `nftables`-Tabelle `proxypanel_bans`, Dienst `proxypanel-bans`). Auslöser innerhalb von 10 Minuten:
+
+| Regel | Vorgabe | Anmerkung |
+|---|---|---|
+| Scan-Pfade | 3 verschiedene | `/.env`, `/.git/config`, `phpinfo`. WordPress- und CGI-Pfade zählen nur, wenn der Server sie nicht ausliefert |
+| Anmeldefehler | 30 | 401, 403, außerdem 400 und 422 bei POST auf Anmeldepfade. Mindestens zwei Drittel aller Anfragen |
+| Nicht gefundene Seiten | 30 verschiedene | Mindestens zwei Drittel aller Anfragen |
+| Unbekannte Hostnamen | 5 verschiedene | Durchprobieren von Subdomains |
+
+- **Dauer:** 24 Stunden, beim zweiten Mal 7 Tage, danach 30 Tage. Alles ist einstellbar, 0 schaltet eine Regel ab.
+- **Nie gesperrt:** private Netze, die Netze der Zugriffsliste „Intern“, vertrauenswürdige Proxys und die Liste
+  „Nie sperren“. IPv6 wird als `/64` gesperrt, weil einem Anschluss dort ein ganzes Netz gehört.
+- **Probelauf:** „Letzte 24 Stunden prüfen“ zeigt, wen die aktuellen Regeln getroffen hätten, und kann sie sperren.
+- **Grenzen:** Anwendungen, die falsche Passwörter mit Status 200 beantworten (etwa Home Assistant), lassen sich an
+  Anmeldefehlern nicht erkennen. Hinter einer gemeinsam genutzten Adresse (Mobilfunk mit CGNAT) trifft eine Sperre auch andere.
+- **Neustart:** Sperren liegen in der Datenbank und werden beim Booten vor Caddy geladen.
+
+## Sicherheits-Header und Server-Kennung
+
+**Pro Host** unter *Hosts → Bearbeiten → Erweitert*. Header, die die Anwendung selbst sendet, bleiben unverändert.
+
+- **Standard (Vorgabe):** `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
+- **Streng:** zusätzlich `X-Frame-Options: SAMEORIGIN`, `Permissions-Policy` ohne Kamera, Mikrofon, Standort,
+  Zahlung und USB sowie eine `Content-Security-Policy` nur mit `frame-ancestors`, `object-src` und `base-uri`.
+  Das kann Einbettungen wie Node-RED im Home-Assistant-Dashboard und die Sprachsteuerung verhindern.
+
+**Für alle Hosts** unter *Sicherheit → Server-Kennung*: entfernt `Server`, `Via`, `X-Powered-By`, `X-AspNet-Version`
+und `X-AspNetMvc-Version` aus den Antworten.
+
+## Aufbau
+
+```
+Internet → Caddy (:80, :443) → Dienste im Netz
+             │ access.log (JSON)
+             ▼
+         proxypanel (:8080) ── SQLite ── Web-Oberfläche
+             │ Admin-API (localhost:2019)
+             └──────────────► Caddy
+```
+
+- **Der Proxy hängt nicht am Panel.** Caddy startet aus `/var/lib/proxypanel/caddy/caddy.json`. Fällt
+  das Panel aus, laufen alle Hosts weiter, es fehlt nur die Verwaltung.
+- **Änderungen sind atomar.** Eine Änderung wird erst gespeichert, wenn Caddy sie angenommen hat.
+- **Keine doppelten Zählungen.** Der Leseversatz im Log wird zusammen mit den Zeilen gespeichert.
+
+| Datei | Inhalt |
+|---|---|
+| `store.go` | Datenbank, Hosts, Validierung |
+| `caddy.go` | Erzeugung der Caddy-Konfiguration |
+| `ingest.go` | Einlesen des Access-Logs, Wartung, GeoIP |
+| `stats.go` | Statistik, Zugriffsliste, Zertifikatsprüfung |
+| `health.go` | Health Checks und deren Auswertung |
+| `notify.go` | Benachrichtigungen über Telegram und E-Mail |
+| `agent.go` | Root-Dienst für Updates |
+| `updates.go` | Update-Seite und Schwachstellenprüfung |
+| `firewall.go` | Länder sperren oder freigeben |
+| `guard.go` | Automatische IP-Sperre |
+| `accesslists.go`, `authsvc.go` | Zugriffslisten und Anmeldedienst |
+| `acmecerts.go` | Let's Encrypt für andere Anwendungen und Export-Dienst |
+| `blocklists.go` | Blocklisten: Download, Zusammenführen und nftables |
+| `exploits.go` | Regeln für „Häufige Angriffe blockieren“ |
+| `api.go` | HTTP-API, Anmeldung |
+| `web/` | Oberfläche ohne externe Abhängigkeiten |
+| `deploy/` | systemd-Dienste und `install.sh` |
+| `tools/` | Erzeugung der Kartendaten |
+
+## Betrieb
+
+```bash
+sh deploy/install.sh
+```
+
+```bash
+GOFLAGS=-p=1 GOGC=50 go test -vet=off ./...
+```
+
+```bash
+journalctl -u caddy -u proxypanel -f
+```
+
+Die Installation baut und prüft das Programm im Speicherkäfig und aktualisiert die Dienste, Daten bleiben erhalten.
+Caddy wird dabei nicht neu gestartet. `go vet` ist abgeschaltet, weil es die SQLite-Bibliothek mitprüft und dabei bei
+1 GB RAM vom OOM-Killer beendet wird.
+
+**Sicherung:** `/var/lib/proxypanel` enthält alles außer den Zertifikaten. Die liegen in
+`/var/lib/caddy/.local/share/caddy` und lassen sich neu ausstellen.
+
+## Datenschutz
+
+Die Datenbank enthält IP-Adressen, Pfade und User-Agents für die eingestellte Aufbewahrungszeit
+(Standard 30 Tage). Query-Strings werden nicht gespeichert, weil darin oft Tokens stehen. Das rohe
+`access.log` enthält sie allerdings: Es wird bei 100 MB rotiert und höchstens 7 Tage aufbewahrt.
+
+## Messwerte
+
+Gemessen auf diesem Container (Stand 6.11.2026).
+
+| Messung | Ergebnis |
+|---|---|
+| Leerlauf | CPU unter 0,1 % eines Kerns, RAM zusammen rund 20 MB |
+| Statistik bei 3 Mio. Zugriffen (100.000 pro Tag) | 1 Std. 0,06 s, 24 Std. 0,8 s, 7 Tage 6,5 s, 30 Tage 32 s |
+| Speicher-Peak dabei | rund 80 MB |
+| Platzbedarf | rund 250 Byte pro Zugriff |
+| Dauerlast 8.500 Anfragen/s über 2 Log-Rotationen | keine Zeile verloren |
+| Health Checks für 18 Hosts | 0,2 % eines Kerns, rund 36 MB nach 30 Tagen, Seite lädt in 0,7 s |
+
+Teure Statistiken schützt ein Cache: Es läuft nur eine Berechnung gleichzeitig, und das Ergebnis gilt
+mindestens zehnmal so lange, wie die Berechnung gedauert hat. So bleibt die Last durch ein offenes
+Dashboard bei rund 10 % eines Kerns. Die Anzeige „Stand“ nennt den Zeitpunkt der Berechnung.
+
+**Bekannte Grenze:** Ist das Panel während einer Log-Rotation gestoppt, fehlen die bis dahin nicht
+gelesenen Zeilen der alten Datei in der Statistik. Der Proxy selbst ist davon nicht betroffen.
+
+## Hinweise für Tests
+
+`/tmp` ist auf diesem Container ein `tmpfs` und zählt damit zum RAM. Große Testdaten gehören nach
+`/var/tmp`, sonst löst das den OOM-Killer aus.
+
+Die Länder-Erkennung nutzt [DB-IP Country Lite](https://db-ip.com) (CC BY 4.0) und wird monatlich
+aktualisiert.
+
+## Fremde Daten
+
+Alle Dateien liegen im Panel selbst, die Oberfläche lädt nichts von außen.
+
+| Daten | Quelle | Lizenz |
+|---|---|---|
+| Karte (`web/world.json`, erzeugt mit `tools/gen_world.py`) | [Natural Earth](https://www.naturalearthdata.com) über `world-atlas` 2.0.2 | gemeinfrei, ISC |
+| Flaggen (`web/flags/`) | [`flag-icons`](https://github.com/lipis/flag-icons) 7.2.3 | MIT, siehe `web/flags/LICENSE` |
+| Länder-Erkennung (`geoip.mmdb`) | [DB-IP Country Lite](https://db-ip.com) | CC BY 4.0 |

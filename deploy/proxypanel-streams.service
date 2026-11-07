@@ -1,0 +1,31 @@
+[Unit]
+Description=Proxypanel: Streams (TCP und UDP weiterleiten)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=proxypanel
+Group=proxypanel
+ExecStart=/usr/local/bin/proxypanel streams
+Restart=always
+RestartSec=3
+UMask=0077
+Environment=GOMEMLIMIT=150MiB
+MemoryMax=256M
+LimitNOFILE=8192
+# Das einzige Recht über den normalen Benutzer hinaus: Ports unter 1024 öffnen.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=/var/lib/proxypanel/streams
+
+[Install]
+WantedBy=multi-user.target

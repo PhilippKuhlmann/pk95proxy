@@ -1,0 +1,441 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"github.com/oschwald/maxminddb-golang"
+)
+
+const (
+	maxPathLen  = 512
+	maxUALen    = 300
+	maxRefLen   = 300
+	maxHostLen  = 253
+	ingestBatch = 2000
+	// Schutz gegen Log-Fluten, die die Platte füllen würden.
+	maxStoredRows = 30_000_000
+)
+
+type RequestRow struct {
+	ID         int64   `json:"id"`
+	TS         int64   `json:"ts"`
+	Host       string  `json:"host"`
+	Method     string  `json:"method"`
+	Path       string  `json:"path"`
+	Proto      string  `json:"proto"`
+	Status     int     `json:"status"`
+	Bytes      int64   `json:"bytes"`
+	BytesIn    int64   `json:"bytes_in"`
+	DurationMS float64 `json:"duration_ms"`
+	IP         string  `json:"ip"`
+	Country    string  `json:"country"`
+	Client     string  `json:"client"`
+	IsBot      bool    `json:"is_bot"`
+	UA         string  `json:"ua"`
+	Referer    string  `json:"referer"`
+}
+
+type caddyLogLine struct {
+	TS       float64 `json:"ts"`
+	Logger   string  `json:"logger"`
+	Duration float64 `json:"duration"`
+	Size     int64   `json:"size"`
+	// Vom Client empfangene Bytes, also dessen Upload.
+	BytesRead int64 `json:"bytes_read"`
+	Status    int   `json:"status"`
+	Request   struct {
+		RemoteIP string              `json:"remote_ip"`
+		ClientIP string              `json:"client_ip"`
+		Proto    string              `json:"proto"`
+		Method   string              `json:"method"`
+		Host     string              `json:"host"`
+		URI      string              `json:"uri"`
+		Headers  map[string][]string `json:"headers"`
+	} `json:"request"`
+}
+
+func truncate(s string, n int) string {
+	s = strings.ToValidUTF8(s, "�")
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return '�'
+		}
+		return r
+	}, s)
+	if len(s) <= n {
+		return s
+	}
+	cut := n
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+func firstHeader(h map[string][]string, name string) string {
+	if v := h[name]; len(v) > 0 {
+		return v[0]
+	}
+	return ""
+}
+
+// parseLogLine wandelt eine Zeile des Caddy-Access-Logs in eine Datenbankzeile um.
+// Felder wie Host, Pfad und User-Agent stammen vom Client und sind nicht vertrauenswürdig.
+func parseLogLine(line []byte, geo *Geo) (RequestRow, bool) {
+	var l caddyLogLine
+	if err := json.Unmarshal(line, &l); err != nil || l.TS == 0 || l.Request.Method == "" {
+		return RequestRow{}, false
+	}
+	ip := l.Request.ClientIP
+	if ip == "" {
+		ip = l.Request.RemoteIP
+	}
+	ua := firstHeader(l.Request.Headers, "User-Agent")
+	client, bot := classifyUA(ua)
+	return RequestRow{
+		TS:         int64(l.TS * 1000),
+		Host:       truncate(strings.ToLower(hostnameOf(l.Request.Host)), maxHostLen),
+		Method:     truncate(l.Request.Method, 16),
+		Path:       truncate(stripQuery(l.Request.URI), maxPathLen),
+		Proto:      truncate(l.Request.Proto, 16),
+		Status:     l.Status,
+		Bytes:      l.Size,
+		BytesIn:    l.BytesRead,
+		DurationMS: l.Duration * 1000,
+		IP:         truncate(ip, 64),
+		Country:    geo.Country(ip),
+		Client:     truncate(client, 40),
+		IsBot:      bot,
+		UA:         truncate(ua, maxUALen),
+		Referer:    truncate(firstHeader(l.Request.Headers, "Referer"), maxRefLen),
+	}, true
+}
+
+var knownClients = []struct {
+	needle, name string
+	bot          bool
+}{
+	{"googlebot", "Googlebot", true},
+	{"bingbot", "Bingbot", true},
+	{"applebot", "Applebot", true},
+	{"gptbot", "GPTBot", true},
+	{"claudebot", "ClaudeBot", true},
+	{"ahrefsbot", "AhrefsBot", true},
+	{"semrushbot", "SemrushBot", true},
+	{"yandexbot", "YandexBot", true},
+	{"censys", "Censys", true},
+	{"zgrab", "zgrab", true},
+	{"masscan", "masscan", true},
+	{"nuclei", "Nuclei", true},
+	{"nmap", "Nmap", true},
+	{"curl/", "curl", false},
+	{"wget/", "Wget", false},
+	{"python", "Python", true},
+	{"go-http-client", "Go-HTTP-Client", true},
+	{"edg/", "Edge", false},
+	{"edga/", "Edge", false},
+	{"edgios/", "Edge", false},
+	{"opr/", "Opera", false},
+	{"vivaldi/", "Vivaldi", false},
+	{"samsungbrowser/", "Samsung Internet", false},
+	{"firefox/", "Firefox", false},
+	{"fxios/", "Firefox", false},
+	{"crios/", "Chrome", false},
+	{"chrome/", "Chrome", false},
+	{"safari/", "Safari", false},
+}
+
+var botRe = regexp.MustCompile(`bot\b|bot/|crawl|spider|slurp|scan|probe|headless|fetch`)
+
+func classifyUA(ua string) (string, bool) {
+	if strings.TrimSpace(ua) == "" {
+		return "Unbekannt", false
+	}
+	lower := strings.ToLower(ua)
+	bot := botRe.MatchString(lower)
+	for _, k := range knownClients {
+		if strings.Contains(lower, k.needle) {
+			return k.name, k.bot || bot
+		}
+	}
+	// App-Clients melden sich meist als "Name/Version".
+	name := ua
+	if i := strings.IndexAny(name, "/ ("); i > 0 {
+		name = name[:i]
+	}
+	return name, bot
+}
+
+// --- Tail ----------------------------------------------------------------
+
+func fileInode(fi os.FileInfo) uint64 {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return st.Ino
+	}
+	return 0
+}
+
+// runIngest liest das Access-Log fortlaufend. Der Leseversatz wird in derselben
+// Transaktion wie die Zeilen gespeichert, ein Neustart zählt also nichts doppelt.
+func (a *App) runIngest(ctx context.Context) {
+	for ctx.Err() == nil {
+		err := a.tailOnce(ctx)
+		if errors.Is(err, errLogRotated) {
+			continue // Neue Datei sofort öffnen, damit kein Abschnitt verloren geht.
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Printf("Log-Einlesen: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func (a *App) loadTailState() (uint64, int64) {
+	iStr, _ := getSetting(a.db.sql, "tail_inode")
+	oStr, _ := getSetting(a.db.sql, "tail_offset")
+	inode, _ := strconv.ParseUint(iStr, 10, 64)
+	offset, _ := strconv.ParseInt(oStr, 10, 64)
+	return inode, offset
+}
+
+var errLogRotated = errors.New("Log-Datei rotiert")
+
+// tailOnce folgt einer Log-Datei, bis sie rotiert wurde, und kehrt dann zurück.
+func (a *App) tailOnce(ctx context.Context) error {
+	f, err := os.Open(a.cfg.AccessLog)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil // Caddy hat noch nichts geschrieben.
+		}
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	inode := fileInode(fi)
+	savedInode, offset := a.loadTailState()
+	if savedInode != inode || offset > fi.Size() {
+		offset = 0
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return err
+	}
+	reader := bufio.NewReaderSize(f, 256*1024)
+	batch := make([]RequestRow, 0, ingestBatch)
+	var pending bytes.Buffer
+	flush := func() error {
+		if err := a.db.insertRequests(ctx, batch, inode, offset); err != nil {
+			return err
+		}
+		a.guardObserve(ctx, batch)
+		batch = batch[:0]
+		return nil
+	}
+	for {
+		line, err := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			if err == nil { // vollständige Zeile
+				pending.Write(line)
+				offset += int64(pending.Len())
+				if row, ok := parseLogLine(bytes.TrimSpace(pending.Bytes()), a.geo); ok {
+					batch = append(batch, row)
+				}
+				pending.Reset()
+				if len(batch) >= ingestBatch {
+					if err := flush(); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			pending.Write(line) // Zeile noch nicht fertig geschrieben
+		}
+		if err != nil && err != io.EOF {
+			return err
+		}
+		if len(batch) > 0 {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(500 * time.Millisecond):
+		}
+		cur, statErr := os.Stat(a.cfg.AccessLog)
+		if statErr == nil && fileInode(cur) != inode {
+			// Rotiert: Was noch in der alten Datei steht, ist oben bereits gelesen,
+			// sofern der nächste Lesevorgang nichts mehr liefert.
+			if n, _ := reader.Peek(1); len(n) == 0 {
+				return errLogRotated
+			}
+		}
+		if statErr == nil && fileInode(cur) == inode && cur.Size() < offset {
+			return errLogRotated // abgeschnitten
+		}
+	}
+}
+
+func (d *DB) insertRequests(ctx context.Context, rows []RequestRow, inode uint64, offset int64) error {
+	tx, err := d.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.Prepare(`INSERT INTO requests(ts,host,method,path,proto,status,bytes,bytes_in,duration_ms,ip,country,client,is_bot,ua,referer) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, r := range rows {
+		if _, err := stmt.Exec(r.TS, r.Host, r.Method, r.Path, r.Proto, r.Status, r.Bytes, r.BytesIn, r.DurationMS, r.IP, r.Country, r.Client, r.IsBot, r.UA, r.Referer); err != nil {
+			return fmt.Errorf("Einfügen: %w", err)
+		}
+	}
+	if err := setSetting(tx, "tail_inode", strconv.FormatUint(inode, 10)); err != nil {
+		return err
+	}
+	if err := setSetting(tx, "tail_offset", strconv.FormatInt(offset, 10)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// --- Wartung -------------------------------------------------------------
+
+func (a *App) runMaintenance(ctx context.Context) {
+	for {
+		a.prune(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Hour):
+		}
+	}
+}
+
+// prune löscht in kleinen Stücken, damit das Einlesen nicht lange blockiert.
+func (a *App) prune(ctx context.Context) {
+	settings, err := a.db.GetSettings(a.db.sql)
+	if err != nil {
+		log.Printf("Wartung: %v", err)
+		return
+	}
+	cutoff := time.Now().Add(-time.Duration(settings.RetentionDays) * 24 * time.Hour).UnixMilli()
+	a.deleteBatches(ctx, `DELETE FROM requests WHERE id IN (SELECT id FROM requests WHERE ts < ? LIMIT 10000)`, cutoff)
+
+	healthCutoff := time.Now().Add(-healthKeepDays * 24 * time.Hour).UnixMilli()
+	a.deleteBatches(ctx, `DELETE FROM health_checks WHERE id IN (SELECT id FROM health_checks WHERE ts < ? LIMIT 10000)`, healthCutoff)
+	a.deleteBatches(ctx, `DELETE FROM health_events WHERE id IN (SELECT id FROM health_events WHERE ts < ? LIMIT 10000)`, healthCutoff)
+	// Abgelaufene Sperren bleiben eine Weile, damit Wiederholungstäter länger gesperrt werden.
+	banCutoff := time.Now().Add(-banKeepExpired).UnixMilli()
+	if _, err := a.db.sql.Exec(`DELETE FROM ip_bans WHERE expires_at<>0 AND expires_at<?`, banCutoff); err != nil {
+		log.Printf("Wartung: %v", err)
+	}
+
+	var minID, maxID sql.NullInt64
+	if err := a.db.sql.QueryRow(`SELECT MIN(id), MAX(id) FROM requests`).Scan(&minID, &maxID); err == nil && maxID.Valid {
+		if over := maxID.Int64 - minID.Int64 - maxStoredRows; over > 0 {
+			a.deleteBatches(ctx, `DELETE FROM requests WHERE id IN (SELECT id FROM requests WHERE id < ? ORDER BY id LIMIT 10000)`, minID.Int64+over)
+		}
+	}
+	if _, err := a.db.sql.Exec(`DELETE FROM sessions WHERE expires < ?`, time.Now().Unix()); err != nil {
+		log.Printf("Wartung: %v", err)
+	}
+	if _, err := a.db.sql.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		log.Printf("Wartung: %v", err)
+	}
+}
+
+func (a *App) deleteBatches(ctx context.Context, query string, arg int64) {
+	for ctx.Err() == nil {
+		res, err := a.db.sql.Exec(query, arg)
+		if err != nil {
+			log.Printf("Wartung: %v", err)
+			return
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// --- GeoIP ---------------------------------------------------------------
+
+// Geo liefert den Ländercode einer IP. Fehlt die Datenbank, ist alles unbekannt;
+// private Adressen werden immer als LAN geführt.
+type Geo struct {
+	reader *maxminddb.Reader
+	cache  map[string]string
+}
+
+func OpenGeo(path string) *Geo {
+	g := &Geo{cache: map[string]string{}}
+	r, err := maxminddb.Open(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("GeoIP-Datenbank nicht lesbar: %v", err)
+		}
+		return g
+	}
+	g.reader = r
+	return g
+}
+
+func (g *Geo) Country(raw string) string {
+	ip := net.ParseIP(raw)
+	if ip == nil {
+		return ""
+	}
+	if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+		return "LAN"
+	}
+	if g == nil || g.reader == nil {
+		return ""
+	}
+	if c, ok := g.cache[raw]; ok {
+		return c
+	}
+	var rec struct {
+		Country struct {
+			ISOCode string `maxminddb:"iso_code"`
+		} `maxminddb:"country"`
+	}
+	code := ""
+	if err := g.reader.Lookup(ip, &rec); err == nil {
+		code = rec.Country.ISOCode
+	}
+	if len(g.cache) > 100_000 {
+		g.cache = map[string]string{}
+	}
+	g.cache[raw] = code
+	return code
+}

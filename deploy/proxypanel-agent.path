@@ -1,0 +1,9 @@
+[Unit]
+Description=Proxypanel: auf Update-Aufträge warten
+
+[Path]
+PathExists=/var/lib/proxypanel-agent/request/request
+Unit=proxypanel-agent.service
+
+[Install]
+WantedBy=multi-user.target

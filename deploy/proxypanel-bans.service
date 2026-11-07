@@ -1,0 +1,8 @@
+[Unit]
+Description=Proxypanel: IP-Sperrliste laden
+# Die Liste ändert sich bei einer Scan-Welle mehrmals pro Minute.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/proxypanel agent bans

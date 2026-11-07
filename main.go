@@ -1,0 +1,237 @@
+// proxypanel: Verwaltungsoberfläche und Zugriffsstatistik für Caddy.
+package main
+
+import (
+	"context"
+	"embed"
+	"flag"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+//go:embed web
+var webFS embed.FS
+
+type Config struct {
+	Listen      string
+	DataDir     string
+	AccessLog   string
+	CaddyAdmin  string
+	CaddyConfig string
+	TLSProbe    string
+	TelegramAPI string
+	AgentDir    string
+}
+
+type App struct {
+	cfg     Config
+	db      *DB
+	caddy   *CaddyClient
+	geo     *Geo
+	limiter *loginLimiter
+	cache   *statsCache
+	checks  *hostChecker
+	// Stößt nach einer Änderung sofort eine Health-Prüfung an.
+	healthKick chan struct{}
+
+	telegramAPI  string
+	osvAPI       string
+	notifyMu     sync.Mutex
+	notifyStatus map[string]*channelStatus
+	guard        guardState
+	blocklists   blocklistRuntime
+	// Stößt nach einer Änderung sofort einen Abgleich an.
+	blocklistKick chan struct{}
+	blocklistHTTP *http.Client
+	lookupHost    func(ctx context.Context, host string) ([]string, error)
+	statusKick    chan struct{}
+
+	// applyMu serialisiert Änderungen an Hosts und Einstellungen, damit
+	// Datenbank und Caddy-Konfiguration nicht auseinanderlaufen.
+	applyMu sync.Mutex
+}
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "agent" {
+		runAgent(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "certexport" {
+		runCertExport(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "auth" {
+		runAuthService(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "streams" {
+		runStreams(os.Args[2:])
+		return
+	}
+	var cfg Config
+	flag.StringVar(&cfg.Listen, "listen", "0.0.0.0:8080", "Adresse der Web-Oberfläche")
+	flag.StringVar(&cfg.DataDir, "data", "/var/lib/proxypanel", "Datenverzeichnis")
+	flag.StringVar(&cfg.AccessLog, "access-log", "/var/log/caddy/access.log", "Pfad des Caddy-Access-Logs")
+	flag.StringVar(&cfg.CaddyAdmin, "caddy-admin", "http://localhost:2019", "Adresse der Caddy-Admin-API")
+	flag.StringVar(&cfg.CaddyConfig, "caddy-config", "", "Pfad der von Caddy geladenen Konfiguration (Standard: <data>/caddy/caddy.json)")
+	flag.StringVar(&cfg.TLSProbe, "tls-probe", "127.0.0.1:443", "Adresse für die Zertifikatsprüfung")
+	flag.StringVar(&cfg.TelegramAPI, "telegram-api", "https://api.telegram.org", "Adresse der Telegram-API")
+	flag.StringVar(&cfg.AgentDir, "agent-dir", defaultAgentDir, "Verzeichnis des Update-Agenten")
+	flag.Parse()
+	if cfg.CaddyConfig == "" {
+		cfg.CaddyConfig = filepath.Join(cfg.DataDir, "caddy", "caddy.json")
+	}
+
+	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
+		log.Fatalf("Datenverzeichnis: %v", err)
+	}
+	db, err := OpenDB(filepath.Join(cfg.DataDir, "proxypanel.db"))
+	if err != nil {
+		log.Fatalf("Datenbank: %v", err)
+	}
+	defer db.Close()
+	if err := migrateHostAccess(db.sql); err != nil {
+		log.Fatalf("Datenbank: %v", err)
+	}
+	if err := migrateHostPasswords(db.sql); err != nil {
+		log.Fatalf("Datenbank: %v", err)
+	}
+	if err := migrateInternalNetworks(db.sql); err != nil {
+		log.Fatalf("Datenbank: %v", err)
+	}
+
+	app := &App{
+		cfg:           cfg,
+		db:            db,
+		caddy:         NewCaddyClient(cfg.CaddyAdmin),
+		geo:           OpenGeo(filepath.Join(cfg.DataDir, "geoip.mmdb")),
+		limiter:       newLoginLimiter(),
+		cache:         newStatsCache(),
+		healthKick:    make(chan struct{}, 1),
+		statusKick:    make(chan struct{}, 1),
+		blocklistKick: make(chan struct{}, 1),
+		telegramAPI:   strings.TrimRight(cfg.TelegramAPI, "/"),
+		osvAPI:        "https://api.osv.dev",
+	}
+	app.checks = newHostChecker(cfg.TLSProbe)
+
+	if err := app.ensureAdmin(); err != nil {
+		log.Fatalf("Admin-Konto: %v", err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go app.syncCaddyLoop(ctx)
+	go app.runIngest(ctx)
+	go app.runGuard(ctx)
+	go app.runBlocklists(ctx)
+	go app.runStatusPages(ctx)
+	go app.runCertWatch(ctx)
+	go app.runStreamPublisher(ctx)
+	go app.runMaintenance(ctx)
+	go app.runHealthChecks(ctx)
+	go app.runNotifier(ctx)
+	go app.runVulnChecks(ctx)
+
+	srv := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           app.routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      120 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdown)
+	}()
+	log.Printf("proxypanel lauscht auf %s", cfg.Listen)
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
+}
+
+// syncCaddyLoop überträgt die Konfiguration, sobald Caddy erreichbar ist, und
+// prüft danach regelmäßig, ob Caddy neu gestartet wurde und sie noch aktuell ist.
+func (a *App) syncCaddyLoop(ctx context.Context) {
+	synced := false
+	for {
+		if !synced {
+			if err := a.syncCaddy(); err != nil {
+				log.Printf("Caddy noch nicht synchronisiert: %v", err)
+			} else {
+				log.Printf("Caddy-Konfiguration übertragen")
+				synced = true
+			}
+		} else if !a.caddy.Healthy(ctx) {
+			synced = false
+		}
+		wait := 30 * time.Second
+		if !synced {
+			wait = 5 * time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+func (a *App) syncCaddy() error {
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
+	hosts, err := a.db.ListHosts(a.db.sql)
+	if err != nil {
+		return err
+	}
+	settings, err := a.caddySettings(a.db.sql)
+	if err != nil {
+		return err
+	}
+	return a.pushConfig(hosts, settings)
+}
+
+func (a *App) pushConfig(hosts []Host, settings Settings) error {
+	raw, err := BuildCaddyConfig(hosts, settings, a.cfg.AccessLog)
+	if err != nil {
+		return err
+	}
+	if err := a.caddy.Load(raw); err != nil {
+		return err
+	}
+	return writeFileAtomic(a.cfg.CaddyConfig, raw, 0o640)
+}
+
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}

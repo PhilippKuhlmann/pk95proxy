@@ -1,0 +1,35 @@
+[Unit]
+Description=Proxypanel (Verwaltung und Statistik für Caddy)
+After=network-online.target caddy.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=proxypanel
+Group=proxypanel
+SupplementaryGroups=caddy proxypanel-certs
+ExecStart=/usr/local/bin/proxypanel -listen 0.0.0.0:8080
+Restart=always
+RestartSec=3
+UMask=0077
+Environment=GOMEMLIMIT=300MiB
+# /tmp ist hier ein tmpfs: Sortierdateien von SQLite würden dort den RAM füllen.
+Environment=SQLITE_TMPDIR=/var/lib/proxypanel/tmp
+# Zeitangaben in Benachrichtigungen.
+Environment=TZ=Europe/Berlin
+# Bei Lastspitzen hat der Proxy Vorrang vor Statistik-Abfragen.
+Nice=5
+MemoryMax=512M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=/var/lib/proxypanel /var/lib/proxypanel-agent/request
+ReadOnlyPaths=/var/log/caddy
+
+[Install]
+WantedBy=multi-user.target
