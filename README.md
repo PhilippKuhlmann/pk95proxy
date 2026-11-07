@@ -28,6 +28,44 @@ Vertrauenswürdige Proxys* eintragen. Sonst erscheint in der Statistik die IP de
 den Router statt AdGuard als DNS nutzen, kommen über die öffentliche IP und erscheinen als
 `192.168.10.1`.
 
+## Installation neben bestehenden Seiten
+
+Das Panel überträgt beim Start seine Konfiguration an Caddy und ersetzt damit alles, was dort läuft.
+`deploy/install.sh` prüft das vorab und bricht ohne Änderung ab, wenn auf dem Server bereits eigene Seiten
+laufen. Bei einem Caddy mit eigener Konfiguration gibt `PROXYPANEL_TAKEOVER=1` die Übernahme frei. Bei
+nginx, Apache, Docker auf Port 80/443 oder abgeschalteter Caddy-Verwaltung hilft das nicht, diese Dienste
+müssen vorher umziehen. Updates eines schon umgestellten Servers prüft das Skript nicht erneut.
+
+Vor der Übernahme:
+
+1. Das Caddyfile durchsehen. Das Panel leitet nur weiter, es liefert keine Dateien aus. Seiten mit
+   `file_server` oder `php_fastcgi` brauchen vorher einen eigenen Dienst auf einem lokalen Port.
+2. Port 8080 von außen sperren, die Oberfläche läuft nur über HTTP. Zugriff dann per SSH-Tunnel:
+   `ssh -L 8080:127.0.0.1:8080 root@server`.
+
+Übernahme:
+
+```bash
+PROXYPANEL_TAKEOVER=1 sh deploy/install.sh
+```
+
+Die bisherigen Seiten fallen aus, sobald das Panel startet, und kommen zurück, wenn sie als Host eingetragen
+sind. Die Zertifikate bleiben im Speicher von Caddy, ein neuer Host mit derselben Domain nutzt sie weiter.
+Das Skript sichert die alte Konfiguration vorher unter `/var/backups/proxypanel-takeover-*`.
+
+Rückweg (das Panel zuerst stoppen, sonst überträgt es seine Konfiguration erneut):
+
+```bash
+systemctl disable --now proxypanel.service proxypanel-update.timer
+```
+
+```bash
+rm /etc/systemd/system/caddy.service.d/override.conf && systemctl daemon-reload && systemctl restart caddy
+```
+
+Das stellt den Stand aus `/etc/caddy/Caddyfile` wieder her. War die Konfiguration nur über die API gesetzt,
+liegt sie in der Sicherung als `caddy-live.json`.
+
 ## Funktionsumfang
 
 **Enthalten:** Proxy-Hosts mit mehreren Domains, HTTP/HTTPS-Ziele (auch selbstsigniert), WebSockets,

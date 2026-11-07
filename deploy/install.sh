@@ -4,6 +4,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# Bricht ab, bevor etwas verändert wird, wenn das Panel fremde Seiten ersetzen würde.
+sh deploy/preflight.sh
+
 # Neueste Go-Version, sie enthält die aktuellen Sicherheitskorrekturen der Standardbibliothek.
 PROXYPANEL_GO=${PROXYPANEL_GO:-$(curl -fsS -m 15 'https://go.dev/VERSION?m=text' | head -1 || true)}
 case "$PROXYPANEL_GO" in
