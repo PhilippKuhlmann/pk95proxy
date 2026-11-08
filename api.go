@@ -69,7 +69,13 @@ func (a *App) ensureAdmin() error {
 
 func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/login", a.handleLogin)
+	if a.core.Enabled {
+		// Core-Modus: Anmeldung nur noch über den Token von Core, keine eigene Oberfläche.
+		a.coreRoutes(mux)
+		mux.HandleFunc("POST /api/login", coreWebOff)
+	} else {
+		mux.HandleFunc("POST /api/login", a.handleLogin)
+	}
 	mux.Handle("POST /api/logout", a.auth(a.handleLogout))
 	mux.Handle("GET /api/me", a.auth(a.handleMe))
 	mux.Handle("POST /api/password", a.auth(a.handlePassword))
@@ -125,7 +131,11 @@ func (a *App) routes() http.Handler {
 	if err != nil {
 		panic(err)
 	}
-	mux.Handle("GET /", cacheAssets(http.FileServerFS(sub)))
+	if a.core.Enabled {
+		mux.HandleFunc("/", coreWebOff)
+	} else {
+		mux.Handle("GET /", cacheAssets(http.FileServerFS(sub)))
+	}
 	return securityHeaders(sameOrigin(mux))
 }
 
@@ -320,6 +330,14 @@ type authedHandler func(w http.ResponseWriter, r *http.Request, user string)
 
 func (a *App) auth(next authedHandler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a.core.Enabled {
+			if a.core.validToken(r) {
+				next(w, r, "pk95core")
+				return
+			}
+			writeError(w, http.StatusUnauthorized, "Ungültiger Token")
+			return
+		}
 		c, err := r.Cookie(sessionCookie)
 		if err == nil {
 			var user string

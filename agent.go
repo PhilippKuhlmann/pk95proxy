@@ -45,6 +45,9 @@ const (
 	triggerAuto   = "automatisch"
 )
 
+// coreActions: was der Agent im Core-Modus noch ausführt.
+func coreAction(a string) bool { return a == actionCheck || a == actionGeoIP || a == actionFirewall }
+
 func validAction(a string) bool {
 	switch a {
 	case actionCheck, actionSecurity, actionAll, actionCaddy, actionPanel, actionGeoIP, actionFirewall:
@@ -149,6 +152,8 @@ func selectPackages(action string, ups []Upgrade) []Upgrade {
 }
 
 type agent struct {
+	// core: im Container unter PK95 Core. Pakete und Panel aktualisiert dann Core über das Image.
+	core         bool
 	dir          string
 	project      string
 	run          func(ctx context.Context, env []string, name string, args ...string) (string, error)
@@ -164,7 +169,8 @@ type agent struct {
 
 func newAgent() *agent {
 	a := &agent{
-		dir: defaultAgentDir, project: defaultProjectDir, sleep: time.Sleep, now: time.Now,
+		core: os.Getenv("PK95_CORE_MODE") == "1",
+		dir:  defaultAgentDir, project: defaultProjectDir, sleep: time.Sleep, now: time.Now,
 		loadNetworks: loadCountryNetworks,
 		run: func(ctx context.Context, env []string, name string, args ...string) (string, error) {
 			cmd := exec.CommandContext(ctx, name, args...)
@@ -359,6 +365,10 @@ func (a *agent) packageVersion(ctx context.Context, pkg string) string {
 // collect erfasst Versionen und ausstehende Updates. refresh holt neue Paketlisten.
 func (a *agent) collect(ctx context.Context, s *AgentStatus, refresh bool) {
 	s.CheckError = ""
+	if a.core {
+		a.collectCore(ctx, s)
+		return
+	}
 	if refresh {
 		if out, err := a.run(ctx, aptEnv, "apt-get", "update", "-o", "DPkg::Lock::Timeout=120"); err != nil {
 			s.CheckError = "Paketlisten konnten nicht geladen werden: " + tail(out, 300)
@@ -403,6 +413,25 @@ func (a *agent) collect(ctx context.Context, s *AgentStatus, refresh bool) {
 	}
 	_, err = os.Stat("/run/reboot-required")
 	s.RebootRequired = err == nil
+	s.Firewall.Dropped = a.readDropped(ctx, firewallTable)
+	s.CheckedAt = a.now().UnixMilli()
+}
+
+// collectCore: Im Container gibt es keine Paket-Updates, nur die Versionen zur Anzeige.
+func (a *agent) collectCore(ctx context.Context, s *AgentStatus) {
+	s.Upgrades = []Upgrade{}
+	s.Components = []Component{}
+	if out, err := a.run(ctx, nil, "caddy", "version"); err == nil {
+		s.Components = append(s.Components, Component{Name: "Caddy", Package: "caddy", Installed: strings.Fields(out + " ")[0]})
+	}
+	s.Components = append(s.Components, Component{Name: "PK95 Proxy", Package: "proxypanel", Installed: version + " (" + a.builtGo() + ")"})
+	if raw, err := os.ReadFile("/etc/debian_version"); err == nil {
+		s.Debian = strings.TrimSpace(string(raw))
+	}
+	if out, err := a.run(ctx, nil, "uname", "-r"); err == nil {
+		s.Kernel = strings.TrimSpace(out)
+	}
+	s.RebootRequired = false
 	s.Firewall.Dropped = a.readDropped(ctx, firewallTable)
 	s.CheckedAt = a.now().UnixMilli()
 }
@@ -629,7 +658,7 @@ func (a *agent) handleRequest(ctx context.Context) {
 		return
 	}
 	action := string(bytes.TrimSpace(raw))
-	if !validAction(action) {
+	if !validAction(action) || (a.core && !coreAction(action)) {
 		log.Printf("Agent: unbekannter Auftrag verworfen")
 		return
 	}
@@ -638,6 +667,9 @@ func (a *agent) handleRequest(ctx context.Context) {
 
 // scheduled ist der nächtliche Lauf gemäß den Einstellungen.
 func (a *agent) scheduled(ctx context.Context) {
+	if a.core {
+		return
+	}
 	policy := a.loadPolicy()
 	a.execute(ctx, actionCheck, triggerAuto)
 	s := a.loadStatus()
@@ -662,8 +694,8 @@ func (a *agent) scheduled(ctx context.Context) {
 
 // runAgent ist der Einstieg für "proxypanel agent <handle|scheduled>".
 func runAgent(args []string) {
-	if len(args) != 1 || (args[0] != "handle" && args[0] != "scheduled" && args[0] != "firewall" && args[0] != "bans" && args[0] != "blocklists") {
-		fmt.Fprintln(os.Stderr, "Aufruf: proxypanel agent handle|scheduled|firewall|bans|blocklists")
+	if len(args) != 1 || (args[0] != "handle" && args[0] != "scheduled" && args[0] != "firewall" && args[0] != "bans" && args[0] != "blocklists" && args[0] != "geoip") {
+		fmt.Fprintln(os.Stderr, "Aufruf: proxypanel agent handle|scheduled|firewall|bans|blocklists|geoip")
 		os.Exit(2)
 	}
 	a := newAgent()
@@ -694,6 +726,10 @@ func runAgent(args []string) {
 	switch args[0] {
 	case "handle":
 		a.handleRequest(ctx)
+		return
+	case "geoip":
+		// Monatlicher Lauf im Container (statt proxypanel-geoip.timer).
+		a.execute(ctx, actionGeoIP, triggerAuto)
 		return
 	case "firewall":
 		a.execute(ctx, actionFirewall, triggerAuto)

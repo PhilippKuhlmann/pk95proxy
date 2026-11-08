@@ -1,0 +1,11 @@
+.git
+.github
+/proxypanel
+*.test
+*.db
+*.db-*
+*.mmdb
+*.pem
+*.key
+.env
+.env.*

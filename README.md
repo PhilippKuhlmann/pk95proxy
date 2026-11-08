@@ -422,6 +422,25 @@ Internet → Caddy (:80, :443) → Dienste im Netz
 | `web/` | Oberfläche ohne externe Abhängigkeiten |
 | `deploy/` | systemd-Dienste und `install.sh` |
 | `tools/` | Erzeugung der Kartendaten |
+| `core.go`, `container.go` | Core-Modus und Container-Betrieb unter PK95 Core |
+
+## Betrieb unter PK95 Core
+
+Statt mit `deploy/install.sh` läuft das Panel auch als Container `ghcr.io/philippkuhlmann/pk95-proxy`, den
+[PK95 Core](https://github.com/PhilippKuhlmann/pk95core) im selben LXC startet (Katalog `proxy`):
+
+- **Ein Container für alles.** `proxypanel container` ersetzt systemd: Er startet Caddy, Panel, Streams,
+  Anmelde- und Exportdienst mit denselben Benutzern wie die Units, startet sie nach einem Absturz neu, führt
+  die Aufträge an den Agenten aus (Path-Units) und lädt die Länder-Datenbank monatlich (Timer).
+- **Host-Netz mit `NET_ADMIN`/`NET_RAW`.** Caddy belegt 80/443 des LXC, Ländersperre, IP-Sperre und Blocklisten
+  sind nftables-Tabellen im Netz des LXC. Das funktioniert im unprivilegierten LXC mit `nesting=1`.
+- **Panel auf Port 8090** (8080 belegt Core). Im Core-Modus gibt es keine eigene Oberfläche und kein Login:
+  `/api/*` nimmt nur den Token von Core an, die Seiten rendert Core.
+- **Benachrichtigungen und Updates** übernimmt Core. Ausfälle, neue Zertifikate, Schwachstellen und Läufe gehen
+  als Ereignisse an Core (`host.down`, `host.up`, `certificate.issued`, `vulnerability.found`, `update.*`).
+  Pakete, Caddy und Panel kommen mit dem Image, der Agent führt nur noch Ländersperre und GeoIP aus.
+- **Volumes:** `/var/lib/proxypanel` (Datenbank, Konfiguration), `/var/lib/caddy` (Zertifikate),
+  `/var/lib/proxypanel-agent` (Agent) und `/var/log/caddy` (Access-Log).
 
 ## Betrieb
 

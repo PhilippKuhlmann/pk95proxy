@@ -430,7 +430,8 @@ func (a *App) notifyAcme(ctx context.Context) {
 	}
 	if len(lines) > 0 {
 		sort.Strings(lines)
-		msg := notifyMessage{Subject: "PK95 Proxy: Zertifikate für andere Anwendungen", Text: "🔐 Neue Zertifikate zum Herunterladen\n" + strings.Join(lines, "\n") + "\nBitte in den jeweiligen Anwendungen austauschen."}
+		msg := notifyMessage{Subject: "PK95 Proxy: Zertifikate für andere Anwendungen", Text: "🔐 Neue Zertifikate zum Herunterladen\n" + strings.Join(lines, "\n") + "\nBitte in den jeweiligen Anwendungen austauschen.",
+			Type: "certificate.issued", Severity: "info"}
 		if err := a.deliverAll(ctx, msg); err != nil {
 			log.Printf("Zertifikate: Benachrichtigung fehlgeschlagen: %v", err)
 			return

@@ -274,10 +274,12 @@ type updatesView struct {
 	Modules    []ModuleVersion `json:"modules"`
 	Vulns      VulnReport      `json:"vulns"`
 	GeoIPDate  int64           `json:"geoip_date"`
+	// CoreMode: Pakete, Caddy und Panel aktualisiert PK95 Core über das Image.
+	CoreMode bool `json:"core_mode"`
 }
 
 func (a *App) handleGetUpdates(w http.ResponseWriter, _ *http.Request, _ string) {
-	view := updatesView{Policy: a.readPolicy(), Vulns: a.loadVulnReport()}
+	view := updatesView{Policy: a.readPolicy(), Vulns: a.loadVulnReport(), CoreMode: a.core.Enabled}
 	view.GoVersion, view.Modules = buildModules()
 	status, err := a.readAgentStatus()
 	switch {
@@ -307,6 +309,10 @@ func (a *App) handleUpdateRequest(w http.ResponseWriter, r *http.Request, _ stri
 		writeError(w, http.StatusBadRequest, "Unbekannter Auftrag")
 		return
 	}
+	if a.core.Enabled && !coreAction(in.Action) {
+		writeError(w, http.StatusConflict, "Updates übernimmt PK95 Core über das Image")
+		return
+	}
 	if status, err := a.readAgentStatus(); err == nil && status.Running != "" {
 		writeError(w, http.StatusConflict, "Es läuft bereits ein Update")
 		return
@@ -324,6 +330,10 @@ func (a *App) handleUpdateRequest(w http.ResponseWriter, r *http.Request, _ stri
 }
 
 func (a *App) handlePutPolicy(w http.ResponseWriter, r *http.Request, _ string) {
+	if a.core.Enabled {
+		writeError(w, http.StatusConflict, "Automatische Updates stellt man in PK95 Core ein")
+		return
+	}
 	var in AutoPolicy
 	if !readJSON(w, r, &in) {
 		return
@@ -380,7 +390,11 @@ func composeRunMessage(r AgentRun) notifyMessage {
 		}
 		fmt.Fprintf(&b, "%s: %s → %s\n", c.Package, c.From, c.To)
 	}
-	return notifyMessage{Subject: subject, Text: b.String()}
+	msg := notifyMessage{Subject: subject, Text: b.String(), Type: "update.done", Severity: "info"}
+	if !r.OK {
+		msg.Type, msg.Severity = "update.failed", "critical"
+	}
+	return msg
 }
 
 func composeVulnMessage(vulns []Vuln) notifyMessage {
@@ -393,7 +407,7 @@ func composeVulnMessage(vulns []Vuln) notifyMessage {
 		}
 		fmt.Fprintf(&b, "%s in %s %s\n", v.ID, v.Module, v.Version)
 	}
-	return notifyMessage{Subject: "PK95 Proxy: neue Schwachstellen", Text: b.String()}
+	return notifyMessage{Subject: "PK95 Proxy: neue Schwachstellen", Text: b.String(), Type: "vulnerability.found", Severity: "warning"}
 }
 
 // deliverAll versendet an alle aktiven Kanäle. Ohne aktiven Kanal gilt das als erledigt,
@@ -405,7 +419,7 @@ func (a *App) deliverAll(ctx context.Context, msg notifyMessage) error {
 	}
 	var failed error
 	sent := 0
-	for channel, enabled := range map[string]bool{channelTelegram: cfg.Telegram.Enabled, channelEmail: cfg.Email.Enabled} {
+	for channel, enabled := range a.notifyChannels(cfg) {
 		if !enabled {
 			continue
 		}

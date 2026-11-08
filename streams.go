@@ -51,7 +51,7 @@ const (
 )
 
 // Diese Ports gehören dem System oder dem Panel selbst.
-var streamReservedPorts = map[int]string{22: "SSH", 25: "den Mailserver", 80: "Caddy", 443: "Caddy", 2019: "die Caddy-Verwaltung", 8080: "dieses Panel", 8081: "den Anmeldedienst"}
+var streamReservedPorts = map[int]string{22: "SSH", 25: "den Mailserver", 80: "Caddy", 443: "Caddy", 2019: "die Caddy-Verwaltung", 8080: "dieses Panel bzw. PK95 Core", 8081: "den Anmeldedienst", 8090: "dieses Panel unter PK95 Core"}
 
 type Stream struct {
 	ID         int64    `json:"id"`

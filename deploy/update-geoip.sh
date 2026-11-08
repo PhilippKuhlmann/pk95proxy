@@ -12,9 +12,13 @@ for month in "$(date +%Y-%m)" "$(date -d '1 month ago' +%Y-%m)"; do
 		chmod 600 "$tmp"
 		mv "$tmp" "$target"
 		trap - EXIT
-		systemctl try-restart proxypanel.service
-		# Die Ländersperre mit den neuen Netzen laden.
-		systemctl start proxypanel-firewall.service || true
+		# Im Container (ohne systemd) erkennt "proxypanel container" die neue Datei selbst
+		# und lädt Panel und Ländersperre neu.
+		if [ -d /run/systemd/system ]; then
+			systemctl try-restart proxypanel.service
+			# Die Ländersperre mit den neuen Netzen laden.
+			systemctl start proxypanel-firewall.service || true
+		fi
 		echo "GeoIP-Datenbank $month installiert"
 		exit 0
 	fi

@@ -37,6 +37,8 @@ const (
 
 	channelTelegram = "telegram"
 	channelEmail    = "email"
+	// Im Core-Modus der einzige Kanal: Ereignisse gehen an PK95 Core.
+	channelCore = "core"
 )
 
 // --- Konfiguration -------------------------------------------------------
@@ -226,6 +228,9 @@ type notifyEvent struct {
 type notifyMessage struct {
 	Subject string
 	Text    string
+	// Nur für PK95 Core: Ereignistyp und Schweregrad (info, warning, critical).
+	Type     string
+	Severity string
 }
 
 func germanDuration(d time.Duration) string {
@@ -615,6 +620,9 @@ func (a *App) sendEmail(ctx context.Context, cfg EmailConfig, msg notifyMessage)
 func (a *App) deliver(ctx context.Context, channel string, cfg NotifyConfig, msg notifyMessage) error {
 	ctx, cancel := context.WithTimeout(ctx, notifyTimeout)
 	defer cancel()
+	if channel == channelCore {
+		return a.sendCoreEvent(ctx, messageEvent(msg, time.Now()))
+	}
 	if channel == channelTelegram {
 		return a.sendTelegram(ctx, cfg.Telegram, msg)
 	}
@@ -673,7 +681,7 @@ func (a *App) notifyOnce(ctx context.Context, now time.Time) {
 		log.Printf("Benachrichtigung: %v", err)
 		return
 	}
-	for channel, enabled := range map[string]bool{channelTelegram: cfg.Telegram.Enabled, channelEmail: cfg.Email.Enabled} {
+	for channel, enabled := range a.notifyChannels(cfg) {
 		if !enabled || ctx.Err() != nil {
 			continue
 		}
@@ -683,6 +691,16 @@ func (a *App) notifyOnce(ctx context.Context, now time.Time) {
 		raw, err := getSetting(a.db.sql, cursorKey(channel))
 		if err != nil {
 			log.Printf("Benachrichtigung: %v", err)
+			continue
+		}
+		if raw == "" && channel == channelCore {
+			// Erster Start unter Core (etwa nach dem Umzug): alte Ereignisse nicht nachliefern.
+			var last sql.NullInt64
+			if err := a.db.sql.QueryRow(`SELECT MAX(id) FROM health_events`).Scan(&last); err == nil {
+				if err := setSetting(a.db.sql, cursorKey(channel), strconv.FormatInt(last.Int64, 10)); err != nil {
+					log.Printf("Benachrichtigung: %v", err)
+				}
+			}
 			continue
 		}
 		cursor, _ := strconv.ParseInt(raw, 10, 64)
@@ -699,6 +717,26 @@ func (a *App) notifyOnce(ctx context.Context, now time.Time) {
 			log.Printf("Benachrichtigung: %v", err)
 			continue
 		}
+		if channel == channelCore {
+			// Core bekommt jedes Ereignis einzeln und fasst selbst zusammen.
+			sent := 0
+			for _, e := range events {
+				if err = a.sendCoreEvent(ctx, hostEvent(e)); err != nil {
+					break
+				}
+				sent++
+			}
+			if sent > 0 {
+				if err := setSetting(a.db.sql, cursorKey(channel), strconv.FormatInt(events[sent-1].ID, 10)); err != nil {
+					log.Printf("Benachrichtigung: %v", err)
+				}
+			}
+			a.recordDelivery(channel, err, now)
+			if err != nil && ctx.Err() == nil {
+				log.Printf("Ereignis an PK95 Core fehlgeschlagen: %v", err)
+			}
+			continue
+		}
 		err = a.deliver(ctx, channel, cfg, composeMessage(events, down))
 		a.recordDelivery(channel, err, now)
 		if err != nil {
@@ -712,6 +750,14 @@ func (a *App) notifyOnce(ctx context.Context, now time.Time) {
 			log.Printf("Benachrichtigung: %v", err)
 		}
 	}
+}
+
+// notifyChannels: im Core-Modus nur Core, sonst Telegram und E-Mail nach Einstellung.
+func (a *App) notifyChannels(cfg NotifyConfig) map[string]bool {
+	if a.core.Enabled {
+		return map[string]bool{channelCore: true}
+	}
+	return map[string]bool{channelTelegram: cfg.Telegram.Enabled, channelEmail: cfg.Email.Enabled}
 }
 
 func (a *App) runNotifier(ctx context.Context) {

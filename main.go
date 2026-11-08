@@ -32,6 +32,7 @@ type Config struct {
 
 type App struct {
 	cfg     Config
+	core    CoreConfig
 	db      *DB
 	caddy   *CaddyClient
 	geo     *Geo
@@ -69,6 +70,10 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "auth" {
 		runAuthService(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "container" {
+		runContainer(os.Args[2:])
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "streams" {
@@ -109,6 +114,7 @@ func main() {
 
 	app := &App{
 		cfg:           cfg,
+		core:          coreFromEnv(),
 		db:            db,
 		caddy:         NewCaddyClient(cfg.CaddyAdmin),
 		geo:           OpenGeo(filepath.Join(cfg.DataDir, "geoip.mmdb")),
