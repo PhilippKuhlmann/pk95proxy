@@ -1,5 +1,5 @@
 [Unit]
-Description=Länder-Datenbank für Proxypanel monatlich aktualisieren
+Description=Länder-Datenbank für PK95 Proxy monatlich aktualisieren
 
 [Timer]
 OnCalendar=*-*-05 04:00:00

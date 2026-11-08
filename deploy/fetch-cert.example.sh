@@ -1,5 +1,5 @@
 #!/bin/sh
-# Beispiel: Holt ein Zertifikat per SSH von Proxypanel und tauscht es nur aus, wenn es neu ist.
+# Beispiel: Holt ein Zertifikat per SSH von PK95 Proxy und tauscht es nur aus, wenn es neu ist.
 # Läuft auf dem Rechner, der das Zertifikat braucht, zum Beispiel täglich per Cron oder systemd-Timer.
 set -eu
 umask 077

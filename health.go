@@ -23,7 +23,7 @@ const (
 	healthParallel  = 6
 	healthKeepDays  = 31
 	healthBucket    = 30 * time.Minute
-	healthUserAgent = "Proxypanel-Healthcheck/1"
+	healthUserAgent = "PK95-Proxy-Healthcheck/1"
 	// Erst so viele Fehlschläge in Folge gelten als Ausfall.
 	healthFailThreshold = 2
 )

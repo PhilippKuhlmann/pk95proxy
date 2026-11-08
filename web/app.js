@@ -240,7 +240,7 @@ function renderShell() {
     items.map(([id, label]) => (navLinks[id] = h("a", { href: "#/" + id, onclick: closeMenu }, icon(ICONS[id]), label)))));
   app.replaceChildren(h("div", { class: "shell" },
     h("aside", { class: "sidebar", id: "sidebar" },
-      h("div", { class: "brand" }, logo(), "Proxypanel"),
+      h("div", { class: "brand" }, logo(), "PK95 Proxy"),
       h("nav", { class: "nav", "aria-label": "Hauptnavigation" }, groups),
       h("div", { class: "side-foot" },
         themeSwitch(),
@@ -248,7 +248,7 @@ function renderShell() {
         h("button", { class: "side-link", type: "button", onclick: logout }, icon(ICONS.logout), "Abmelden"))),
     h("div", { class: "scrim", onclick: closeMenu }),
     h("div", { class: "content" },
-      h("header", { class: "mobilebar" }, menuButton, h("div", { class: "brand" }, logo(), "Proxypanel")),
+      h("header", { class: "mobilebar" }, menuButton, h("div", { class: "brand" }, logo(), "PK95 Proxy")),
       mainEl)));
 }
 
@@ -306,7 +306,7 @@ function showLogin() {
       }
     },
   },
-    h("div", { class: "brand" }, logo(), h("h1", {}, "Proxypanel")),
+    h("div", { class: "brand" }, logo(), h("h1", {}, "PK95 Proxy")),
     err,
     h("div", { class: "field" }, h("label", { for: "lu" }, "Benutzername"), user),
     h("div", { class: "field" }, h("label", { for: "lp" }, "Passwort"), pass),
@@ -1719,7 +1719,7 @@ function viewSettings(root) {
 
 const UPDATE_ACTIONS = {
   check: "Prüfung", security: "Sicherheitsupdates", all: "Alle Updates",
-  caddy: "Caddy", panel: "Proxypanel", geoip: "Länder-Datenbank", firewall: "Ländersperre",
+  caddy: "Caddy", panel: "PK95 Proxy", geoip: "Länder-Datenbank", firewall: "Ländersperre",
 };
 
 function confirmAction(title, text, label, onConfirm) {
@@ -1864,7 +1864,7 @@ function viewUpdates(root) {
       h("p", { class: "hint" }, "Läuft jede Nacht zwischen 3:30 und 4:00 Uhr. Das Ergebnis erhältst du über die eingerichteten Benachrichtigungen."),
       h("div", { class: "field" }, h("label", { for: "uo" }, "Betriebssystem-Pakete"), osSel),
       h("label", { class: "check" }, caddyBox, "Caddy automatisch aktualisieren (startet kurz neu, Rückfall auf die alte Version bei Fehlern)"),
-      h("label", { class: "check" }, panelBox, "Proxypanel automatisch neu bauen (nur wenn die Tests bestehen, der Proxy läuft dabei weiter)"),
+      h("label", { class: "check" }, panelBox, "PK95 Proxy automatisch neu bauen (nur wenn die Tests bestehen, der Proxy läuft dabei weiter)"),
       h("div", {}, h("button", { class: "primary", type: "submit" }, "Speichern")));
 
     // Panel und Bibliotheken
@@ -1873,7 +1873,7 @@ function viewUpdates(root) {
         h("a", { href: `https://osv.dev/vulnerability/${encodeURIComponent(v.id)}`, target: "_blank", rel: "noopener noreferrer" }, v.id),
         ` in ${v.module} ${v.version}`)))
       : null;
-    const panelCard = card("Proxypanel",
+    const panelCard = card("PK95 Proxy",
       h("div", { class: "state small" }, h("i", { class: "dot " + (d.vulns.error ? "warn" : vulns.length ? "bad" : d.vulns.checked_at ? "good" : "warn") }),
         d.vulns.error || (!d.vulns.checked_at ? "Schwachstellenprüfung steht noch aus"
           : vulns.length ? `${plural(vulns.length, "bekannte Schwachstelle", "bekannte Schwachstellen")} laut OSV`

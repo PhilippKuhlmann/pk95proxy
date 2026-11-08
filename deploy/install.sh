@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installiert oder aktualisiert Proxypanel. Erwartet ein installiertes Caddy.
+# Installiert oder aktualisiert PK95 Proxy. Erwartet ein installiertes Caddy.
 # Aufruf aus dem Projektordner: sh deploy/install.sh
 set -eu
 cd "$(dirname "$0")/.."

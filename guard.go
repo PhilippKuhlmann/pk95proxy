@@ -729,7 +729,7 @@ func composeBanMessage(bans []IPBan) notifyMessage {
 		}
 		fmt.Fprintf(&b, "%s (%s): %s\n", ban.IP, ban.Country, ban.Detail)
 	}
-	return notifyMessage{Subject: "Proxypanel: IP-Adressen gesperrt", Text: b.String()}
+	return notifyMessage{Subject: "PK95 Proxy: IP-Adressen gesperrt", Text: b.String()}
 }
 
 // notifyBans sendet höchstens einmal pro Stunde eine Sammelnachricht, Scanner kommen in Wellen.

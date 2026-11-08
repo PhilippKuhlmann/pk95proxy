@@ -356,7 +356,7 @@ func actionLabel(action string) string {
 	case actionCaddy:
 		return "Caddy"
 	case actionPanel:
-		return "Proxypanel"
+		return "PK95 Proxy"
 	case actionGeoIP:
 		return "Länder-Datenbank"
 	}
@@ -365,11 +365,11 @@ func actionLabel(action string) string {
 
 func composeRunMessage(r AgentRun) notifyMessage {
 	var b strings.Builder
-	subject := "Proxypanel: " + actionLabel(r.Action) + " installiert"
+	subject := "PK95 Proxy: " + actionLabel(r.Action) + " installiert"
 	if r.OK {
 		fmt.Fprintf(&b, "✅ %s installiert (%s)\n", actionLabel(r.Action), r.Trigger)
 	} else {
-		subject = "Proxypanel: " + actionLabel(r.Action) + " fehlgeschlagen"
+		subject = "PK95 Proxy: " + actionLabel(r.Action) + " fehlgeschlagen"
 		fmt.Fprintf(&b, "⚠️ %s fehlgeschlagen (%s)\n%s\n", actionLabel(r.Action), r.Trigger, r.Error)
 	}
 	const shown = 15
@@ -385,7 +385,7 @@ func composeRunMessage(r AgentRun) notifyMessage {
 
 func composeVulnMessage(vulns []Vuln) notifyMessage {
 	var b strings.Builder
-	fmt.Fprintf(&b, "⚠️ %s im Proxypanel gefunden\n", plural(len(vulns), "neue Schwachstelle", "neue Schwachstellen"))
+	fmt.Fprintf(&b, "⚠️ %s im PK95 Proxy gefunden\n", plural(len(vulns), "neue Schwachstelle", "neue Schwachstellen"))
 	for i, v := range vulns {
 		if i == 10 {
 			fmt.Fprintf(&b, "… und %d weitere\n", len(vulns)-10)
@@ -393,7 +393,7 @@ func composeVulnMessage(vulns []Vuln) notifyMessage {
 		}
 		fmt.Fprintf(&b, "%s in %s %s\n", v.ID, v.Module, v.Version)
 	}
-	return notifyMessage{Subject: "Proxypanel: neue Schwachstellen", Text: b.String()}
+	return notifyMessage{Subject: "PK95 Proxy: neue Schwachstellen", Text: b.String()}
 }
 
 // deliverAll versendet an alle aktiven Kanäle. Ohne aktiven Kanal gilt das als erledigt,

@@ -288,13 +288,13 @@ func composeMessage(events []notifyEvent, stillDown []string) notifyMessage {
 	if up > 0 {
 		parts = append(parts, plural(up, "Host wieder erreichbar", "Hosts wieder erreichbar"))
 	}
-	subject := "Proxypanel: " + strings.Join(parts, ", ")
+	subject := "PK95 Proxy: " + strings.Join(parts, ", ")
 	if len(events) == 1 && events[0].Domain != "" {
 		state := "ausgefallen"
 		if events[0].Up {
 			state = "wieder erreichbar"
 		}
-		subject = "Proxypanel: " + events[0].Domain + " " + state
+		subject = "PK95 Proxy: " + events[0].Domain + " " + state
 	}
 	return notifyMessage{Subject: subject, Text: b.String()}
 }
@@ -804,11 +804,11 @@ func (a *App) handleNotifyTest(w http.ResponseWriter, r *http.Request, _ string)
 		writeErr(w, err)
 		return
 	}
-	text := fmt.Sprintf("✅ Testnachricht von Proxypanel\n\n%d von %d Hosts sind erreichbar.\n", total-len(down), total)
+	text := fmt.Sprintf("✅ Testnachricht von PK95 Proxy\n\n%d von %d Hosts sind erreichbar.\n", total-len(down), total)
 	if len(down) > 0 {
 		text += "Aktuell ausgefallen: " + strings.Join(down, ", ") + "\n"
 	}
-	err = a.deliver(r.Context(), in.Channel, cfg, notifyMessage{Subject: "Proxypanel: Testnachricht", Text: text})
+	err = a.deliver(r.Context(), in.Channel, cfg, notifyMessage{Subject: "PK95 Proxy: Testnachricht", Text: text})
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return

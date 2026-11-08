@@ -1,5 +1,5 @@
 [Unit]
-Description=Proxypanel: nächtliche Updates
+Description=PK95 Proxy: nächtliche Updates
 After=network-online.target
 Wants=network-online.target
 

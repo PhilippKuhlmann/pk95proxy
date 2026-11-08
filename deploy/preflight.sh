@@ -74,7 +74,7 @@ if [ -n "$blocked" ]; then
 	cat >&2 <<EOF
 
 Abbruch, es wurde nichts verändert.
-Proxypanel braucht Port 80 und 443 für einen Caddy, den es selbst steuert:$blocked$foreign
+PK95 Proxy braucht Port 80 und 443 für einen Caddy, den es selbst steuert:$blocked$foreign
 
 EOF
 	[ "${PROXYPANEL_TAKEOVER:-}" = 1 ] && echo "PROXYPANEL_TAKEOVER=1 hilft hier nicht." >&2

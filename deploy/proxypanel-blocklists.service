@@ -1,5 +1,5 @@
 [Unit]
-Description=Proxypanel: Blocklisten laden
+Description=PK95 Proxy: Blocklisten laden
 StartLimitIntervalSec=0
 
 [Service]

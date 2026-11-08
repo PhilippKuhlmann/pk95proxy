@@ -1,5 +1,5 @@
 [Unit]
-Description=Proxypanel: auf Änderungen der Blocklisten warten
+Description=PK95 Proxy: auf Änderungen der Blocklisten warten
 
 [Path]
 PathExists=/var/lib/proxypanel-agent/request/blocklists-request

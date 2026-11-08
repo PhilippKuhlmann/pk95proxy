@@ -1,5 +1,5 @@
 [Unit]
-Description=Proxypanel: Streams (TCP und UDP weiterleiten)
+Description=PK95 Proxy: Streams (TCP und UDP weiterleiten)
 After=network-online.target
 Wants=network-online.target
 

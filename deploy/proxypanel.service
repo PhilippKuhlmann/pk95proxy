@@ -1,5 +1,5 @@
 [Unit]
-Description=Proxypanel (Verwaltung und Statistik für Caddy)
+Description=PK95 Proxy (Verwaltung und Statistik für Caddy)
 After=network-online.target caddy.service
 Wants=network-online.target
 

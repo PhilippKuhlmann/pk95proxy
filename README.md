@@ -1,4 +1,6 @@
-# Proxypanel
+# PK95 Proxy
+
+Technisch heißt das Projekt weiter `proxypanel`: Programm, Dienste, Benutzer, Pfade und das GitHub-Repo behalten diesen Namen.
 
 Ersatz für Nginx Proxy Manager: [Caddy](https://caddyserver.com) als Reverse Proxy mit
 automatischem TLS, dazu ein kleines Go-Programm für Host-Verwaltung, Live-Zugriffe und Statistik.
@@ -86,7 +88,7 @@ Domain. Bei „Verbindung schließen“ scheitert der Handshake, solche Versuche
 ## Health Checks
 
 Das Panel prüft jedes aktive Ziel jede Minute direkt, nicht über Caddy. Diese Anfragen erscheinen also
-nicht in der Statistik, wohl aber im Log des Dienstes (User-Agent `Proxypanel-Healthcheck/1`).
+nicht in der Statistik, wohl aber im Log des Dienstes (User-Agent `PK95-Proxy-Healthcheck/1`).
 
 - **Erreichbar:** jede HTTP-Antwort unter 500, auch `302` oder `401`. Der Dienst antwortet dann, er
   verlangt nur etwas vom Client. Weiterleitungen werden nicht verfolgt.
@@ -130,7 +132,7 @@ Panel kann so Updates oder die Ländersperre auslösen, aber keine eigenen Befeh
 |---|---|---|
 | Debian-Pakete | apt | Sicherheitsupdates laut Herkunft `*-Security`, Konfigurationen bleiben erhalten |
 | Caddy | offizielles Caddy-Paket | Prüft nach dem Update Dienst und Port 443, sonst Rückfall auf die alte Version |
-| Proxypanel | Neubau aus `/root/reverseproxy` mit neuestem Go und aktuellen Bibliotheken | Tests müssen bestehen, Bau im Speicherkäfig (800 MB), Rückfall bei Startfehlern |
+| PK95 Proxy | Neubau aus `/root/reverseproxy` mit neuestem Go und aktuellen Bibliotheken | Tests müssen bestehen, Bau im Speicherkäfig (800 MB), Rückfall bei Startfehlern |
 | Länder-Datenbank | DB-IP, monatlich | |
 
 **Automatik:** jede Nacht zwischen 3:30 und 4:00 Uhr (`proxypanel-update.timer`). Vorgabe: Sicherheitsupdates, Caddy und

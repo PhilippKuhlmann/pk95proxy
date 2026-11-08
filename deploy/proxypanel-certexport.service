@@ -1,5 +1,5 @@
 [Unit]
-Description=Proxypanel: Zertifikate für andere Anwendungen bereitstellen
+Description=PK95 Proxy: Zertifikate für andere Anwendungen bereitstellen
 After=caddy.service
 
 [Service]

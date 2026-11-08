@@ -1,5 +1,5 @@
 [Unit]
-Description=Proxypanel: auf Änderungen der IP-Sperrliste warten
+Description=PK95 Proxy: auf Änderungen der IP-Sperrliste warten
 
 [Path]
 PathExists=/var/lib/proxypanel-agent/request/bans-request

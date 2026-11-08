@@ -1,5 +1,5 @@
 [Unit]
-Description=Proxypanel: Anmeldedienst der Zugriffslisten
+Description=PK95 Proxy: Anmeldedienst der Zugriffslisten
 After=network.target
 
 [Service]

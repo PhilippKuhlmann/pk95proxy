@@ -1,5 +1,5 @@
 [Unit]
-Description=Länder-Datenbank für Proxypanel aktualisieren
+Description=Länder-Datenbank für PK95 Proxy aktualisieren
 After=network-online.target
 Wants=network-online.target
 

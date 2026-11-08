@@ -406,7 +406,7 @@ func composeCertMessage(lines []string) notifyMessage {
 		}
 		b.WriteString(l + "\n")
 	}
-	return notifyMessage{Subject: "Proxypanel: Zertifikate laufen ab", Text: b.String()}
+	return notifyMessage{Subject: "PK95 Proxy: Zertifikate laufen ab", Text: b.String()}
 }
 
 // certWatch warnt pro Zertifikat einmal je Stufe. Abgelaufene eigene Zertifikate werden aus

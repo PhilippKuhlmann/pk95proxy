@@ -1,5 +1,5 @@
 [Unit]
-Description=Proxypanel: Ländersperre laden
+Description=PK95 Proxy: Ländersperre laden
 DefaultDependencies=yes
 Before=caddy.service
 After=local-fs.target

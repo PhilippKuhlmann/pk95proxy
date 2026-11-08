@@ -309,7 +309,7 @@ func (a *App) downloadFeed(ctx context.Context, u string) ([]netip.Prefix, error
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "Proxypanel")
+	req.Header.Set("User-Agent", "PK95-Proxy")
 	client := a.blocklistHTTP
 	if client == nil {
 		client = blocklistHTTPClient()

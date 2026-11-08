@@ -390,7 +390,7 @@ func (a *agent) collect(ctx context.Context, s *AgentStatus, refresh bool) {
 		s.Components = append(s.Components, comp)
 	}
 	built := a.builtGo()
-	panel := Component{Name: "Go (Proxypanel)", Package: "proxypanel", Installed: built, Action: actionPanel}
+	panel := Component{Name: "Go (PK95 Proxy)", Package: "proxypanel", Installed: built, Action: actionPanel}
 	if latest, err := a.latestGo(ctx); err == nil && latest != built {
 		panel.Available = latest
 	}

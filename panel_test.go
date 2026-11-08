@@ -632,7 +632,7 @@ func TestComposeMessageGroups(t *testing.T) {
 		{Domain: "c.de", TS: 3, Up: true, Lasted: 5 * time.Minute},
 	}
 	m := composeMessage(events, []string{"a.de", "b.de"})
-	if m.Subject != "Proxypanel: 2 Ausfälle, 1 Host wieder erreichbar" {
+	if m.Subject != "PK95 Proxy: 2 Ausfälle, 1 Host wieder erreichbar" {
 		t.Errorf("Betreff: %q", m.Subject)
 	}
 	for _, want := range []string{"a.de ist ausgefallen: Zeitüberschreitung", "b.de ist ausgefallen: HTTP 503", "c.de ist wieder erreichbar (Ausfall: 5 Min.)", "Aktuell ausgefallen: a.de, b.de"} {
@@ -640,7 +640,7 @@ func TestComposeMessageGroups(t *testing.T) {
 			t.Errorf("%q fehlt in %q", want, m.Text)
 		}
 	}
-	if m := composeMessage(events[:1], []string{"a.de"}); m.Subject != "Proxypanel: a.de ausgefallen" {
+	if m := composeMessage(events[:1], []string{"a.de"}); m.Subject != "PK95 Proxy: a.de ausgefallen" {
 		t.Errorf("Einzelbetreff: %q", m.Subject)
 	}
 }
@@ -778,7 +778,7 @@ func TestSendEmail(t *testing.T) {
 	a := testApp(t)
 	host, port, got := fakeSMTP(t)
 	cfg := EmailConfig{Host: host, Port: port, Security: "none", From: "Proxy <proxy@example.de>", To: "a@example.de, b@example.de"}
-	msg := notifyMessage{Subject: "Proxypanel: a.de wieder erreichbar – Prüfung", Text: "🟢 a.de ist wieder erreichbar\nZeile für Zeile\n"}
+	msg := notifyMessage{Subject: "PK95 Proxy: a.de wieder erreichbar – Prüfung", Text: "🟢 a.de ist wieder erreichbar\nZeile für Zeile\n"}
 	if err := a.sendEmail(context.Background(), cfg, msg); err != nil {
 		t.Fatal(err)
 	}

@@ -1,5 +1,5 @@
 [Unit]
-Description=Proxypanel: Update-Auftrag ausführen
+Description=PK95 Proxy: Update-Auftrag ausführen
 After=network-online.target
 Wants=network-online.target
 
