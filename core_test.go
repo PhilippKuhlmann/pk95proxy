@@ -268,3 +268,25 @@ func TestContainerHelpers(t *testing.T) {
 		t.Fatalf("Aufrufe: %d", calls)
 	}
 }
+
+// Core zeigt „installiert x → neu y“ aus /core/manifest: Dort muss genau die Version stehen,
+// die der Image-Bau per -ldflags setzt (auch im OCI-Label), ohne eigene Vorgabe.
+func TestCoreManifestReportsBuildVersion(t *testing.T) {
+	a, _ := coreApp(t)
+	defer func(v string) { version = v }(version)
+	for _, v := range []string{version, "1.2.3", "main"} {
+		version = v
+		h := a.routes()
+		var m struct {
+			Version string `json:"version"`
+		}
+		w := call(h, "GET", "/core/manifest", testCoreToken, "")
+		if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil || m.Version != v {
+			t.Fatalf("manifest bei %q: %d %s", v, w.Code, w.Body)
+		}
+		w = call(h, "GET", "/core/health", "", "")
+		if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil || m.Version != v {
+			t.Fatalf("health bei %q: %d %s", v, w.Code, w.Body)
+		}
+	}
+}

@@ -7,7 +7,8 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-ARG VERSION=1.0.0
+# Release-Builds setzen VERSION aus dem Tag (1.2.3), main-Builds "main", lokale "dev".
+ARG VERSION=dev
 # deps.txt (eingebettet) gibt an, welche Pakete das Panel wirklich nutzt.
 RUN go list -deps . > deps.txt \
 	&& CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/proxypanel .
@@ -35,4 +36,7 @@ VOLUME ["/var/lib/proxypanel", "/var/lib/caddy", "/var/lib/proxypanel-agent", "/
 ENV PROXYPANEL_LISTEN=0.0.0.0:8090
 EXPOSE 80 443 443/udp 8090
 STOPSIGNAL SIGTERM
+# Erst hier: Ein neuer VERSION-Wert soll die Paket-Schichten oben nicht neu bauen.
+ARG VERSION=dev
+LABEL org.opencontainers.image.version=$VERSION
 ENTRYPOINT ["/usr/local/sbin/proxypanel-entrypoint"]

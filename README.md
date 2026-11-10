@@ -441,6 +441,10 @@ Statt mit `deploy/install.sh` läuft das Panel auch als Container `ghcr.io/phili
   Pakete, Caddy und Panel kommen mit dem Image, der Agent führt nur noch Ländersperre und GeoIP aus.
 - **Volumes:** `/var/lib/proxypanel` (Datenbank, Konfiguration), `/var/lib/caddy` (Zertifikate),
   `/var/lib/proxypanel-agent` (Agent) und `/var/log/caddy` (Access-Log).
+- **Versionen:** `latest` entsteht nur aus einem Release-Tag `vX.Y.Z` und trägt dann die Version `X.Y.Z`
+  (auch als Tags `X.Y.Z` und `X.Y`). Jeder Push auf `main` baut nur `main` und `sha-…` mit der Version `main`.
+  Diese Version steht im Label `org.opencontainers.image.version` und in `/core/manifest`, daraus zeigt
+  Core „installiert x → neu y“. Ein lokaler Bau ohne `--build-arg VERSION=…` meldet `dev`.
 
 ## Betrieb
 

@@ -17,8 +17,9 @@ import (
 	"time"
 )
 
-// version setzt der Image-Bau (-ldflags "-X main.version=…").
-var version = "1.0.0"
+// version setzt der Image-Bau (-ldflags "-X main.version=…"): 1.2.3 aus dem Release-Tag,
+// sonst "main". Ohne Image-Bau (deploy/build.sh, go run) bleibt "dev".
+var version = "dev"
 
 const coreTimeout = 10 * time.Second
 
