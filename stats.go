@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,42 @@ var ranges = map[string]rangeSpec{
 	"30d": {30 * 24 * time.Hour, 12 * time.Hour, 2 * time.Minute},
 }
 
+// statsBounds liefert die Grenzen der Abschnitte (len = Anzahl + 1, UTC-Millisekunden) und die
+// Schrittweite, in der die Datenbank gruppiert. Bis 30 min sind die Abschnitte gleich lang und
+// am Unix-Epoch ausgerichtet, für ganze und halbe Stunden Versatz ist das auch lokal richtig. Ab
+// 3 h (Tage, Wochen) folgen sie der Wanduhr in loc: 0, 3, 6 … Uhr bzw. 0 und 12 Uhr. Dann wird
+// in Viertelstunden gruppiert, das Raster jeder Zeitzone (auch +5:45).
+func statsBounds(now time.Time, spec rangeSpec, loc *time.Location) (bounds []int64, groupMS int64) {
+	n := int(spec.Window / spec.Bucket)
+	if spec.Bucket < 3*time.Hour || (24*time.Hour)%spec.Bucket != 0 {
+		step := spec.Bucket.Milliseconds()
+		to := (now.UnixMilli()/step + 1) * step
+		bounds = make([]int64, n+1)
+		for i := range bounds {
+			bounds[i] = to - int64(n-i)*step
+		}
+		return bounds, step
+	}
+	stepH := int(spec.Bucket / time.Hour)
+	y, m, d := now.In(loc).Date()
+	seen := map[int64]bool{}
+	var all []int64
+	// Rückwärts ab morgen, mit Reserve für Tage mit 23 Stunden.
+	for k := 1; k >= -(n*stepH/24 + 2); k-- {
+		for h := 0; h < 24; h += stepH {
+			// Eine ausgefallene Stunde (Umstellung um 0 Uhr) rückt Go auf die nächste gültige.
+			ts := time.Date(y, m, d+k, h, 0, 0, 0, loc).UnixMilli()
+			if !seen[ts] {
+				seen[ts] = true
+				all = append(all, ts)
+			}
+		}
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i] < all[j] })
+	end := sort.Search(len(all), func(i int) bool { return all[i] > now.UnixMilli() })
+	return all[end-n : end+1], int64(15 * time.Minute / time.Millisecond)
+}
+
 type StatsFilter struct {
 	Range    string
 	Host     string
@@ -33,7 +70,10 @@ type StatsFilter struct {
 }
 
 type Bucket struct {
-	TS       int64 `json:"ts"`
+	TS int64 `json:"ts"`
+	// Ende des Abschnitts. Ab 3 h folgen die Grenzen der Ortszeit: Am Tag der Zeitumstellung
+	// ist ein Abschnitt eine Stunde kürzer oder länger als bucket_ms.
+	End      int64 `json:"end"`
 	S2xx     int64 `json:"s2xx"`
 	S3xx     int64 `json:"s3xx"`
 	S4xx     int64 `json:"s4xx"`
@@ -143,8 +183,8 @@ func (a *App) computeStats(ctx context.Context, f StatsFilter) (*Stats, error) {
 	}
 	now := time.Now()
 	bucketMS := spec.Bucket.Milliseconds()
-	to := (now.UnixMilli()/bucketMS + 1) * bucketMS
-	from := to - spec.Window.Milliseconds()
+	bounds, groupMS := statsBounds(now, spec, time.Local)
+	from, to := bounds[0], bounds[len(bounds)-1]
 
 	where := ` WHERE ts >= ? AND ts < ?`
 	args := []any{from, to}
@@ -160,13 +200,12 @@ func (a *App) computeStats(ctx context.Context, f StatsFilter) (*Stats, error) {
 	db := a.db.sql
 
 	// Zeitverlauf; die Summen ergeben sich daraus, das spart einen Tabellendurchlauf.
-	series := make([]Bucket, 0, spec.Window/spec.Bucket)
-	byBucket := map[int64]int{}
-	for ts := from; ts < to; ts += bucketMS {
-		byBucket[ts] = len(series)
-		series = append(series, Bucket{TS: ts})
+	series := make([]Bucket, len(bounds)-1)
+	for i := range series {
+		series[i] = Bucket{TS: bounds[i], End: bounds[i+1]}
 	}
-	rows, err := db.QueryContext(ctx, `SELECT ts / `+strconv.FormatInt(bucketMS, 10)+` AS b,
+	// Gruppiert wird in Schritten, die in jeden Abschnitt ganz hineinpassen.
+	rows, err := db.QueryContext(ctx, `SELECT ts / `+strconv.FormatInt(groupMS, 10)+` AS b,
 		COUNT(*), COALESCE(SUM(bytes),0), COALESCE(SUM(bytes_in),0),
 		SUM(status BETWEEN 200 AND 299), SUM(status BETWEEN 300 AND 399),
 		SUM(status BETWEEN 400 AND 499), SUM(status >= 500),
@@ -190,8 +229,15 @@ func (a *App) computeStats(ctx context.Context, f StatsFilter) (*Stats, error) {
 		s.Errors5xx += s5
 		s.Bots += bots
 		totalDuration += dur
-		if i, ok := byBucket[b*bucketMS]; ok {
-			series[i] = Bucket{TS: b * bucketMS, S2xx: s2, S3xx: s3, S4xx: s4, S5xx: s5, Bytes: by, BytesIn: in, Requests: n}
+		if i := sort.Search(len(series), func(i int) bool { return series[i].End > b*groupMS }); i < len(series) {
+			sb := &series[i]
+			sb.S2xx += s2
+			sb.S3xx += s3
+			sb.S4xx += s4
+			sb.S5xx += s5
+			sb.Bytes += by
+			sb.BytesIn += in
+			sb.Requests += n
 		}
 	}
 	rows.Close()
