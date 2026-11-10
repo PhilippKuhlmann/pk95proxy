@@ -76,6 +76,14 @@ func main() {
 		runContainer(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "export" {
+		runExport(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "import" {
+		runImport(os.Args[2:])
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "streams" {
 		runStreams(os.Args[2:])
 		return

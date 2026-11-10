@@ -423,6 +423,7 @@ Internet → Caddy (:80, :443) → Dienste im Netz
 | `deploy/` | systemd-Dienste und `install.sh` |
 | `tools/` | Erzeugung der Kartendaten |
 | `core.go`, `container.go` | Core-Modus und Container-Betrieb unter PK95 Core |
+| `migrate.go` | Umzug einer bestehenden Installation in den Container (`export`, `import`) |
 
 ## Betrieb unter PK95 Core
 
@@ -445,6 +446,64 @@ Statt mit `deploy/install.sh` läuft das Panel auch als Container `ghcr.io/phili
   (auch als Tags `X.Y.Z` und `X.Y`). Jeder Push auf `main` baut nur `main` und `sha-…` mit der Version `main`.
   Diese Version steht im Label `org.opencontainers.image.version` und in `/core/manifest`, daraus zeigt
   Core „installiert x → neu y“. Ein lokaler Bau ohne `--build-arg VERSION=…` meldet `dev`.
+
+### Umzug einer bestehenden Installation in den Container
+
+`proxypanel export` packt auf dem alten System (Installation mit `deploy/install.sh`) alles in ein Archiv.
+`proxypanel import` spielt es im Image auf die Volumes von Core ein. Hosts, Zugriffslisten, Statistik,
+Einstellungen und alle Zertifikate samt ACME-Konto ziehen mit um. Es muss nichts neu ausgestellt werden.
+
+- **Export im laufenden Betrieb:** Die Datenbank kommt per `VACUUM INTO` als in sich stimmiger
+  Schnappschuss, Panel und Caddy laufen weiter. Was danach auf dem alten System geändert oder gezählt wird,
+  fehlt im neuen.
+- **Nicht im Archiv:**
+  - `caddy.json`: Das Panel erzeugt sie beim Start aus der Datenbank neu, Panel-Port 8080, systemd-Pfade
+    und Ähnliches fallen damit weg.
+  - `acme-export/`: Der Exportdienst baut es aus Caddys Speicher neu auf.
+  - `tmp/`, das Startpasswort, Caddys `locks/`, der Agent-Zustand und das Access-Log.
+- **Import:**
+  - **Prüfen:** Er öffnet die Datenbank wie das Panel beim Start, mit allen Migrationen und
+    `integrity_check`, und ersetzt erst danach. Ohne `-force` bricht er ab, wenn schon eine Datenbank da
+    ist. Mit `-force` ersetzt er das Datenverzeichnis und Caddys Speicher komplett.
+  - **Besitzer:** setzt er nach Namen über `/etc/passwd` und `/etc/group` des Images, unabhängig von den
+    IDs des alten Systems. Die Rechte entsprechen `deploy/install.sh`, inklusive `caddy/certs` (Gruppe
+    `caddy`) und `acme-export` (Gruppe `proxypanel-certs`).
+  - **Bereinigen:** Anmeldungen am alten Panel und die Position im alten Access-Log löscht er. Benutzer und
+    Passwort bleiben, stören im Core-Modus aber nicht, weil es dort kein Login gibt.
+- **Bericht vor und nach dem Umzug:**
+  - **Abgeschaltet:** Hosts mit Ziel `127.0.0.1:8080` oder `localhost:8080` (das alte Panel). Im Host-Netz
+    des Containers läge dort PK95 Core, ein öffentlicher Host würde dessen Anmeldung freigeben.
+  - **Nur aufgelistet:** Andere Hosts und Streams mit Ziel auf dem alten Rechner (Loopback oder eine seiner
+    Adressen).
+  - **Hinweis zu Zertifikaten:** Zertifikate für andere Anwendungen werden genannt, weil Skripte nach
+    `deploy/fetch-cert.example.sh` sie per SSH vom alten Rechner holen. Im Container liegen sie im Volume
+    unter `acme-export/`.
+
+Ablauf:
+
+1. Den Proxy in Core installieren und wieder stoppen. Die Volumes existieren dann.
+2. Auf dem alten System den aktuellen Stand bauen. Das ersetzt nichts, die laufende Installation bleibt
+   unverändert:
+   ```bash
+   cd /root/reverseproxy && git pull && go build -o /root/proxypanel-migrate .
+   ```
+3. Archiv erstellen. Der Bericht erscheint sofort:
+   ```bash
+   /root/proxypanel-migrate export -o /root/pk95-proxy-export.tar.gz
+   ```
+   Das Archiv enthält private Schlüssel und ist nur für root lesbar.
+4. Archiv nach `/root/` des Core-LXC kopieren, zum Beispiel mit `scp`, und dort einspielen:
+   ```bash
+   docker run --rm -i --network none --entrypoint /usr/local/bin/proxypanel \
+     -v pk95-proxy-data:/var/lib/proxypanel -v pk95-proxy-caddy:/var/lib/caddy \
+     ghcr.io/philippkuhlmann/pk95-proxy:latest import -force - < /root/pk95-proxy-export.tar.gz
+   ```
+   Mit `import -check` statt `import -force` wird nur geprüft und berichtet.
+5. Den Proxy in Core starten. Hosts, Zertifikate und Statistik prüfen. Danach im Router 80/443 auf das neue
+   System umstellen und auf dem alten die Dienste stoppen
+   (`systemctl disable --now caddy proxypanel proxypanel-auth proxypanel-streams proxypanel-certexport`
+   sowie die Timer `proxypanel-*.timer` und die Path-Units `proxypanel-*.path`). Das alte System bleibt als
+   Rückweg liegen.
 
 ## Betrieb
 
