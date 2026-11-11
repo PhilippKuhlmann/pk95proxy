@@ -529,7 +529,7 @@ function viewOverview(root, params) {
     }
     const labelEvery = Math.max(1, Math.ceil(d.series.length / Math.floor(plotW / 70)));
     const tip = h("div", { class: "tooltip", hidden: true });
-    const notRecorded = (b) => key === "bytes_in" && b.ts + d.bucket_ms <= d.upload_since;
+    const notRecorded = (b) => key === "bytes_in" && bucketEnd(b, d) <= d.upload_since;
     d.series.forEach((b, i) => {
       if (i % labelEvery === 0) {
         const date = new Date(b.ts);
@@ -540,7 +540,7 @@ function viewOverview(root, params) {
       const show = () => {
         band.setAttribute("class", "band on");
         tip.replaceChildren(
-          h("div", { class: "when" }, bucketLabel(b.ts, d)),
+          h("div", { class: "when" }, bucketLabel(b, d)),
           h("div", { class: "row" }, h("b", {}, notRecorded(b) ? "–" : fmtBytes(b[key])), h("span", {}, notRecorded(b) ? "noch nicht erfasst" : title)));
         tip.hidden = false;
         const center = m.left + slot * i + slot / 2;
@@ -684,9 +684,14 @@ function viewOverview(root, params) {
       list);
   }
 
-  function bucketLabel(ts, d) {
-    const end = new Date(ts + d.bucket_ms);
-    const start = new Date(ts);
+  // Ab 3 h folgen die Abschnitte der Ortszeit, am Tag der Zeitumstellung ist einer kürzer oder länger.
+  function bucketEnd(b, d) {
+    return b.end || b.ts + d.bucket_ms;
+  }
+
+  function bucketLabel(b, d) {
+    const end = new Date(bucketEnd(b, d));
+    const start = new Date(b.ts);
     if (d.bucket_ms >= 3600000) return `${fmtDate.format(start)} ${fmtTime.format(start)} bis ${fmtTime.format(end)}`;
     return `${fmtTime.format(start)} bis ${fmtTime.format(end)}`;
   }
@@ -701,11 +706,11 @@ function viewOverview(root, params) {
             h("th", {}, "Zeitraum"), h("th", { class: "num" }, "Gesamt"),
             SERIES.map((x) => h("th", { class: "num" }, x.key.slice(1))), h("th", { class: "num" }, "Download"), h("th", { class: "num" }, "Upload"))),
           h("tbody", {}, rows.map((b) => h("tr", {},
-            h("td", { class: "nowrap" }, bucketLabel(b.ts, d)),
+            h("td", { class: "nowrap" }, bucketLabel(b, d)),
             h("td", { class: "num" }, nf.format(b.requests)),
             SERIES.map((x) => h("td", { class: "num" }, nf.format(b[x.key]))),
             h("td", { class: "num" }, fmtBytes(b.bytes)),
-            h("td", { class: "num" }, b.ts + d.bucket_ms <= d.upload_since ? "–" : fmtBytes(b.bytes_in))))))));
+            h("td", { class: "num" }, bucketEnd(b, d) <= d.upload_since ? "–" : fmtBytes(b.bytes_in))))))));
   }
 
   function drawChart(box, d) {
@@ -764,11 +769,11 @@ function viewOverview(root, params) {
 
     function showTip(b, i) {
       tip.replaceChildren(
-        h("div", { class: "when" }, bucketLabel(b.ts, d)),
+        h("div", { class: "when" }, bucketLabel(b, d)),
         h("div", { class: "row" }, h("i", { class: "key" }), h("b", {}, nf.format(b.requests)), h("span", {}, "gesamt")),
         ...SERIES.map((x) => h("div", { class: "row" }, h("i", { class: "key " + x.key }), h("b", {}, nf.format(b[x.key])), h("span", {}, x.label))),
         h("div", { class: "row" }, h("i", { class: "key" }), h("b", {}, fmtBytes(b.bytes)), h("span", {}, "Download")),
-        h("div", { class: "row" }, h("i", { class: "key" }), h("b", {}, b.ts + d.bucket_ms <= d.upload_since ? "–" : fmtBytes(b.bytes_in)), h("span", {}, "Upload")));
+        h("div", { class: "row" }, h("i", { class: "key" }), h("b", {}, bucketEnd(b, d) <= d.upload_since ? "–" : fmtBytes(b.bytes_in)), h("span", {}, "Upload")));
       tip.hidden = false;
       const tw = tip.offsetWidth;
       const center = m.left + slot * i + slot / 2;
