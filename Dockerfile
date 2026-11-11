@@ -2,7 +2,7 @@
 # Läuft mit network_mode host und NET_ADMIN/NET_RAW: Caddy auf 80/443, Ländersperre,
 # IP-Sperre und Blocklisten über nftables im Netz des LXC. Ohne Core: deploy/install.sh.
 
-FROM golang:1.26-trixie AS build
+FROM golang:1.26.11-trixie AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
