@@ -69,25 +69,28 @@ type StatsFilter struct {
 	Host     string
 	HideBots bool
 	Client   string
-	// Auszublendende Clients, sortiert und mit "\n" verbunden (siehe joinClients): Der Filter ist
-	// Schlüssel des Caches und muss deshalb vergleichbar bleiben.
+	// Auszublendende Clients, sortiert und mit NUL verbunden (siehe joinClients): Der Filter ist
+	// Schlüssel des Caches und muss deshalb vergleichbar bleiben. Namen mit NUL lehnt
+	// parseClientFilter ab; aus User-Agents entstehen sie nicht.
 	ExcludeClients string
 }
 
 // maxClientFilter begrenzt exclude_client, damit eine Anfrage keine beliebig lange SQL-Liste erzeugt.
 const maxClientFilter = 100
 
-// parseClientFilter liest client und exclude_client. exclude_client darf sich wiederholen und
-// mehrere Namen durch Kommas getrennt enthalten; maßgeblich ist der Name wie in der Spalte client.
+// parseClientFilter liest client und exclude_client. exclude_client wiederholt sich für mehrere
+// Clients (exclude_client=a&exclude_client=b) und wird nicht an Kommas geteilt, weil Namen Kommas
+// enthalten können. Verglichen wird exakt mit der Spalte client; leere Werte zählen nicht.
 func parseClientFilter(q url.Values) (client string, exclude []string, err error) {
-	client = strings.TrimSpace(q.Get("client"))
+	client = q.Get("client")
 	seen := map[string]bool{}
-	for _, v := range q["exclude_client"] {
-		for _, name := range strings.Split(v, ",") {
-			if name = strings.TrimSpace(name); name != "" && !seen[name] {
-				seen[name] = true
-				exclude = append(exclude, name)
-			}
+	for _, name := range q["exclude_client"] {
+		if strings.ContainsRune(name, 0) {
+			return "", nil, invalid("Ungültiger Client-Name")
+		}
+		if name != "" && !seen[name] {
+			seen[name] = true
+			exclude = append(exclude, name)
 		}
 	}
 	if len(exclude) > maxClientFilter {
@@ -97,13 +100,13 @@ func parseClientFilter(q url.Values) (client string, exclude []string, err error
 	return client, exclude, nil
 }
 
-func joinClients(names []string) string { return strings.Join(names, "\n") }
+func joinClients(names []string) string { return strings.Join(names, "\x00") }
 
 func splitClients(s string) []string {
 	if s == "" {
 		return nil
 	}
-	return strings.Split(s, "\n")
+	return strings.Split(s, "\x00")
 }
 
 // clientClauses baut die Bedingungen für client und exclude_client. col ist "client" oder
@@ -401,44 +404,40 @@ func (a *App) buildStats(ctx context.Context, f StatsFilter, spec rangeSpec, now
 type ClientCount struct {
 	Client string `json:"client"`
 	Count  int64  `json:"count"`
+	// Alle Zugriffe dieses Clients im Zeitraum sind Bots; hide_bots blendet ihn also ganz aus.
+	IsBot bool `json:"is_bot"`
 }
 
-type ClientList struct {
-	Range      string        `json:"range"`
-	From       int64         `json:"from"`
-	To         int64         `json:"to"`
-	ComputedAt int64         `json:"computed_at"`
-	Clients    []ClientCount `json:"clients"`
-}
+// maxClientList begrenzt die Auswahl in Core auf die häufigsten Clients.
+const maxClientList = 100
 
-// listClients nennt alle Client-Namen im Zeitraum mit ihrer Anzahl, damit Core eine Auswahl
-// zum Filtern anbieten kann. Client-Filter gelten hier bewusst nicht, sonst verschwänden die
-// ausgeblendeten Clients aus der Auswahl.
-func (a *App) listClients(ctx context.Context, f StatsFilter) (*ClientList, error) {
+// listClients nennt die häufigsten Client-Namen im Zeitraum mit ihrer Anzahl, damit Core eine
+// Auswahl zum Filtern anbieten kann. Client-Filter gelten hier bewusst nicht, sonst verschwänden
+// die ausgeblendeten Clients aus der Auswahl.
+func (a *App) listClients(ctx context.Context, f StatsFilter) ([]ClientCount, error) {
 	spec, ok := ranges[f.Range]
 	if !ok {
 		return nil, invalid("Unbekannter Zeitraum")
 	}
 	f.Client, f.ExcludeClients = "", ""
-	return cached(ctx, a.cache, cacheKey{"clients", f}, spec.TTL, func(now time.Time) (*ClientList, error) {
+	return cached(ctx, a.cache, cacheKey{"clients", f}, spec.TTL, func(now time.Time) ([]ClientCount, error) {
 		bounds, _ := statsBounds(now, spec, time.Local)
-		from, to := bounds[0], bounds[len(bounds)-1]
-		where, args := statsWhere(f, from, to)
-		rows, err := a.db.sql.QueryContext(ctx, `SELECT client, COUNT(*) AS c FROM requests`+where+
-			` GROUP BY client ORDER BY c DESC, client`, args...)
+		where, args := statsWhere(f, bounds[0], bounds[len(bounds)-1])
+		rows, err := a.db.sql.QueryContext(ctx, `SELECT client, COUNT(*) AS c, MIN(is_bot) FROM requests`+where+
+			` GROUP BY client ORDER BY c DESC, client LIMIT `+strconv.Itoa(maxClientList), args...)
 		if err != nil {
 			return nil, err
 		}
 		defer rows.Close()
-		l := &ClientList{Range: f.Range, From: from, To: to, ComputedAt: now.UnixMilli(), Clients: []ClientCount{}}
+		out := []ClientCount{}
 		for rows.Next() {
 			var c ClientCount
-			if err := rows.Scan(&c.Client, &c.Count); err != nil {
+			if err := rows.Scan(&c.Client, &c.Count, &c.IsBot); err != nil {
 				return nil, err
 			}
-			l.Clients = append(l.Clients, c)
+			out = append(out, c)
 		}
-		return l, rows.Err()
+		return out, rows.Err()
 	})
 }
 
