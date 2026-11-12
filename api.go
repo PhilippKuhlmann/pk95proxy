@@ -125,6 +125,7 @@ func (a *App) routes() http.Handler {
 	mux.Handle("PUT /api/settings", a.auth(a.handlePutSettings))
 	mux.Handle("GET /api/stats", a.auth(a.handleStats))
 	mux.Handle("GET /api/requests", a.auth(a.handleRequests))
+	mux.Handle("GET /api/requests/clients", a.auth(a.handleRequestClients))
 	mux.Handle("GET /api/status", a.auth(a.handleStatus))
 
 	sub, err := fs.Sub(webFS, "web")
@@ -612,10 +613,10 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request, _ string) {
 // --- Statistik -----------------------------------------------------------
 
 func (a *App) handleStats(w http.ResponseWriter, r *http.Request, _ string) {
-	q := r.URL.Query()
-	f := StatsFilter{Range: q.Get("range"), Host: q.Get("host"), HideBots: q.Get("hide_bots") == "1"}
-	if f.Range == "" {
-		f.Range = "24h"
+	f, err := statsFilterFrom(r.URL.Query())
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
 	s, err := a.computeStats(r.Context(), f)
 	if err != nil {
@@ -623,6 +624,34 @@ func (a *App) handleStats(w http.ResponseWriter, r *http.Request, _ string) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s)
+}
+
+func statsFilterFrom(q url.Values) (StatsFilter, error) {
+	client, exclude, err := parseClientFilter(q)
+	if err != nil {
+		return StatsFilter{}, err
+	}
+	f := StatsFilter{Range: q.Get("range"), Host: q.Get("host"), HideBots: q.Get("hide_bots") == "1",
+		Client: client, ExcludeClients: joinClients(exclude)}
+	if f.Range == "" {
+		f.Range = "24h"
+	}
+	return f, nil
+}
+
+// handleRequestClients nennt die Client-Namen im Zeitraum mit Anzahl (Auswahl für den Client-Filter).
+func (a *App) handleRequestClients(w http.ResponseWriter, r *http.Request, _ string) {
+	f, err := statsFilterFrom(r.URL.Query())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	l, err := a.listClients(r.Context(), f)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, l)
 }
 
 func (a *App) handleRequests(w http.ResponseWriter, r *http.Request, _ string) {
@@ -633,9 +662,15 @@ func (a *App) handleRequests(w http.ResponseWriter, r *http.Request, _ string) {
 	}
 	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
 	after, _ := strconv.ParseInt(q.Get("after"), 10, 64)
+	client, exclude, err := parseClientFilter(q)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	rows, err := a.listRequests(r.Context(), RequestFilter{
 		Host: q.Get("host"), IP: q.Get("ip"), Country: q.Get("country"), Status: q.Get("status"), Query: q.Get("q"),
-		HideBots: q.Get("hide_bots") == "1", Before: before, After: after, Limit: limit,
+		HideBots: q.Get("hide_bots") == "1", Client: client, ExcludeClients: exclude,
+		Before: before, After: after, Limit: limit,
 	})
 	if err != nil {
 		writeErr(w, err)

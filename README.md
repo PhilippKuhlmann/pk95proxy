@@ -447,6 +447,24 @@ Statt mit `deploy/install.sh` läuft das Panel auch als Container `ghcr.io/phili
   Diese Version steht im Label `org.opencontainers.image.version` und in `/core/manifest`, daraus zeigt
   Core „installiert x → neu y“. Ein lokaler Bau ohne `--build-arg VERSION=…` meldet `dev`.
 
+### Zugriffe nach Client filtern
+
+Maßgeblich ist der Client-Name, wie er in der Spalte „Client“ steht (zum Beispiel `Uptime-Monitor`, `Chrome`,
+`curl`). Groß- und Kleinschreibung zählt.
+
+- `GET /api/requests` und `GET /api/stats` nehmen zusätzlich `client=<Name>` (nur dieser Client) und
+  `exclude_client=<Name>` (diese Clients ausblenden). `exclude_client` darf sich wiederholen und mehrere Namen
+  durch Kommas getrennt enthalten, höchstens 100. Gefiltert wird in der Datenbank: In der Zugriffsliste
+  stimmen `limit`, `before` und `after` auch mit Filter, und in der Statistik wirkt der Filter auf Summen,
+  Zeitverlauf und Ranglisten.
+- `GET /api/requests/clients?range=24h&host=&hide_bots=1` nennt alle Client-Namen im Zeitraum mit Anzahl,
+  häufigste zuerst: `{"range","from","to","computed_at","clients":[{"client","count"}]}`. Zeiträume wie bei
+  der Statistik (`1h`, `24h`, `7d`, `30d`, Standard `24h`). Client-Filter gelten hier nicht, damit
+  ausgeblendete Clients auswählbar bleiben. Das Ergebnis liegt wie die Statistik eine Weile im Cache.
+- Der Index `idx_requests_client` macht `client=…` in der Zugriffsliste schnell. Beim Ausblenden liest die
+  Liste rückwärts, bis `limit` Zeilen beisammen sind. Die Statistik liest ohnehin den ganzen Zeitraum über den
+  Zeitindex.
+
 ### Umzug einer bestehenden Installation in den Container
 
 `proxypanel export` packt auf dem alten System (Installation mit `deploy/install.sh`) alles in ein Archiv.
