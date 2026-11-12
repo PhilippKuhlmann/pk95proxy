@@ -447,6 +447,32 @@ Statt mit `deploy/install.sh` läuft das Panel auch als Container `ghcr.io/phili
   Diese Version steht im Label `org.opencontainers.image.version` und in `/core/manifest`, daraus zeigt
   Core „installiert x → neu y“. Ein lokaler Bau ohne `--build-arg VERSION=…` meldet `dev`.
 
+### Zugriffe nach Client filtern (neu in 1.3.0)
+
+Maßgeblich ist der Client-Name, wie er in der Spalte „Client“ steht (zum Beispiel `Uptime-Monitor`, `Chrome`,
+`curl`). Verglichen wird exakt, auch Groß- und Kleinschreibung und Leerzeichen zählen.
+
+- **`GET /api/requests/clients?range=24h&host=<Domain>&hide_bots=1`** nennt die Client-Namen im Zeitraum:
+  `[{"client":"Uptime-Monitor","count":2880,"is_bot":false}, …]`.
+  - Absteigend nach `count`, bei Gleichstand nach Name, höchstens 100 Einträge.
+  - `is_bot` ist wahr, wenn alle Zugriffe dieses Clients im Zeitraum als Bot erkannt sind.
+  - `range` wie bei `/api/stats` (`1h`, `24h`, `7d`, `30d`, Standard `24h`). `host` und `hide_bots` wirken wie
+    bei `/api/requests`. `client` und `exclude_client` gelten hier nicht, damit ausgeblendete Clients
+    auswählbar bleiben.
+  - Das Ergebnis liegt wie die Statistik eine Weile im Cache.
+  - Der Endpunkt zeigt Core zugleich, dass der Filter unterstützt wird: Ältere Versionen antworten mit 404.
+- **`GET /api/requests`** nimmt zusätzlich:
+  - `client=<Name>`: nur dieser Client.
+  - `exclude_client=<Name>`: diese Clients ausblenden. Für mehrere wiederholen
+    (`exclude_client=a&exclude_client=b`), höchstens 100. Kommas werden nicht getrennt, weil Namen Kommas
+    enthalten können.
+  - Beides lässt sich mit allen anderen Filtern und mit `limit`, `before` und `after` kombinieren. Gefiltert
+    wird in der Datenbank, das Weiterblättern stimmt also auch mit Filter.
+- **`GET /api/stats`** nimmt dieselben beiden Parameter. Sie wirken auf Summen, Zeitverlauf und Ranglisten.
+- **Index:** `idx_requests_client` macht `client=…` in der Zugriffsliste schnell. Beim Ausblenden liest die
+  Liste rückwärts, bis `limit` Zeilen beisammen sind. Die Statistik liest ohnehin den ganzen Zeitraum über den
+  Zeitindex.
+
 ### Umzug einer bestehenden Installation in den Container
 
 `proxypanel export` packt auf dem alten System (Installation mit `deploy/install.sh`) alles in ein Archiv.
