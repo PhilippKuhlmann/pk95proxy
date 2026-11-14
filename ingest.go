@@ -49,6 +49,8 @@ type RequestRow struct {
 	IsBot      bool    `json:"is_bot"`
 	UA         string  `json:"ua"`
 	Referer    string  `json:"referer"`
+	// Echter Seitenaufruf: GET mit 2xx/304 und HTML-Antwort (siehe isPageView).
+	IsPage bool `json:"is_page"`
 }
 
 type caddyLogLine struct {
@@ -68,6 +70,7 @@ type caddyLogLine struct {
 		URI      string              `json:"uri"`
 		Headers  map[string][]string `json:"headers"`
 	} `json:"request"`
+	RespHeaders map[string][]string `json:"resp_headers"`
 }
 
 func truncate(s string, n int) string {
@@ -124,7 +127,41 @@ func parseLogLine(line []byte, geo *Geo) (RequestRow, bool) {
 		IsBot:      bot,
 		UA:         truncate(ua, maxUALen),
 		Referer:    truncate(firstHeader(l.Request.Headers, "Referer"), maxRefLen),
+		IsPage:     isPageView(l.Request.Method, l.Status, firstHeader(l.RespHeaders, "Content-Type"), stripQuery(l.Request.URI)),
 	}, true
+}
+
+// isPageView erkennt echte Seitenaufrufe: GET, Status 2xx oder 304 und eine HTML-Antwort.
+// Livewire- und XHR-Antworten (JSON) und Assets zählen damit nicht. Eine 304-Antwort trägt
+// meist keinen Content-Type; dann entscheidet der Pfad wie bei der Schätzung älterer Tage.
+func isPageView(method string, status int, contentType, path string) bool {
+	if method != "GET" || !(status >= 200 && status <= 299 || status == 304) {
+		return false
+	}
+	mediaType, _, _ := strings.Cut(contentType, ";")
+	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+	if mediaType == "" && status == 304 {
+		return pageByPath(path)
+	}
+	return mediaType == "text/html"
+}
+
+// pagePathPrefixes sind Pfade, unter denen keine Seiten liegen (Schnittstellen, Assets).
+var pagePathPrefixes = []string{"/api/", "/livewire", "/build/", "/assets/", "/static/", "/_next/", "/favicon"}
+
+// pageByPath schätzt am Pfad, ob eine Seite gemeint ist: keine Dateiendung im letzten Abschnitt
+// und nicht unter den Pfaden für Schnittstellen und Assets. pagePathSQL ist dieselbe Regel in SQL.
+func pageByPath(path string) bool {
+	lower := strings.ToLower(path)
+	if lower == "/api" {
+		return false
+	}
+	for _, p := range pagePathPrefixes {
+		if strings.HasPrefix(lower, p) {
+			return false
+		}
+	}
+	return !strings.Contains(path[strings.LastIndex(path, "/")+1:], ".")
 }
 
 var knownClients = []struct {
@@ -305,13 +342,13 @@ func (d *DB) insertRequests(ctx context.Context, rows []RequestRow, inode uint64
 		return err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.Prepare(`INSERT INTO requests(ts,host,method,path,proto,status,bytes,bytes_in,duration_ms,ip,country,client,is_bot,ua,referer) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	stmt, err := tx.Prepare(`INSERT INTO requests(ts,host,method,path,proto,status,bytes,bytes_in,duration_ms,ip,country,client,is_bot,ua,referer,is_page) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 	for _, r := range rows {
-		if _, err := stmt.Exec(r.TS, r.Host, r.Method, r.Path, r.Proto, r.Status, r.Bytes, r.BytesIn, r.DurationMS, r.IP, r.Country, r.Client, r.IsBot, r.UA, r.Referer); err != nil {
+		if _, err := stmt.Exec(r.TS, r.Host, r.Method, r.Path, r.Proto, r.Status, r.Bytes, r.BytesIn, r.DurationMS, r.IP, r.Country, r.Client, r.IsBot, r.UA, r.Referer, r.IsPage); err != nil {
 			return fmt.Errorf("Einfügen: %w", err)
 		}
 	}
