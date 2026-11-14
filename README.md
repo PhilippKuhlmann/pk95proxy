@@ -408,6 +408,7 @@ Internet → Caddy (:80, :443) → Dienste im Netz
 | `caddy.go` | Erzeugung der Caddy-Konfiguration |
 | `ingest.go` | Einlesen des Access-Logs, Wartung, GeoIP |
 | `stats.go` | Statistik, Zugriffsliste, Zertifikatsprüfung |
+| `daily.go` | Seitenaufrufe pro Host und Tag (`/api/hosts/daily`) |
 | `health.go` | Health Checks und deren Auswertung |
 | `notify.go` | Benachrichtigungen über Telegram und E-Mail |
 | `agent.go` | Root-Dienst für Updates |
@@ -472,6 +473,42 @@ Maßgeblich ist der Client-Name, wie er in der Spalte „Client“ steht (zum Be
 - **Index:** `idx_requests_client` macht `client=…` in der Zugriffsliste schnell. Beim Ausblenden liest die
   Liste rückwärts, bis `limit` Zeilen beisammen sind. Die Statistik liest ohnehin den ganzen Zeitraum über den
   Zeitindex.
+
+### Echte Aufrufe pro Host und Tag (neu in 1.4.0)
+
+Ein Seitenaufruf ist ein `GET` mit Status 2xx oder 304, dessen Antwort `Content-Type: text/html` trägt. Den
+Content-Type liest das Panel aus `resp_headers` im Access-Log von Caddy, das Log braucht dafür keine Änderung.
+Livewire- und XHR-Antworten (JSON) und Assets zählen damit nicht. Eine 304-Antwort trägt meist keinen
+Content-Type; dann entscheidet der Pfad wie bei der Schätzung unten. Jeder Zugriff hat dafür die Spalte
+`is_page`, auch in `/api/requests`. In Core zeigt die Seite „Aufrufe“ die Zahlen; `/core/manifest` kündigt sie
+im Menü direkt nach „Hosts“ an (`views`).
+
+**`GET /api/hosts/daily?days=7|30&host=<optional>&hide_bots=1&exclude_client=<wiederholbar>`**
+
+```json
+{"days":["2026-11-08",…],"from":…,"to":…,"since_page_tracking":"2026-11-14","computed_at":…,
+ "hosts":[{"host":"doku.example.de","total":{"pages":812,"visitors":41,"requests":15230},
+   "series":[{"date":"2026-11-14","pages":100,"visitors":7,"requests":2100,"estimated":false},…]}]}
+```
+
+- **Tage:** Sie beginnen an lokaler Mitternacht (`TZ` des Containers), heute eingeschlossen, der älteste zuerst.
+  Es fehlt kein Tag, leere Tage stehen mit 0 da. Bei der Zeitumstellung hat ein Tag 23 oder 25 Stunden.
+  `days` ist 7 (Standard) oder 30.
+- **Hosts** sind absteigend nach `total.pages` sortiert. Es erscheint jeder Host, der im Zeitraum Zugriffe hat.
+- **Zahlen:** `pages` zählt die Seitenaufrufe, `requests` alle Zugriffe. `visitors` zählt die verschiedenen
+  IP-Adressen mit Seitenaufrufen, an geschätzten Tagen die aller Zugriffe. `total.visitors` zählt jede Adresse
+  im Zeitraum einmal.
+- **Schätzung:** Zugriffe aus der Zeit vor dem Update haben kein `is_page`. Für sie gilt als Seite: `GET`, 2xx
+  oder 304, keine Dateiendung im letzten Pfadabschnitt und nicht unter `/api`, `/livewire…`, `/build/`,
+  `/assets/`, `/static/`, `/_next/` oder `/favicon…`. Jeder Tag, der vor der Erfassung beginnt, trägt
+  `estimated: true`. `since_page_tracking` nennt den ersten erfassten Tag; leer heißt, es wird von Anfang an
+  erfasst (neue Datenbank).
+- **Filter:** `host`, `hide_bots`, `client` und `exclude_client` wirken wie bei `/api/requests`. Gefiltert wird
+  in der Datenbank, das Ergebnis liegt wie die Statistik eine Weile im Cache.
+- **Index:** Ohne Host liest die Abfrage den Zeitraum über `idx_requests_ts`, mit Host über
+  `idx_requests_host_ts`. Gemessen auf 1 Mio. Zugriffen über 30 Tage mit sqlite3: alle Hosts rund 1,5 s, ein
+  Host 0,08 s. Ein Index über `ts, host, is_page, ip, is_bot, client` spart nur rund 10 % und braucht rund
+  30 % mehr Platz, deshalb gibt es ihn nicht.
 
 ### Umzug einer bestehenden Installation in den Container
 

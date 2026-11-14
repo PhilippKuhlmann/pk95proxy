@@ -510,7 +510,7 @@ func (a *App) listRequests(ctx context.Context, f RequestFilter) ([]RequestRow, 
 		clauses = append(clauses, "id > ?")
 		args = append(args, f.After)
 	}
-	q := `SELECT id,ts,host,method,path,proto,status,bytes,bytes_in,duration_ms,ip,country,client,is_bot,ua,referer FROM requests`
+	q := `SELECT id,ts,host,method,path,proto,status,bytes,bytes_in,duration_ms,ip,country,client,is_bot,ua,referer,is_page FROM requests`
 	if len(clauses) > 0 {
 		q += " WHERE " + strings.Join(clauses, " AND ")
 	}
@@ -524,7 +524,7 @@ func (a *App) listRequests(ctx context.Context, f RequestFilter) ([]RequestRow, 
 	out := []RequestRow{}
 	for rows.Next() {
 		var r RequestRow
-		if err := rows.Scan(&r.ID, &r.TS, &r.Host, &r.Method, &r.Path, &r.Proto, &r.Status, &r.Bytes, &r.BytesIn, &r.DurationMS, &r.IP, &r.Country, &r.Client, &r.IsBot, &r.UA, &r.Referer); err != nil {
+		if err := rows.Scan(&r.ID, &r.TS, &r.Host, &r.Method, &r.Path, &r.Proto, &r.Status, &r.Bytes, &r.BytesIn, &r.DurationMS, &r.IP, &r.Country, &r.Client, &r.IsBot, &r.UA, &r.Referer, &r.IsPage); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

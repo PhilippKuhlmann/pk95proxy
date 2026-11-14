@@ -127,7 +127,8 @@ CREATE TABLE IF NOT EXISTS requests(
 	client TEXT NOT NULL,
 	is_bot INTEGER NOT NULL,
 	ua TEXT NOT NULL,
-	referer TEXT NOT NULL
+	referer TEXT NOT NULL,
+	is_page INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_requests_ts ON requests(ts);
 CREATE INDEX IF NOT EXISTS idx_requests_host_ts ON requests(host, ts);
@@ -212,6 +213,10 @@ func migrate(db *sql.DB) error {
 		// Ältere Zeilen haben keinen Upload-Wert. Der Zeitpunkt zeigt der Oberfläche, ab wann er gilt.
 		{"requests", "bytes_in", `ALTER TABLE requests ADD COLUMN bytes_in INTEGER NOT NULL DEFAULT 0;
 			INSERT OR REPLACE INTO settings(key,value) VALUES('bytes_in_since', CAST(strftime('%s','now') AS INTEGER)*1000);`},
+		// Vorhandene Zeilen kennen keine Seitenaufrufe; bis zu ihrem Ende schätzt /api/hosts/daily.
+		// Neue Zeilen folgen im Log nach der jüngsten, darum gilt die Erfassung ab dort.
+		{"requests", "is_page", `ALTER TABLE requests ADD COLUMN is_page INTEGER NOT NULL DEFAULT 0;
+			INSERT OR REPLACE INTO settings(key,value) SELECT 'page_tracking_since', MAX(ts)+1 FROM requests HAVING COUNT(*) > 0;`},
 	} {
 		var n int
 		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?`, m.table, m.column).Scan(&n); err != nil {

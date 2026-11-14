@@ -73,6 +73,8 @@ func coreManifest() map[string]any {
 			{"overview", "Übersicht", "home"},
 			{"log", "Zugriffe", "list"},
 			{"hosts", "Hosts", "globe"},
+			// Seitenaufrufe pro Host und Tag (/api/hosts/daily), neu in 1.4.0.
+			{"views", "Aufrufe", "eye"},
 			{"health", "Erreichbarkeit", "signal"},
 			{"streams", "Streams", "arrow-right"},
 			{"access-lists", "Zugriffslisten", "lock"},

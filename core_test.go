@@ -93,6 +93,10 @@ func TestCoreModeAuthAndRoutes(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil || m.ID != "proxy" || m.Protocol != 1 || len(m.Menu) == 0 || m.Menu[2].Key != "hosts" {
 		t.Fatalf("manifest: %d %s", w.Code, w.Body)
 	}
+	// Core zeigt die Seite „Aufrufe“ nur, wenn das Menü sie direkt nach den Hosts nennt.
+	if got := m.Menu[3]; got != (coreMenuItem{"views", "Aufrufe", "eye"}) {
+		t.Errorf("Menüeintrag nach hosts: %+v", got)
+	}
 	if w := call(h, "POST", "/core/backup/prepare", testCoreToken, ""); w.Code != 204 {
 		t.Fatalf("backup/prepare: %d", w.Code)
 	}
