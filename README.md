@@ -480,7 +480,8 @@ Ein Seitenaufruf ist ein `GET` mit Status 2xx oder 304, dessen Antwort `Content-
 Content-Type liest das Panel aus `resp_headers` im Access-Log von Caddy, das Log braucht dafür keine Änderung.
 Livewire- und XHR-Antworten (JSON) und Assets zählen damit nicht. Eine 304-Antwort trägt meist keinen
 Content-Type; dann entscheidet der Pfad wie bei der Schätzung unten. Jeder Zugriff hat dafür die Spalte
-`is_page`, auch in `/api/requests`.
+`is_page`, auch in `/api/requests`. In Core zeigt die Seite „Aufrufe“ die Zahlen; `/core/manifest` kündigt sie
+im Menü direkt nach „Hosts“ an (`views`).
 
 **`GET /api/hosts/daily?days=7|30&host=<optional>&hide_bots=1&exclude_client=<wiederholbar>`**
 
