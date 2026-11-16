@@ -261,3 +261,80 @@ func TestHostVisitorsAPI(t *testing.T) {
 		t.Errorf("daily: %v", types)
 	}
 }
+
+// /api/requests mit from (inklusiv) und to (exklusiv), wie Core es für „Host + IP + Tag“ aufruft.
+func TestRequestsTimeRange(t *testing.T) {
+	a, _ := coreApp(t)
+	berlin := mustZone(t, "Europe/Berlin")
+	from, to, err := dayRange("2026-10-25", berlin) // 25 Stunden
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(ts int64, host, ip string) RequestRow {
+		return RequestRow{TS: ts, Host: host, Method: "GET", Path: "/", Status: 200, IP: ip, Client: "Chrome"}
+	}
+	rows := []RequestRow{
+		row(from-1, "a.de", "1.1.1.1"), // Vortag
+		row(from, "a.de", "1.1.1.1"),   // genau Mitternacht: dabei
+		row(from+3600_000, "a.de", "2.2.2.2"),
+		row(from+3600_000, "b.de", "1.1.1.1"),
+		row(to-1, "a.de", "1.1.1.1"), // letzte Millisekunde: dabei
+		row(to, "a.de", "1.1.1.1"),   // nächste Mitternacht: nicht dabei
+	}
+	if err := a.db.insertRequests(context.Background(), rows, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	h := a.routes()
+	get := func(query string) (int, []RequestRow) {
+		t.Helper()
+		w := call(h, "GET", "/api/requests?"+query, testCoreToken, "")
+		var out []RequestRow
+		if w.Code == 200 {
+			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return w.Code, out
+	}
+	ts := func(rs []RequestRow) []int64 {
+		var s []int64
+		for _, r := range rs {
+			s = append(s, r.TS-from)
+		}
+		return s
+	}
+	day := fmt.Sprintf("from=%d&to=%d", from, to)
+	if code, rs := get(day); code != 200 || fmt.Sprint(ts(rs)) != fmt.Sprint([]int64{to - 1 - from, 3600_000, 3600_000, 0}) {
+		t.Errorf("Tag: %d %v", code, ts(rs))
+	}
+	// Host + IP + Tag.
+	_, rs := get(day + "&host=a.de&ip=1.1.1.1")
+	if fmt.Sprint(ts(rs)) != fmt.Sprint([]int64{to - 1 - from, 0}) {
+		t.Errorf("Host + IP: %v", ts(rs))
+	}
+	// Weiterblättern mit limit und before bleibt im Zeitraum.
+	_, page1 := get(day + "&host=a.de&limit=2")
+	if len(page1) != 2 {
+		t.Fatalf("Seite 1: %v", ts(page1))
+	}
+	_, page2 := get(fmt.Sprintf("%s&host=a.de&limit=2&before=%d", day, page1[1].ID))
+	if fmt.Sprint(ts(page2)) != "[0]" {
+		t.Errorf("Seite 2: %v", ts(page2))
+	}
+	_, rs = get(fmt.Sprintf("%s&after=%d", day, page1[1].ID))
+	if len(rs) != 2 {
+		t.Errorf("after: %v", ts(rs))
+	}
+	// Nur eine Grenze: offen auf der anderen Seite.
+	if _, rs := get(fmt.Sprintf("from=%d", to)); len(rs) != 1 {
+		t.Errorf("nur from: %v", ts(rs))
+	}
+	if _, rs := get(fmt.Sprintf("to=%d", from)); len(rs) != 1 {
+		t.Errorf("nur to: %v", ts(rs))
+	}
+	for _, q := range []string{"from=abc", "to=1.5", "from=-1", "to=0", fmt.Sprintf("from=%d&to=%d", to, from), fmt.Sprintf("from=%d&to=%d", from, from)} {
+		if code, _ := get(q); code != 400 {
+			t.Errorf("%s: %d", q, code)
+		}
+	}
+}

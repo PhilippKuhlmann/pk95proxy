@@ -656,6 +656,27 @@ func (a *App) handleRequestClients(w http.ResponseWriter, r *http.Request, _ str
 	writeJSON(w, http.StatusOK, l)
 }
 
+// parseTimeRange liest from und to (ms, from inklusiv, to exklusiv) wie in /api/hosts/daily. Fehlt
+// eines, ist der Zeitraum dort offen.
+func parseTimeRange(q url.Values) (from, to int64, err error) {
+	for _, p := range []struct {
+		name string
+		v    *int64
+	}{{"from", &from}, {"to", &to}} {
+		raw := q.Get(p.name)
+		if raw == "" {
+			continue
+		}
+		if *p.v, err = strconv.ParseInt(raw, 10, 64); err != nil || *p.v <= 0 {
+			return 0, 0, invalid("%s muss ein Zeitpunkt in Millisekunden sein", p.name)
+		}
+	}
+	if from > 0 && to > 0 && to <= from {
+		return 0, 0, invalid("to muss nach from liegen")
+	}
+	return from, to, nil
+}
+
 func (a *App) handleRequests(w http.ResponseWriter, r *http.Request, _ string) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
@@ -664,6 +685,11 @@ func (a *App) handleRequests(w http.ResponseWriter, r *http.Request, _ string) {
 	}
 	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
 	after, _ := strconv.ParseInt(q.Get("after"), 10, 64)
+	from, to, err := parseTimeRange(q)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	client, exclude, err := parseClientFilter(q)
 	if err != nil {
 		writeErr(w, err)
@@ -672,7 +698,7 @@ func (a *App) handleRequests(w http.ResponseWriter, r *http.Request, _ string) {
 	rows, err := a.listRequests(r.Context(), RequestFilter{
 		Host: q.Get("host"), IP: q.Get("ip"), Country: q.Get("country"), Status: q.Get("status"), Query: q.Get("q"),
 		HideBots: q.Get("hide_bots") == "1", Client: client, ExcludeClients: exclude,
-		Before: before, After: after, Limit: limit,
+		Before: before, After: after, From: from, To: to, Limit: limit,
 	})
 	if err != nil {
 		writeErr(w, err)

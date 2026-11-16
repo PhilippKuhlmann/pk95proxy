@@ -545,6 +545,18 @@ hat, damit sich beurteilen lässt, ob es echte Besucher waren.
   kurz im Cache (mindestens 15 s).
 - **Versionen:** Ältere Versionen antworten mit 404. Daran erkennt Core, ob die Zelle klickbar ist.
 
+**Zugriffe eines Zeitraums.** `GET /api/requests` nimmt seit 1.5.0 auch `from` und `to` in Millisekunden, `from`
+inklusiv, `to` exklusiv, wie `from` und `to` in `/api/hosts/daily` und `/api/hosts/visitors`. Ein Tag ist also
+`from=<lokale Mitternacht>&to=<nächste Mitternacht>`, genau die Werte aus der Antwort von `/api/hosts/visitors`.
+Core öffnet damit „Host + IP + Tag“ in den Zugriffen und filtert die Zugriffe-Seite nach Tag.
+
+- Beides ist einzeln möglich, der Zeitraum ist dann auf der anderen Seite offen. Keine ganze Zahl, eine Zahl ≤ 0
+  oder `to` ≤ `from` ergeben 400.
+- Kombinierbar mit allen Filtern und mit `limit`, `before` und `after`. Gefiltert wird in der Datenbank über
+  `idx_requests_ts`, mit `host` über `idx_requests_host_ts`; das Weiterblättern bleibt im Zeitraum.
+- Eine eigene Erkennung gibt es nicht: Ältere Versionen ignorieren `from` und `to`. Core erkennt 1.5.0 an
+  `/api/hosts/visitors`.
+
 **Zugriffe ohne Host (`host_type`).** Für Namen ohne eingerichteten Host antwortet Caddy mit der Standardseite und
 protokolliert den Host-Header, wie er kam. Wer die öffentliche IP direkt aufruft (Scanner, `http://<IP>` im
 Browser), erscheint deshalb mit der IP als Host, in „Aufrufe“ wie in den Zugriffen. Seit 1.5.0 tragen die Hosts in
