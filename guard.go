@@ -43,11 +43,15 @@ const (
 	guardPreviewRows = 500_000
 	banKeepExpired   = 90 * 24 * time.Hour
 	banNotifyEvery   = time.Hour
+	// So weit zurück sucht das Panel beim Start nach Hosts, die WordPress und Co. wirklich ausliefern.
+	servedLookback = 7 * 24 * time.Hour
+	servedMaxRows  = 200_000
 
 	banReasonScan     = "scan"
 	banReasonNotFound = "not_found"
 	banReasonAuth     = "auth"
 	banReasonUnknown  = "unknown_hosts"
+	banReasonRepeat   = "repeat"
 	banReasonManual   = "manual"
 
 	banSourceAuto   = "auto"
@@ -56,21 +60,23 @@ const (
 
 // GuardConfig enthält die Schwellen pro Zeitfenster. 0 schaltet eine einzelne Regel ab.
 type GuardConfig struct {
-	Enabled       bool     `json:"enabled"`
-	WindowMinutes int      `json:"window_minutes"`
-	ScanHits      int      `json:"scan_hits"`
-	NotFound      int      `json:"not_found"`
-	AuthFails     int      `json:"auth_fails"`
-	UnknownHosts  int      `json:"unknown_hosts"`
-	BanHours      int      `json:"ban_hours"`
-	Exempt        []string `json:"exempt"`
-	Notify        bool     `json:"notify"`
+	Enabled       bool `json:"enabled"`
+	WindowMinutes int  `json:"window_minutes"`
+	ScanHits      int  `json:"scan_hits"`
+	NotFound      int  `json:"not_found"`
+	AuthFails     int  `json:"auth_fails"`
+	UnknownHosts  int  `json:"unknown_hosts"`
+	// Dieselbe Seite oder Anmeldung immer wieder, neu in 1.6.0.
+	RepeatHits int      `json:"repeat_hits"`
+	BanHours   int      `json:"ban_hours"`
+	Exempt     []string `json:"exempt"`
+	Notify     bool     `json:"notify"`
 }
 
 func defaultGuardConfig() GuardConfig {
 	return GuardConfig{
 		Enabled: true, WindowMinutes: 10, ScanHits: 3, NotFound: 30, AuthFails: 30, UnknownHosts: 5,
-		BanHours: 24, Exempt: []string{},
+		RepeatHits: 30, BanHours: 24, Exempt: []string{},
 	}
 }
 
@@ -92,6 +98,7 @@ func (c *GuardConfig) Validate() error {
 		check(c.NotFound, 5, 1000, "Nicht gefundene Seiten"),
 		check(c.AuthFails, 3, 1000, "Anmeldefehler"),
 		check(c.UnknownHosts, 2, 100, "Unbekannte Hostnamen"),
+		check(c.RepeatHits, 10, 1000, "Wiederholungen"),
 	} {
 		if e != nil {
 			return e
@@ -127,8 +134,48 @@ func (d *DB) loadGuardConfig(q querier) (GuardConfig, error) {
 var scanPathRe = regexp.MustCompile(`(?:^|/)\.(?:env(?:[._/-]|$)|git(?:/|$|ignore$|config$|-credentials$)|svn/|hg/|aws/|ssh/|docker/|kube/|npmrc$|htpasswd$|htaccess$|ds_store$|config/gcloud|bash_history$|vscode/|idea/)|phpinfo|php-?info\.php|/wp-config|/vendor/phpunit|/boaform|/shell\.php|/etc/passwd|\.\./|%2e%2e`)
 
 // Diese Pfade gibt es bei manchen echten Anwendungen, etwa WordPress oder der CGI-Oberfläche
-// von NUT. Sie zählen darum nur, wenn der Server sie nicht ausliefern konnte.
-var scanMissingRe = regexp.MustCompile(`/wp-login\.php|/xmlrpc\.php|/wp-admin|/wp-content|/wp-includes|/phpmyadmin|/pma/|/adminer|/cgi-bin/|/(?:info|test|pi|p|php|i|phpversion|server-info|server-status)\.php|/actuator|/solr/|/manager/html|/owa/|/ecp/`)
+// von NUT. Sie zählen darum nur, wenn der Server sie nicht ausliefert: bei 4xx immer, bei 3xx
+// nur auf Hosts, die diese Anwendung nie mit 2xx ausgeliefert haben. Viele Anwendungen leiten
+// jede unbekannte Adresse zur Anmeldung weiter, ein Scanner sieht dann nur 302.
+var scanFamilies = []struct {
+	name string
+	re   *regexp.Regexp
+}{
+	// Auch die Suche nach Benutzern: /wp-json/wp/v2/users, /wp-json/buddypress/v1/members,
+	// /wp-sitemap-users-1.xml, /author-sitemap.xml.
+	{"wordpress", regexp.MustCompile(`/wp-(?:login\.php|admin|content|includes|json(?:/|$)|sitemap)|/xmlrpc\.php|/author-sitemap\.xml`)},
+	{"phpmyadmin", regexp.MustCompile(`/phpmyadmin|/pma/`)},
+	{"adminer", regexp.MustCompile(`/adminer`)},
+	{"cgi", regexp.MustCompile(`/cgi-bin/`)},
+	{"php-probe", regexp.MustCompile(`/(?:info|test|pi|p|php|i|phpversion|server-info|server-status)\.php`)},
+	{"actuator", regexp.MustCompile(`/actuator`)},
+	{"solr", regexp.MustCompile(`/solr/`)},
+	{"tomcat", regexp.MustCompile(`/manager/html`)},
+	{"exchange", regexp.MustCompile(`/owa/|/ecp/`)},
+}
+
+// scanFamily nennt die Anwendung zu einem Pfad aus scanFamilies, sonst "". path ist klein geschrieben.
+func scanFamily(path string) string {
+	for _, f := range scanFamilies {
+		if f.re.MatchString(path) {
+			return f.name
+		}
+	}
+	return ""
+}
+
+// servedFamilies merkt sich je Host die Anwendungen aus scanFamilies, die er mit 2xx ausgeliefert hat.
+type servedFamilies map[string]map[string]bool
+
+func (s servedFamilies) learn(host, family string) {
+	if len(s) >= maxGuardWindows && s[host] == nil {
+		return
+	}
+	if s[host] == nil {
+		s[host] = map[string]bool{}
+	}
+	s[host][family] = true
+}
 
 // Anmeldungen mancher Anwendungen, die falsche Passwörter mit 400 oder 422 beantworten.
 var loginPathRe = regexp.MustCompile(`login|signin|sign-in|/auth|token|session`)
@@ -150,6 +197,26 @@ type ipWindow struct {
 	scan     map[uint64]struct{}
 	missing  map[uint64]struct{}
 	unknown  map[uint64]struct{}
+	// Seiten und Anmeldungen je Host und Pfad, für die Regel Wiederholung.
+	pages   int
+	repeats map[uint64]*repeatCount
+}
+
+type repeatCount struct {
+	n     int
+	first int64
+}
+
+// Anmeldeformulare für die Regel Wiederholung. Enger als loginPathRe: Token- und Session-Endpunkte
+// fragen Anwendungen regelmäßig von selbst ab.
+var repeatLoginRe = regexp.MustCompile(`login|signin|sign-in`)
+
+// isRepeatable: Nur Seiten und abgeschickte Anmeldeformulare zählen für die Wiederholung. Assets,
+// Livewire und Abfragen von Schnittstellen wiederholen sich bei normalen Anwendungen ständig.
+// Ein POST auf die Anmeldung zählt auch mit Status 200: So antworten viele Anwendungen auf ein
+// falsches Passwort.
+func isRepeatable(r RequestRow, path string) bool {
+	return r.IsPage || (r.Method == http.MethodPost && repeatLoginRe.MatchString(path))
 }
 
 func hashString(s string) uint64 {
@@ -177,13 +244,14 @@ type detector struct {
 	exempt  []netip.Prefix
 	banned  map[string]bool
 	windows map[string]*ipWindow
+	served  servedFamilies
 }
 
 func newDetector(cfg GuardConfig, known map[string]bool, exempt []netip.Prefix, banned map[string]bool) *detector {
 	if banned == nil {
 		banned = map[string]bool{}
 	}
-	return &detector{cfg: cfg, known: known, exempt: exempt, banned: banned, windows: map[string]*ipWindow{}}
+	return &detector{cfg: cfg, known: known, exempt: exempt, banned: banned, windows: map[string]*ipWindow{}, served: servedFamilies{}}
 }
 
 // banKey liefert die zu sperrende Einheit: IPv4 einzeln, IPv6 als /64, weil einem einzelnen
@@ -258,6 +326,12 @@ func (d *detector) sweep(now int64) {
 
 // feed verarbeitet eine Zeile und meldet eine neue Sperre, sobald eine Regel auslöst.
 func (d *detector) feed(r RequestRow) *banDecision {
+	path := strings.ToLower(r.Path)
+	family := scanFamily(path)
+	// Lernen aus allen Zugriffen, auch aus internen: Die Verwaltung eines echten WordPress ist der beste Beleg.
+	if family != "" && r.Status >= 200 && r.Status < 300 {
+		d.served.learn(r.Host, family)
+	}
 	prefix, ok := banKey(r.IP)
 	if !ok || !blockable(prefix) || overlapsAny(prefix, d.exempt) {
 		return nil
@@ -276,10 +350,25 @@ func (d *detector) feed(r RequestRow) *banDecision {
 		d.windows[key] = w
 	}
 	w.total++
-	path := strings.ToLower(r.Path)
 	failed := r.Status >= 400 && r.Status < 500
-	if scanPathRe.MatchString(path) || (failed && scanMissingRe.MatchString(path)) {
+	redirected := r.Status >= 300 && r.Status < 400 && !d.served[r.Host][family]
+	if scanPathRe.MatchString(path) || (family != "" && (failed || redirected)) {
 		w.scan = addBounded(w.scan, path)
+	}
+	var repeat *repeatCount
+	if isRepeatable(r, path) {
+		w.pages++
+		k := hashString(r.Host + "\x00" + path)
+		if repeat = w.repeats[k]; repeat == nil && len(w.repeats) < 2048 {
+			if w.repeats == nil {
+				w.repeats = map[uint64]*repeatCount{}
+			}
+			repeat = &repeatCount{first: r.TS}
+			w.repeats[k] = repeat
+		}
+		if repeat != nil {
+			repeat.n++
+		}
 	}
 	if r.Status == 404 {
 		w.notFound++
@@ -305,6 +394,9 @@ func (d *detector) feed(r RequestRow) *banDecision {
 		reason, detail = banReasonNotFound, fmt.Sprintf("%d nicht gefundene Seiten bei %d Anfragen", len(w.missing), w.total)
 	case d.cfg.UnknownHosts > 0 && len(w.unknown) >= d.cfg.UnknownHosts:
 		reason, detail = banReasonUnknown, fmt.Sprintf("%d unbekannte Hostnamen, zuletzt %s", len(w.unknown), truncate(r.Host, 80))
+	// Derselbe Pfad muss zwei Drittel der Seiten ausmachen: Wer viel klickt, verteilt sich auf viele Seiten.
+	case d.cfg.RepeatHits > 0 && repeat != nil && repeat.n >= d.cfg.RepeatHits && repeat.n*3 >= w.pages*2:
+		reason, detail = banReasonRepeat, fmt.Sprintf("%d× %s in %s", repeat.n, truncate(r.Path, 120), shortDuration(r.TS-repeat.first))
 	default:
 		return nil
 	}
@@ -313,11 +405,45 @@ func (d *detector) feed(r RequestRow) *banDecision {
 	return &banDecision{Key: key, Reason: reason, Detail: detail, Host: r.Host, Country: r.Country, TS: r.TS}
 }
 
+// shortDuration schreibt eine Spanne in ms knapp: „45 s“, „3 min“.
+func shortDuration(ms int64) string {
+	if ms < 120_000 {
+		return fmt.Sprintf("%d s", (ms+500)/1000)
+	}
+	return fmt.Sprintf("%d min", (ms+30_000)/60_000)
+}
+
+// loadServedFamilies sucht in den Zugriffen der letzten Tage nach Hosts, die Pfade aus scanFamilies
+// mit 2xx ausgeliefert haben. So zählen Weiterleitungen auf einem echten WordPress auch direkt nach
+// einem Neustart nicht als Scan. Der LIKE-Vorfilter grenzt nur ein, entscheidend ist scanFamily.
+func (d *DB) loadServedFamilies(ctx context.Context, since int64) (servedFamilies, error) {
+	rows, err := d.sql.QueryContext(ctx, `SELECT DISTINCT host, path FROM requests WHERE ts > ? AND status BETWEEN 200 AND 299 AND (
+		path LIKE '%/wp-%' OR path LIKE '%/xmlrpc.php%' OR path LIKE '%/author-sitemap.xml%' OR path LIKE '%/phpmyadmin%' OR
+		path LIKE '%/pma/%' OR path LIKE '%/adminer%' OR path LIKE '%/cgi-bin/%' OR path LIKE '%.php%' OR path LIKE '%/actuator%' OR
+		path LIKE '%/solr/%' OR path LIKE '%/manager/html%' OR path LIKE '%/owa/%' OR path LIKE '%/ecp/%') LIMIT ?`, since, servedMaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := servedFamilies{}
+	for rows.Next() {
+		var host, path string
+		if err := rows.Scan(&host, &path); err != nil {
+			return nil, err
+		}
+		if f := scanFamily(strings.ToLower(path)); f != "" {
+			out.learn(host, f)
+		}
+	}
+	return out, rows.Err()
+}
+
 // --- Laufzeit ------------------------------------------------------------
 
 type guardState struct {
 	mu        sync.Mutex
 	det       *detector
+	served    servedFamilies // überdauert das Neuladen der Regeln
 	loaded    time.Time
 	publishMu sync.Mutex
 	published string
@@ -371,7 +497,17 @@ func (a *App) guardObserve(ctx context.Context, rows []RequestRow) {
 			log.Printf("IP-Sperre: %v", err)
 			return
 		}
+		if a.guard.served == nil {
+			served, err := a.db.loadServedFamilies(ctx, now.Add(-servedLookback).UnixMilli())
+			if err != nil {
+				a.guard.mu.Unlock()
+				log.Printf("IP-Sperre: %v", err)
+				return
+			}
+			a.guard.served = served
+		}
 		next := newDetector(cfg, known, exempt, banned)
+		next.served = a.guard.served
 		// Zählerstände übernehmen, solange das Zeitfenster gleich bleibt.
 		if a.guard.det != nil && a.guard.det.cfg.WindowMinutes == cfg.WindowMinutes {
 			next.windows = a.guard.det.windows
@@ -776,7 +912,9 @@ func (a *App) notifyBans(ctx context.Context, now time.Time) {
 // --- API -----------------------------------------------------------------
 
 func (a *App) handlePutGuard(w http.ResponseWriter, r *http.Request, _ string) {
-	var c GuardConfig
+	// Auf die gespeicherten Werte: Fehlt ein Feld (ältere Oberfläche ohne repeat_hits), bleibt es, wie es war.
+	// Eine unlesbare gespeicherte Einstellung liefert die Vorgaben, das Speichern ersetzt sie.
+	c, _ := a.db.loadGuardConfig(a.db.sql)
 	if !readJSON(w, r, &c) {
 		return
 	}
@@ -810,7 +948,11 @@ func (a *App) guardPreview(ctx context.Context, cfg GuardConfig, now time.Time) 
 		return nil, err
 	}
 	det := newDetector(cfg, known, exempt, banned)
-	rows, err := a.db.sql.QueryContext(ctx, `SELECT ts,host,method,path,status,ip,country FROM requests WHERE ts>? ORDER BY ts LIMIT ?`,
+	// Was vor dem Zeitraum ausgeliefert wurde, zählt mit; der Rest lernt der Probelauf unterwegs.
+	if det.served, err = a.db.loadServedFamilies(ctx, now.Add(-servedLookback).UnixMilli()); err != nil {
+		return nil, err
+	}
+	rows, err := a.db.sql.QueryContext(ctx, `SELECT ts,host,method,path,status,ip,country,is_page FROM requests WHERE ts>? ORDER BY ts LIMIT ?`,
 		now.Add(-guardPreviewSpan).UnixMilli(), guardPreviewRows)
 	if err != nil {
 		return nil, err
@@ -819,7 +961,7 @@ func (a *App) guardPreview(ctx context.Context, cfg GuardConfig, now time.Time) 
 	out := []banDecision{}
 	for rows.Next() {
 		var r RequestRow
-		if err := rows.Scan(&r.TS, &r.Host, &r.Method, &r.Path, &r.Status, &r.IP, &r.Country); err != nil {
+		if err := rows.Scan(&r.TS, &r.Host, &r.Method, &r.Path, &r.Status, &r.IP, &r.Country, &r.IsPage); err != nil {
 			return nil, err
 		}
 		if dec := det.feed(r); dec != nil {

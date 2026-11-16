@@ -2615,6 +2615,7 @@ function viewSecurity(root) {
   const gNotFound = number("gn", 0, 1000);
   const gAuth = number("ga", 0, 1000);
   const gUnknown = number("gu", 0, 100);
+  const gRepeat = number("gr", 0, 1000);
   const gHours = number("gh", 1, 8760);
   const gExempt = h("textarea", { id: "ge", rows: 2, placeholder: "203.0.113.7", spellcheck: false });
   const gNotify = h("input", { type: "checkbox" });
@@ -2668,6 +2669,7 @@ function viewSecurity(root) {
           threshold("ga", gAuth, "Anmeldefehler", "Status 401 und 403, bei mindestens zwei Dritteln der Anfragen."),
           threshold("gn", gNotFound, "Nicht gefundene Seiten", "Verschiedene Pfade mit 404, bei mindestens zwei Dritteln der Anfragen."),
           threshold("gu", gUnknown, "Unbekannte Hostnamen", "Durchprobieren von Subdomains, die hier nicht eingerichtet sind."),
+          threshold("gr", gRepeat, "Wiederholungen", "Dieselbe Seite oder Anmeldung immer wieder, bei mindestens zwei Dritteln der Seitenaufrufe."),
           threshold("gw", gWindow, "Zeitfenster (Minuten)", "In dieser Zeit müssen die Werte erreicht werden."),
           threshold("gh", gHours, "Sperrdauer (Stunden)", "Für die erste Sperre einer Adresse.")),
         h("p", { class: "hint" }, "0 schaltet eine Regel ab."),
@@ -2773,7 +2775,7 @@ function viewSecurity(root) {
   }
 
   // --- IP-Sperre ---
-  const REASONS = { scan: "Scan", auth: "Anmeldefehler", not_found: "Nicht gefunden", unknown_hosts: "Unbekannte Hosts", manual: "Von Hand" };
+  const REASONS = { scan: "Scan", auth: "Anmeldefehler", not_found: "Nicht gefunden", unknown_hosts: "Unbekannte Hosts", repeat: "Wiederholung", manual: "Von Hand" };
   const reasonLabel = (r) => REASONS[r] || r;
 
   function fillGuard(g) {
@@ -2783,6 +2785,7 @@ function viewSecurity(root) {
     gNotFound.value = g.not_found;
     gAuth.value = g.auth_fails;
     gUnknown.value = g.unknown_hosts;
+    gRepeat.value = g.repeat_hits ?? 30;
     gHours.value = g.ban_hours;
     gExempt.value = (g.exempt || []).join("\n");
     gNotify.checked = g.notify;
@@ -2792,6 +2795,7 @@ function viewSecurity(root) {
     return {
       enabled: gEnabled.checked, window_minutes: Number(gWindow.value) || 0, scan_hits: Number(gScan.value) || 0,
       not_found: Number(gNotFound.value) || 0, auth_fails: Number(gAuth.value) || 0, unknown_hosts: Number(gUnknown.value) || 0,
+      repeat_hits: Number(gRepeat.value) || 0,
       ban_hours: Number(gHours.value) || 0, exempt: gExempt.value.split(/[\n,]+/).map((v) => v.trim()).filter(Boolean), notify: gNotify.checked,
     };
   }

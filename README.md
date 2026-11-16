@@ -361,11 +361,27 @@ Seite *Sicherheit*. Das Panel wertet jede Zeile des Access-Logs aus und sperrt a
 
 | Regel | Vorgabe | Anmerkung |
 |---|---|---|
-| Scan-Pfade | 3 verschiedene | `/.env`, `/.git/config`, `phpinfo`. WordPress- und CGI-Pfade zählen nur, wenn der Server sie nicht ausliefert |
+| Scan-Pfade | 3 verschiedene | `/.env`, `/.git/config`, `phpinfo`. WordPress-, CGI- und andere Anwendungspfade zählen nur, wenn der Server sie nicht ausliefert (siehe unten) |
 | Anmeldefehler | 30 | 401, 403, außerdem 400 und 422 bei POST auf Anmeldepfade. Mindestens zwei Drittel aller Anfragen |
 | Nicht gefundene Seiten | 30 verschiedene | Mindestens zwei Drittel aller Anfragen |
 | Unbekannte Hostnamen | 5 verschiedene | Durchprobieren von Subdomains |
+| Wiederholung | 30 | Dieselbe Seite oder dasselbe Anmeldeformular. Mindestens zwei Drittel aller Seitenaufrufe (neu in 1.6.0) |
 
+- **Anwendungspfade (neu in 1.6.0 auch bei 3xx):** WordPress (`/wp-admin`, `/wp-login.php`, `/xmlrpc.php`, `/wp-json/…`
+  samt Benutzersuche, `/wp-sitemap…`, `/author-sitemap.xml`), phpMyAdmin, Adminer, `/cgi-bin/`, `info.php` und Co.,
+  Spring-Actuator, Solr, Tomcat-Manager und Exchange zählen bei 4xx immer. Bei 3xx zählen sie, solange der Host diese
+  Anwendung nie mit 2xx ausgeliefert hat. Viele Anwendungen leiten jede unbekannte Adresse zur Anmeldung weiter, ein
+  Scanner sieht dort nur 302. Ein echtes WordPress gibt sich mit 2xx zu erkennen, auch über Zugriffe aus internen
+  Netzen; dort zählen wie bisher nur 4xx. Das Panel merkt sich das je Host und Anwendung und liest beim Start die
+  Zugriffe der letzten 7 Tage dafür nach. Mit 2xx zählen diese Pfade nie.
+- **Wiederholung (neu in 1.6.0):** Gezählt werden nur Seitenaufrufe (`is_page`) und POSTs auf Anmeldeformulare
+  (`login`, `signin`, `sign-in` im Pfad), diese auch mit Status 200. Assets, Livewire, JSON-Abfragen und
+  Token-Erneuerungen zählen nicht. Derselbe Pfad muss zwei Drittel der gezählten Zugriffe ausmachen, wer viel
+  arbeitet, verteilt sich auf viele Seiten. Grund `repeat`, etwa „32× /accounts/login/ in 45 s“. Ein Monitor im
+  Minutentakt bleibt weit darunter. Öffentliche Seiten, die sich schneller als alle 20 Sekunden selbst neu laden
+  (Dashboards), gehören unter „Nie sperren“.
+- **Einstellung:** `repeat_hits` in `GET`/`PUT /api/security/guard`, Vorgabe 30, 0 schaltet die Regel ab, sonst 10
+  bis 1000. Ältere Einstellungen bekommen die Vorgabe. Fehlt ein Feld beim `PUT`, bleibt der gespeicherte Wert.
 - **Dauer:** 24 Stunden, beim zweiten Mal 7 Tage, danach 30 Tage. Alles ist einstellbar, 0 schaltet eine Regel ab.
 - **Nie gesperrt:** private Netze, die Netze der Zugriffsliste „Intern“, vertrauenswürdige Proxys und die Liste
   „Nie sperren“. IPv6 wird als `/64` gesperrt, weil einem Anschluss dort ein ganzes Netz gehört.
