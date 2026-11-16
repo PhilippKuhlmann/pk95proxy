@@ -127,6 +127,7 @@ func (a *App) routes() http.Handler {
 	mux.Handle("GET /api/requests", a.auth(a.handleRequests))
 	mux.Handle("GET /api/requests/clients", a.auth(a.handleRequestClients))
 	mux.Handle("GET /api/hosts/daily", a.auth(a.handleHostsDaily))
+	mux.Handle("GET /api/hosts/visitors", a.auth(a.handleHostsVisitors))
 	mux.Handle("GET /api/status", a.auth(a.handleStatus))
 
 	sub, err := fs.Sub(webFS, "web")

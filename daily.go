@@ -39,9 +39,11 @@ type DailyPoint struct {
 }
 
 type HostDaily struct {
-	Host   string       `json:"host"`
-	Total  DailyCounts  `json:"total"`
-	Series []DailyPoint `json:"series"`
+	Host string `json:"host"`
+	// configured, ip (direkt auf die IP), none (ohne Host-Header) oder unknown, siehe hostType.
+	HostType string       `json:"host_type"`
+	Total    DailyCounts  `json:"total"`
+	Series   []DailyPoint `json:"series"`
 }
 
 type DailyReport struct {
@@ -201,7 +203,12 @@ func (a *App) buildHostsDaily(ctx context.Context, f StatsFilter, days int, now 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	domains, err := a.configuredDomains()
+	if err != nil {
+		return nil, err
+	}
 	for _, h := range hosts {
+		h.HostType = hostType(h.Host, domains)
 		rep.Hosts = append(rep.Hosts, *h)
 	}
 	sort.Slice(rep.Hosts, func(i, j int) bool {
