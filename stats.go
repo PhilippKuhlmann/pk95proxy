@@ -455,7 +455,10 @@ type RequestFilter struct {
 	ExcludeClients []string
 	Before         int64
 	After          int64
-	Limit          int
+	// Zeitraum in ms, From inklusiv, To exklusiv; 0 heißt offen.
+	From  int64
+	To    int64
+	Limit int
 }
 
 func (a *App) listRequests(ctx context.Context, f RequestFilter) ([]RequestRow, error) {
@@ -502,6 +505,15 @@ func (a *App) listRequests(ctx context.Context, f RequestFilter) ([]RequestRow, 
 	cClauses, cArgs := clientClauses("client", f.Client, f.ExcludeClients)
 	clauses = append(clauses, cClauses...)
 	args = append(args, cArgs...)
+	// Über idx_requests_ts bzw. mit Host über idx_requests_host_ts.
+	if f.From > 0 {
+		clauses = append(clauses, "ts >= ?")
+		args = append(args, f.From)
+	}
+	if f.To > 0 {
+		clauses = append(clauses, "ts < ?")
+		args = append(args, f.To)
+	}
 	if f.Before > 0 {
 		clauses = append(clauses, "id < ?")
 		args = append(args, f.Before)

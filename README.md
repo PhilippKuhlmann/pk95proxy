@@ -487,7 +487,7 @@ im Menü direkt nach „Hosts“ an (`views`).
 
 ```json
 {"days":["2026-11-08",…],"from":…,"to":…,"since_page_tracking":"2026-11-14","computed_at":…,
- "hosts":[{"host":"doku.example.de","total":{"pages":812,"visitors":41,"requests":15230},
+ "hosts":[{"host":"doku.example.de","host_type":"configured","total":{"pages":812,"visitors":41,"requests":15230},
    "series":[{"date":"2026-11-14","pages":100,"visitors":7,"requests":2100,"estimated":false},…]}]}
 ```
 
@@ -509,6 +509,68 @@ im Menü direkt nach „Hosts“ an (`views`).
   `idx_requests_host_ts`. Gemessen auf 1 Mio. Zugriffen über 30 Tage mit sqlite3: alle Hosts rund 1,5 s, ein
   Host 0,08 s. Ein Index über `ts, host, is_page, ip, is_bot, client` spart nur rund 10 % und braucht rund
   30 % mehr Platz, deshalb gibt es ihn nicht.
+
+### Besucher eines Tages (neu in 1.5.0)
+
+Ein Klick auf eine Zelle (Host × Tag) in „Aufrufe“ zeigt, wer die Besucher waren und welche URLs jeder aufgerufen
+hat, damit sich beurteilen lässt, ob es echte Besucher waren.
+
+**`GET /api/hosts/visitors?host=<Domain>&date=JJJJ-MM-TT&hide_bots=1&exclude_client=<wiederholbar>&pages_only=1`**
+
+```json
+{"host":"doku.dokuvault.de","host_type":"configured","date":"2026-11-14","from":…,"to":…,"estimated":false,
+ "pages_only":true,"computed_at":…,"total_visitors":37,"visitors_truncated":false,
+ "visitors":[{"ip":"198.51.100.7","country":"DE","clients":["Chrome"],"is_bot":false,
+   "pages":12,"requests":340,"first":…,"last":…,
+   "paths":[{"ts":…,"method":"GET","path":"/login","status":200,"client":"Chrome","referer":""},…],
+   "paths_truncated":false}]}
+```
+
+- **Tag:** `date` ist ein lokaler Tag wie in `/api/hosts/daily` (`TZ` des Containers). `from` und `to` sind seine
+  Grenzen in Millisekunden, bei der Zeitumstellung 23 oder 25 Stunden auseinander. Pflicht, sonst 400.
+- **Host:** Pflicht, exakt wie in der Spalte `host` von `/api/hosts/daily`. `host=` leer heißt „ohne
+  Host-Header“, nicht „alle Hosts“.
+- **Auswahl:** `pages_only=1` (Standard) listet nur Adressen mit Seitenaufrufen, und `paths` enthält nur
+  Seitenaufrufe. An geschätzten Tagen (`estimated: true`) gilt dieselbe Schätzung wie bei `/api/hosts/daily`;
+  `/api/hosts/daily` zählt dort `visitors` über alle Zugriffe, die Liste kann also kürzer sein. `pages_only=0`
+  listet jede Adresse mit allen Zugriffen.
+- **Je Besucher:** `pages` zählt die Seitenaufrufe, `requests` alle Zugriffe der Adresse auf diesem Host an dem
+  Tag, auch Assets und API. `clients` nennt alle Clients der Adresse, den häufigsten zuerst. `is_bot` ist wahr,
+  wenn alle Zugriffe als Bot erkannt sind. `first` und `last` sind der erste und letzte Eintrag der Auswahl.
+- **Grenzen:** Besucher absteigend nach `pages`, dann `requests`, höchstens 200; `total_visitors` nennt alle,
+  `visitors_truncated` ist dann wahr. `paths` steht chronologisch, höchstens 100 je Besucher, die ersten 100 des
+  Tages; sonst ist `paths_truncated` wahr. Der Pfad steht ohne Query-String, wie im Log.
+- **Filter:** `hide_bots`, `client` und `exclude_client` wirken wie bei `/api/hosts/daily`, auch auf
+  `requests` und `clients`. Gefiltert wird in der Datenbank über `idx_requests_host_ts`, das Ergebnis liegt
+  kurz im Cache (mindestens 15 s).
+- **Versionen:** Ältere Versionen antworten mit 404. Daran erkennt Core, ob die Zelle klickbar ist.
+
+**Zugriffe eines Zeitraums.** `GET /api/requests` nimmt seit 1.5.0 auch `from` und `to` in Millisekunden, `from`
+inklusiv, `to` exklusiv, wie `from` und `to` in `/api/hosts/daily` und `/api/hosts/visitors`. Ein Tag ist also
+`from=<lokale Mitternacht>&to=<nächste Mitternacht>`, genau die Werte aus der Antwort von `/api/hosts/visitors`.
+Core öffnet damit „Host + IP + Tag“ in den Zugriffen und filtert die Zugriffe-Seite nach Tag.
+
+- Beides ist einzeln möglich, der Zeitraum ist dann auf der anderen Seite offen. Keine ganze Zahl, eine Zahl ≤ 0
+  oder `to` ≤ `from` ergeben 400.
+- Kombinierbar mit allen Filtern und mit `limit`, `before` und `after`. Gefiltert wird in der Datenbank über
+  `idx_requests_ts`, mit `host` über `idx_requests_host_ts`; das Weiterblättern bleibt im Zeitraum.
+- Eine eigene Erkennung gibt es nicht: Ältere Versionen ignorieren `from` und `to`. Core erkennt 1.5.0 an
+  `/api/hosts/visitors`.
+
+**Zugriffe ohne Host (`host_type`).** Für Namen ohne eingerichteten Host antwortet Caddy mit der Standardseite und
+protokolliert den Host-Header, wie er kam. Wer die öffentliche IP direkt aufruft (Scanner, `http://<IP>` im
+Browser), erscheint deshalb mit der IP als Host, in „Aufrufe“ wie in den Zugriffen. Seit 1.5.0 tragen die Hosts in
+`/api/hosts/daily` und die Antwort von `/api/hosts/visitors` das Feld `host_type`:
+
+| `host_type`  | Bedeutung                                                      |
+|--------------|----------------------------------------------------------------|
+| `configured` | Domain eines eingerichteten Hosts (auch über einen Wildcard)   |
+| `ip`         | direkt auf eine IP-Adresse, ohne Domain                        |
+| `none`       | ohne Host-Header (`host` ist leer)                             |
+| `unknown`    | ein Name, für den es keinen Host gibt                          |
+
+Core zeigt `ip` und `none` als „ohne Host / direkte IP“. Die Zugriffe bleiben in der Statistik, `host` bleibt
+unverändert, so lässt sich jeder Eintrag weiter filtern.
 
 ### Umzug einer bestehenden Installation in den Container
 
