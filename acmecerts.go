@@ -100,8 +100,55 @@ func validAcmeName(name string) bool {
 	return err == nil && d == name && strings.Contains(name, ".") && qualifiesForPublicCert(name)
 }
 
-// exportOnce gleicht den Ordner mit der Wunschliste ab. Dateien ändern sich nur bei einem neuen Zertifikat.
-func exportOnce(root, exportDir string, wanted []string, now time.Time) (map[string]AcmeStatus, error) {
+// Rechte im Export: Ordner 2750, Dateien 0640. Mit setgid erben neue Ordner und Dateien die Gruppe
+// des Ordners acme-export (proxypanel-certs), auch wenn der Dienst selbst nicht Mitglied ist. Alles
+// wird im selben Ordner geschrieben und umbenannt, acme-export darf also ein eigener Mountpunkt sein.
+const (
+	acmeDirMode  = 0o750 | os.ModeSetgid
+	acmeFileMode = 0o640
+)
+
+// ensureAcmeDir stellt die Rechte eines Ordners im Export her, soweit der Dienst das darf. setgid darf
+// nur setzen, wer zur Gruppe gehört; sonst bleibt das Bit, wie es ist (der Kernel vererbt es beim
+// Anlegen). Unter systemd verbietet RestrictSUIDSGID das Setzen, dann bleibt es bei der Vererbung.
+func ensureAcmeDir(dir string) {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return
+	}
+	have := fi.Mode() & (os.ModePerm | os.ModeSetgid)
+	want := os.FileMode(acmeDirMode)
+	if !inFileGroup(fi) {
+		want = 0o750 | have&os.ModeSetgid
+	}
+	if have != want {
+		_ = os.Chmod(dir, want)
+	}
+}
+
+// inFileGroup meldet, ob der Prozess setgid an dieser Datei setzen darf.
+func inFileGroup(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	if os.Geteuid() == 0 || int(st.Gid) == os.Getegid() {
+		return true
+	}
+	groups, _ := os.Getgroups()
+	for _, g := range groups {
+		if g == int(st.Gid) {
+			return true
+		}
+	}
+	return false
+}
+
+// exportOnce gleicht den Ordner mit der Wunschliste ab. Dateien ändern sich nur bei einem neuen
+// Zertifikat, mit force werden alle neu geschrieben (beim Start: ein leerer Bind-Mount wird befüllt,
+// Rechte werden wiederhergestellt).
+func exportOnce(root, exportDir string, wanted []string, now time.Time, force bool) (map[string]AcmeStatus, error) {
+	ensureAcmeDir(exportDir)
 	old := map[string]AcmeStatus{}
 	if raw, err := os.ReadFile(filepath.Join(exportDir, acmeStatusName)); err == nil {
 		_ = json.Unmarshal(raw, &old)
@@ -126,17 +173,24 @@ func exportOnce(root, exportDir string, wanted []string, now time.Time) (map[str
 			st.Issuer = found.leaf.Issuer.Organization[0]
 		}
 		dir := filepath.Join(exportDir, name)
-		if prev, ok := old[name]; ok && prev.Fingerprint == st.Fingerprint {
-			if _, err := os.Stat(filepath.Join(dir, acmeKeyFile)); err == nil {
-				status[name] = prev
+		prev, known := old[name]
+		if known && prev.Fingerprint == st.Fingerprint {
+			// Gleiches Zertifikat: Der Zeitstempel bleibt, damit nichts als erneuert gilt.
+			st = prev
+			if !force && fileExists(filepath.Join(dir, acmeKeyFile)) && fileExists(filepath.Join(dir, acmeChainFile)) {
+				status[name] = st
 				continue
 			}
 		}
-		// Erst der Schlüssel, dann das Zertifikat. Das Panel zeigt es erst, wenn der Status beides nennt.
-		if err := writeFileAtomic(filepath.Join(dir, acmeKeyFile), found.key, 0o640); err != nil {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return nil, err
 		}
-		if err := writeFileAtomic(filepath.Join(dir, acmeChainFile), found.chain, 0o640); err != nil {
+		ensureAcmeDir(dir)
+		// Erst der Schlüssel, dann das Zertifikat. Das Panel zeigt es erst, wenn der Status beides nennt.
+		if err := writeFileAtomic(filepath.Join(dir, acmeKeyFile), found.key, acmeFileMode); err != nil {
+			return nil, err
+		}
+		if err := writeFileAtomic(filepath.Join(dir, acmeChainFile), found.chain, acmeFileMode); err != nil {
 			return nil, err
 		}
 		status[name] = st
@@ -157,7 +211,12 @@ func exportOnce(root, exportDir string, wanted []string, now time.Time) (map[str
 	if err != nil {
 		return nil, err
 	}
-	return status, writeFileAtomic(filepath.Join(exportDir, acmeStatusName), raw, 0o640)
+	return status, writeFileAtomic(filepath.Join(exportDir, acmeStatusName), raw, acmeFileMode)
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func readAcmeWanted(path string) ([]string, error) {
@@ -185,12 +244,18 @@ func runCertExport(args []string) {
 	exportDir := filepath.Join(dataDir, acmeExportDirName)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Beim Start einmal alles schreiben, bis es einmal geklappt hat.
+	force := true
 	for ctx.Err() == nil {
 		// Ohne lesbare Liste nichts tun: Sonst verschwänden Zertifikate bei einem kurzen Fehler.
 		if wanted, err := readAcmeWanted(wantedPath); err != nil {
 			log.Printf("Zertifikats-Export: %v", err)
-		} else if _, err := exportOnce(caddyStorageRoot, exportDir, wanted, time.Now()); err != nil && ctx.Err() == nil {
-			log.Printf("Zertifikats-Export: %v", err)
+		} else if _, err := exportOnce(caddyStorageRoot, exportDir, wanted, time.Now(), force); err != nil {
+			if ctx.Err() == nil {
+				log.Printf("Zertifikats-Export: %v", err)
+			}
+		} else {
+			force = false
 		}
 		select {
 		case <-ctx.Done():

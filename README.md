@@ -588,6 +588,50 @@ Browser), erscheint deshalb mit der IP als Host, in „Aufrufe“ wie in den Zug
 Core zeigt `ip` und `none` als „ohne Host / direkte IP“. Die Zugriffe bleiben in der Statistik, `host` bleibt
 unverändert, so lässt sich jeder Eintrag weiter filtern.
 
+### Zertifikate per SCP abholen (Core, neu in 1.7.0)
+
+Die Zertifikate unter *Let's Encrypt für andere Anwendungen* lassen sich auch unter Core per SCP abholen, direkt vom
+LXC, auf dem Core läuft. Core bindet den Export-Ordner des Containers dafür zusätzlich auf dem Host ein:
+
+| Ort | Pfad |
+|---|---|
+| Host (LXC) | `/srv/pk95/certs/<domain>/fullchain.pem`, `privkey.pem`, `/srv/pk95/certs/status.json` |
+| Container | `/var/lib/proxypanel/acme-export/…` (Bind-Mount von `/srv/pk95/certs` über das Daten-Volume) |
+
+- **Gruppe:** `PROXYPANEL_CERTS_GID` legt die Nummer der Gruppe `proxypanel-certs` im Container fest. Sie muss
+  zur Gruppe auf dem Host passen, die mitlesen darf (`pk95-certs`). Ohne Angabe bleibt die Nummer aus dem Image
+  (998), auf dem Host gehört sie oft `systemd-network`. Ist der Wert keine Zahl ab 1 oder im Container schon
+  vergeben, startet der Container nicht und nennt den Grund im Log.
+- **Rechte:** Ordner `2750` (setgid, neue Dateien erben die Gruppe), Dateien `0640`. Besitzer ist `caddy` aus dem
+  Container, auf dem Host erscheint er als Nummer. Der Start stellt Besitz, Gruppe und Rechte wieder her (auch nach
+  einer neuen Gruppen-ID), der Exportdienst hält sie bei jeder Erneuerung ein, auch für `status.json`.
+- **Start und leerer Ordner:** Beim Start schreibt der Exportdienst alle Zertifikate einmal neu. Ein frisch
+  angelegter, leerer `/srv/pk95/certs` ist so nach wenigen Sekunden gefüllt.
+- **Atomar:** Jede Datei entsteht als temporäre Datei im selben Ordner und wird dann umbenannt. Ein Abruf sieht nie
+  eine halbe Datei. Er kann aber genau zwischen Schlüssel und Zertifikat fallen. Das Beispielskript prüft darum,
+  ob beide zusammenpassen.
+
+Einrichten auf dem Host (Beispiel mit der Gruppen-ID 2001, Core setzt `PROXYPANEL_CERTS_GID=2001`):
+
+```bash
+groupadd --gid 2001 pk95-certs
+useradd --create-home --shell /bin/sh --groups pk95-certs certsync
+```
+
+In `~certsync/.ssh/authorized_keys` den Schlüssel mit `restrict` eintragen: `restrict ssh-ed25519 AAAA… name@rechner`.
+`/srv/pk95` muss für `certsync` durchsuchbar sein (`x`), lesen kann er nur `certs`. Abholen auf dem Rechner, der das
+Zertifikat braucht:
+
+```bash
+scp certsync@192.168.10.50:/srv/pk95/certs/mail.example.de/fullchain.pem certsync@192.168.10.50:/srv/pk95/certs/mail.example.de/privkey.pem /etc/ssl/mail.example.de/
+```
+
+Für den regelmäßigen Abruf mit Prüfung und Austausch nur bei neuem Zertifikat:
+
+```bash
+PANEL=certsync@192.168.10.50 EXPORT=/srv/pk95/certs DOMAIN=mail.example.de sh fetch-cert.example.sh
+```
+
 ### Umzug einer bestehenden Installation in den Container
 
 `proxypanel export` packt auf dem alten System (Installation mit `deploy/install.sh`) alles in ein Archiv.
