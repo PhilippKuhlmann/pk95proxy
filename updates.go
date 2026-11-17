@@ -284,6 +284,7 @@ func (a *App) handleGetUpdates(w http.ResponseWriter, _ *http.Request, _ string)
 	status, err := a.readAgentStatus()
 	switch {
 	case err == nil:
+		withRunningVersion(status, a.core.Enabled)
 		view.Agent = status
 	case !os.IsNotExist(err):
 		view.AgentError = "Der Status des Update-Dienstes ist nicht lesbar"
@@ -313,15 +314,11 @@ func (a *App) handleUpdateRequest(w http.ResponseWriter, r *http.Request, _ stri
 		writeError(w, http.StatusConflict, "Updates übernimmt PK95 Core über das Image")
 		return
 	}
-	if status, err := a.readAgentStatus(); err == nil && status.Running != "" {
-		writeError(w, http.StatusConflict, "Es läuft bereits ein Update")
+	switch err := a.queueAgentAction(in.Action); {
+	case errors.Is(err, errAgentBusy), errors.Is(err, errAgentQueued):
+		writeError(w, http.StatusConflict, err.Error())
 		return
-	}
-	if _, err := os.Stat(a.requestPath()); err == nil {
-		writeError(w, http.StatusConflict, "Es wartet bereits ein Auftrag")
-		return
-	}
-	if err := writeFileAtomic(a.requestPath(), []byte(in.Action+"\n"), 0o600); err != nil {
+	case err != nil:
 		log.Printf("Update-Auftrag: %v", err)
 		writeError(w, http.StatusBadGateway, "Der Auftrag konnte nicht abgelegt werden")
 		return

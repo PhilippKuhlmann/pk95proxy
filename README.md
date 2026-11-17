@@ -138,6 +138,11 @@ Panel kann so Updates oder die Ländersperre auslösen, aber keine eigenen Befeh
 **Automatik:** jede Nacht zwischen 3:30 und 4:00 Uhr (`proxypanel-update.timer`). Vorgabe: Sicherheitsupdates, Caddy und
 Panel-Neubau, einzeln abschaltbar. Automatische und fehlgeschlagene Läufe werden über die Benachrichtigungen gemeldet.
 Nur der Fall „Caddy startet nicht“ fällt automatisch zurück, andere Pakete lassen sich nicht zuverlässig zurückrollen.
+
+**Aktuelle Versionen (seit 1.7.1):** Das Panel stößt die Komponentenprüfung bei jedem Start an, auch nach einem neuen
+Image unter Core, und erneuert sie, sobald sie älter als 24 Stunden ist oder nicht zur laufenden Version passt (stündlich
+geprüft). Die Zeile „PK95 Proxy“ bzw. „Go (PK95 Proxy)“ zeigt immer die laufende Binary, nie einen gespeicherten Stand.
+„Zuletzt geprüft“ und die übrigen Komponenten stammen aus der letzten Prüfung.
 Der Kernel kommt vom Proxmox-Host und muss dort aktualisiert werden.
 
 **Schwachstellen:** Das Panel gleicht täglich seine Go-Version und Bibliotheken mit [OSV](https://osv.dev) ab (übertragen

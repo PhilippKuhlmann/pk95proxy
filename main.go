@@ -154,6 +154,7 @@ func main() {
 	go app.runHealthChecks(ctx)
 	go app.runNotifier(ctx)
 	go app.runVulnChecks(ctx)
+	go app.runComponentChecks(ctx)
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,
