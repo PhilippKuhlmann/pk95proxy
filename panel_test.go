@@ -3640,7 +3640,7 @@ func TestAcmeExport(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(export, "fremd.txt"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	st, err := exportOnce(root, export, []string{"mail.example.de", "fehlt.example.de", "../geheim.example.de", "/etc/passwd", "geheim.example.de/../..", "*.example.de", "x.internal"}, now)
+	st, err := exportOnce(root, export, []string{"mail.example.de", "fehlt.example.de", "../geheim.example.de", "/etc/passwd", "geheim.example.de/../..", "*.example.de", "x.internal"}, now, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3659,13 +3659,13 @@ func TestAcmeExport(t *testing.T) {
 		t.Error("Nicht gewünschtes Zertifikat wurde kopiert")
 	}
 	// Unverändert: Der Zeitstempel bleibt, die Dateien auch.
-	again, err := exportOnce(root, export, []string{"mail.example.de"}, now.Add(time.Hour))
+	again, err := exportOnce(root, export, []string{"mail.example.de"}, now.Add(time.Hour), false)
 	if err != nil || again["mail.example.de"].UpdatedAt != st["mail.example.de"].UpdatedAt {
 		t.Errorf("%+v %v", again, err)
 	}
 	// Erneuert: neue Dateien.
 	newCert, _ := writeStoredCert(t, root, a, "mail.example.de", now.Add(90*24*time.Hour))
-	renewed, err := exportOnce(root, export, []string{"mail.example.de"}, now.Add(2*time.Hour))
+	renewed, err := exportOnce(root, export, []string{"mail.example.de"}, now.Add(2*time.Hour), false)
 	if err != nil || renewed["mail.example.de"].Fingerprint == st["mail.example.de"].Fingerprint {
 		t.Fatalf("%+v %v", renewed, err)
 	}
@@ -3674,7 +3674,7 @@ func TestAcmeExport(t *testing.T) {
 	}
 	// Bei mehreren Ausstellern gilt das längste.
 	long, _ := writeStoredCert(t, root, "acme.zerossl.com-v2-dv90", "mail.example.de", now.Add(200*24*time.Hour))
-	if _, err := exportOnce(root, export, []string{"mail.example.de"}, now.Add(3*time.Hour)); err != nil {
+	if _, err := exportOnce(root, export, []string{"mail.example.de"}, now.Add(3*time.Hour), false); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(export, "mail.example.de", acmeChainFile)); string(got) != long {
@@ -3682,7 +3682,7 @@ func TestAcmeExport(t *testing.T) {
 	}
 	// Zertifikate der lokalen CA sind nichts für andere Anwendungen.
 	writeStoredCert(t, root, "local", "lokal.example.de", now.Add(300*24*time.Hour))
-	if st, err := exportOnce(root, export, []string{"lokal.example.de"}, now); err != nil || len(st) != 0 {
+	if st, err := exportOnce(root, export, []string{"lokal.example.de"}, now, false); err != nil || len(st) != 0 {
 		t.Errorf("Lokales Zertifikat: %+v %v", st, err)
 	}
 	// Schlüssel passt nicht: nicht ausgeben.
@@ -3691,7 +3691,7 @@ func TestAcmeExport(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, a, "kaputt.example.de", "kaputt.example.de.key"), []byte(other), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := exportOnce(root, export, []string{"kaputt.example.de"}, now); err != nil || len(st) != 0 {
+	if st, err := exportOnce(root, export, []string{"kaputt.example.de"}, now, false); err != nil || len(st) != 0 {
 		t.Errorf("%+v %v", st, err)
 	}
 	// Entfernt: Der Ordner verschwindet, Fremdes bleibt.

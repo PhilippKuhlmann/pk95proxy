@@ -48,7 +48,8 @@ func containerServices(listen string) []*service {
 		{name: "panel", user: "proxypanel", groups: true, args: []string{containerBinary, "-listen", listen}},
 		{name: "streams", user: "proxypanel", bindLow: true, args: []string{containerBinary, "streams"}},
 		{name: "auth", user: "proxypanel", args: []string{containerBinary, "auth"}},
-		{name: "certexport", user: "caddy", env: []string{"HOME=/var/lib/caddy"}, args: []string{containerBinary, "certexport"}},
+		// Mit Zusatzgruppen: proxypanel-certs für setgid an den Ordnern in acme-export.
+		{name: "certexport", user: "caddy", groups: true, env: []string{"HOME=/var/lib/caddy"}, args: []string{containerBinary, "certexport"}},
 	}
 }
 

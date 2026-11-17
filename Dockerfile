@@ -17,6 +17,7 @@ RUN go list -deps . > deps.txt \
 FROM caddy:2 AS caddy
 
 FROM debian:trixie-slim
+# caddy in proxypanel-certs: Der Exportdienst läuft als caddy und hält setgid an den Ordnern in acme-export.
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates curl gzip nftables tzdata \
 	&& rm -rf /var/lib/apt/lists/* \
@@ -24,7 +25,8 @@ RUN apt-get update \
 	&& useradd --system --gid caddy --home-dir /var/lib/caddy --shell /usr/sbin/nologin caddy \
 	&& groupadd --system proxypanel-certs \
 	&& useradd --system --user-group --home-dir /var/lib/proxypanel --shell /usr/sbin/nologin \
-		--groups caddy,proxypanel-certs proxypanel
+		--groups caddy,proxypanel-certs proxypanel \
+	&& usermod --append --groups proxypanel-certs caddy
 COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
 COPY --from=build /out/proxypanel /usr/local/bin/proxypanel
 COPY deploy/update-geoip.sh /usr/local/sbin/proxypanel-update-geoip

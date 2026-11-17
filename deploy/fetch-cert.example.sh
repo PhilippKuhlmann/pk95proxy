@@ -7,7 +7,9 @@ umask 077
 PANEL=${PANEL:-certsync@192.168.10.95}
 DOMAIN=${DOMAIN:-mail.example.de}
 ZIEL=${ZIEL:-/etc/ssl/$DOMAIN}
-QUELLE=/var/lib/proxypanel/acme-export/$DOMAIN
+# Unter PK95 Core auf dem Host: EXPORT=/srv/pk95/certs
+EXPORT=${EXPORT:-/var/lib/proxypanel/acme-export}
+QUELLE=$EXPORT/$DOMAIN
 
 NEU=$(mktemp -d)
 trap 'rm -rf "$NEU"' EXIT
