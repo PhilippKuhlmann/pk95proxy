@@ -13,8 +13,21 @@ ARG VERSION=dev
 RUN go list -deps . > deps.txt \
 	&& CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/proxypanel .
 
-# Offizielles Caddy-Binary (statisch gebaut), dieselbe Version wie im Debian-Paket von caddyserver.com.
-FROM caddy:2 AS caddy
+# Caddy mit Coraza (WAF) und OWASP CRS 4: Versionen in deploy/caddy/go.mod, Prüfsummen in go.sum.
+# Die CRS-Plugins für Ausschlüsse kommen mit festem Tag und SHA-256 aus deploy/waf/plugins.tsv.
+FROM golang:1.26.11-trixie AS caddy
+WORKDIR /src
+COPY deploy/caddy/ ./
+RUN go mod download \
+	&& CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/caddy . \
+	&& mkdir -p /out/waf \
+	&& printf '{"caddy":"%s","coraza":"%s","crs":"%s"}\n' \
+		"$(go list -m -f '{{.Version}}' github.com/caddyserver/caddy/v2)" \
+		"$(go list -m -f '{{.Version}}' github.com/corazawaf/coraza-caddy/v2)" \
+		"$(go list -m -f '{{.Version}}' github.com/corazawaf/coraza-coreruleset/v4 | sed 's/^v//')" \
+		> /out/waf/versions.json
+COPY deploy/waf/ /waf-src/
+RUN sh /waf-src/fetch-plugins.sh /waf-src/plugins.tsv /out/waf
 
 FROM debian:trixie-slim
 # caddy in proxypanel-certs: Der Exportdienst läuft als caddy und hält setgid an den Ordnern in acme-export.
@@ -27,7 +40,8 @@ RUN apt-get update \
 	&& useradd --system --user-group --home-dir /var/lib/proxypanel --shell /usr/sbin/nologin \
 		--groups caddy,proxypanel-certs proxypanel \
 	&& usermod --append --groups proxypanel-certs caddy
-COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
+COPY --from=caddy /out/caddy /usr/bin/caddy
+COPY --from=caddy /out/waf/ /usr/share/pk95-waf/
 COPY --from=build /out/proxypanel /usr/local/bin/proxypanel
 COPY deploy/update-geoip.sh /usr/local/sbin/proxypanel-update-geoip
 COPY deploy/container-entrypoint.sh /usr/local/sbin/proxypanel-entrypoint

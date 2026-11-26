@@ -190,6 +190,16 @@ func (a *App) caddySettings(q querier) (Settings, error) {
 		return s, err
 	}
 	s.StatusRoot = a.statusRoot()
+	s.WafDir, s.WafLog = a.wafDir(), a.wafLog()
+	wafAll, err := a.db.loadWafConfigs(q)
+	if err != nil {
+		return s, err
+	}
+	hosts, err := a.db.ListHosts(q)
+	if err != nil {
+		return s, err
+	}
+	s.Waf = effectiveWafConfigs(hosts, wafAll, a.wafAvailable())
 	blocklists, err := a.db.loadBlocklistConfig(q)
 	if err != nil {
 		return s, err

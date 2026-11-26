@@ -52,6 +52,7 @@ const (
 	banReasonAuth     = "auth"
 	banReasonUnknown  = "unknown_hosts"
 	banReasonRepeat   = "repeat"
+	banReasonWaf      = "waf"
 	banReasonManual   = "manual"
 
 	banSourceAuto   = "auto"
@@ -67,16 +68,18 @@ type GuardConfig struct {
 	AuthFails     int  `json:"auth_fails"`
 	UnknownHosts  int  `json:"unknown_hosts"`
 	// Dieselbe Seite oder Anmeldung immer wieder, neu in 1.6.0.
-	RepeatHits int      `json:"repeat_hits"`
-	BanHours   int      `json:"ban_hours"`
-	Exempt     []string `json:"exempt"`
-	Notify     bool     `json:"notify"`
+	RepeatHits int `json:"repeat_hits"`
+	// Von der WAF geblockte Anfragen (nur Modus block), neu in 1.8.0.
+	WafBlocks int      `json:"waf_blocks"`
+	BanHours  int      `json:"ban_hours"`
+	Exempt    []string `json:"exempt"`
+	Notify    bool     `json:"notify"`
 }
 
 func defaultGuardConfig() GuardConfig {
 	return GuardConfig{
 		Enabled: true, WindowMinutes: 10, ScanHits: 3, NotFound: 30, AuthFails: 30, UnknownHosts: 5,
-		RepeatHits: 30, BanHours: 24, Exempt: []string{},
+		RepeatHits: 30, WafBlocks: 10, BanHours: 24, Exempt: []string{},
 	}
 }
 
@@ -99,6 +102,7 @@ func (c *GuardConfig) Validate() error {
 		check(c.AuthFails, 3, 1000, "Anmeldefehler"),
 		check(c.UnknownHosts, 2, 100, "Unbekannte Hostnamen"),
 		check(c.RepeatHits, 10, 1000, "Wiederholungen"),
+		check(c.WafBlocks, 1, 1000, "WAF-Blocks"),
 	} {
 		if e != nil {
 			return e
@@ -197,6 +201,8 @@ type ipWindow struct {
 	scan     map[uint64]struct{}
 	missing  map[uint64]struct{}
 	unknown  map[uint64]struct{}
+	// Von der WAF geblockte Anfragen.
+	wafBlocks int
 	// Seiten und Anmeldungen je Host und Pfad, für die Regel Wiederholung.
 	pages   int
 	repeats map[uint64]*repeatCount
@@ -325,6 +331,56 @@ func (d *detector) sweep(now int64) {
 }
 
 // feed verarbeitet eine Zeile und meldet eine neue Sperre, sobald eine Regel auslöst.
+// window liefert das Zeitfenster einer Adresse, oder nil, wenn sie nie gesperrt wird oder es schon ist.
+func (d *detector) window(ip string, ts int64) (string, *ipWindow) {
+	prefix, ok := banKey(ip)
+	if !ok || !blockable(prefix) || overlapsAny(prefix, d.exempt) {
+		return "", nil
+	}
+	key := prefixKey(prefix)
+	if d.banned[key] {
+		return "", nil
+	}
+	window := int64(d.cfg.WindowMinutes) * 60_000
+	w := d.windows[key]
+	if w == nil || ts-w.start > window {
+		if w == nil && len(d.windows) >= maxGuardWindows {
+			d.sweep(ts)
+		}
+		w = &ipWindow{start: ts}
+		d.windows[key] = w
+	}
+	return key, w
+}
+
+func (d *detector) ban(key string, dec banDecision) *banDecision {
+	d.banned[key] = true
+	delete(d.windows, key)
+	dec.Key = key
+	return &dec
+}
+
+// feedWaf zählt einen von der WAF geblockten Zugriff. Treffer im Modus detect zählen nicht.
+func (d *detector) feedWaf(ev WafEvent) *banDecision {
+	if ev.Action != wafActionBlocked || d.cfg.WafBlocks <= 0 {
+		return nil
+	}
+	key, w := d.window(ev.IP, ev.TS)
+	if w == nil {
+		return nil
+	}
+	w.wafBlocks++
+	if w.wafBlocks < d.cfg.WafBlocks {
+		return nil
+	}
+	last := ""
+	if len(ev.Rules) > 0 {
+		last = strconv.Itoa(ev.Rules[0].ID) + " "
+	}
+	return d.ban(key, banDecision{Reason: banReasonWaf, Detail: fmt.Sprintf("%d WAF-Blocks, zuletzt %s%s", w.wafBlocks, last, truncate(ev.Path, 120)),
+		Host: ev.Host, Country: ev.Country, TS: ev.TS})
+}
+
 func (d *detector) feed(r RequestRow) *banDecision {
 	path := strings.ToLower(r.Path)
 	family := scanFamily(path)
@@ -332,22 +388,12 @@ func (d *detector) feed(r RequestRow) *banDecision {
 	if family != "" && r.Status >= 200 && r.Status < 300 {
 		d.served.learn(r.Host, family)
 	}
-	prefix, ok := banKey(r.IP)
-	if !ok || !blockable(prefix) || overlapsAny(prefix, d.exempt) {
+	if strings.HasPrefix(r.Path, "/.well-known/acme-challenge/") {
 		return nil
 	}
-	key := prefixKey(prefix)
-	if d.banned[key] || strings.HasPrefix(r.Path, "/.well-known/acme-challenge/") {
+	key, w := d.window(r.IP, r.TS)
+	if w == nil {
 		return nil
-	}
-	window := int64(d.cfg.WindowMinutes) * 60_000
-	w := d.windows[key]
-	if w == nil || r.TS-w.start > window {
-		if w == nil && len(d.windows) >= maxGuardWindows {
-			d.sweep(r.TS)
-		}
-		w = &ipWindow{start: r.TS}
-		d.windows[key] = w
 	}
 	w.total++
 	failed := r.Status >= 400 && r.Status < 500
@@ -400,9 +446,7 @@ func (d *detector) feed(r RequestRow) *banDecision {
 	default:
 		return nil
 	}
-	d.banned[key] = true
-	delete(d.windows, key)
-	return &banDecision{Key: key, Reason: reason, Detail: detail, Host: r.Host, Country: r.Country, TS: r.TS}
+	return d.ban(key, banDecision{Reason: reason, Detail: detail, Host: r.Host, Country: r.Country, TS: r.TS})
 }
 
 // shortDuration schreibt eine Spanne in ms knapp: „45 s“, „3 min“.
@@ -482,6 +526,39 @@ func (a *App) resetGuard() {
 
 // guardObserve wertet neu eingelesene Zeilen aus. Fehler dürfen das Einlesen nie aufhalten.
 func (a *App) guardObserve(ctx context.Context, rows []RequestRow) {
+	a.guardRun(ctx, func(det *detector, oldest int64) []banDecision {
+		var decisions []banDecision
+		for _, r := range rows {
+			// Ältere Zeilen stammen aus einem erneuten Einlesen und sagen nichts über jetzt aus.
+			if r.TS < oldest {
+				continue
+			}
+			if dec := det.feed(r); dec != nil {
+				decisions = append(decisions, *dec)
+			}
+		}
+		return decisions
+	})
+}
+
+// guardObserveWaf zählt von der WAF geblockte Anfragen für die Regel WAF-Blocks.
+func (a *App) guardObserveWaf(ctx context.Context, evs []WafEvent) {
+	a.guardRun(ctx, func(det *detector, oldest int64) []banDecision {
+		var decisions []banDecision
+		for _, ev := range evs {
+			if ev.TS < oldest {
+				continue
+			}
+			if dec := det.feedWaf(ev); dec != nil {
+				decisions = append(decisions, *dec)
+			}
+		}
+		return decisions
+	})
+}
+
+// guardRun lädt bei Bedarf die Regeln neu, lässt feed die Erkennung füttern und legt neue Sperren an.
+func (a *App) guardRun(ctx context.Context, feed func(det *detector, oldest int64) []banDecision) {
 	now := time.Now()
 	a.guard.mu.Lock()
 	if a.guard.det == nil || now.Sub(a.guard.loaded) > guardReload {
@@ -518,16 +595,7 @@ func (a *App) guardObserve(ctx context.Context, rows []RequestRow) {
 	det := a.guard.det
 	var decisions []banDecision
 	if det.cfg.Enabled {
-		// Ältere Zeilen stammen aus einem erneuten Einlesen und sagen nichts über jetzt aus.
-		oldest := now.Add(-time.Duration(det.cfg.WindowMinutes) * time.Minute).UnixMilli()
-		for _, r := range rows {
-			if r.TS < oldest {
-				continue
-			}
-			if dec := det.feed(r); dec != nil {
-				decisions = append(decisions, *dec)
-			}
-		}
+		decisions = feed(det, now.Add(-time.Duration(det.cfg.WindowMinutes)*time.Minute).UnixMilli())
 	}
 	cfg := det.cfg
 	a.guard.mu.Unlock()

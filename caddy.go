@@ -173,7 +173,7 @@ func BuildCaddyConfig(hosts []Host, settings Settings, accessLog string) ([]byte
 		"admin": obj{"listen": "localhost:2019"},
 		"logging": obj{"logs": obj{
 			// admin.api würde jede Statusabfrage des Panels im Journal protokollieren.
-			"default": obj{"exclude": []any{"http.log.access", "admin.api"}},
+			"default": obj{"exclude": defaultLogExclude(settings)},
 			"access": obj{
 				"include": []any{"http.log.access"},
 				"encoder": obj{"format": "json"},
@@ -188,6 +188,9 @@ func BuildCaddyConfig(hosts []Host, settings Settings, accessLog string) ([]byte
 			},
 		}},
 		"apps": apps,
+	}
+	if len(settings.Waf) > 0 {
+		cfg["logging"].(obj)["logs"].(obj)["waf"] = wafLogConfig(settings.WafLog)
 	}
 	return json.MarshalIndent(cfg, "", "  ")
 }
@@ -480,6 +483,10 @@ func hostRoute(h Host, settings Settings) obj {
 		proxyRequest["replace"] = obj{"Cookie": []any{obj{"search_regexp": "(^|; *)" + authCookie + "=[^;]*", "replace": ""}}}
 	}
 	proxy["headers"] = obj{"request": proxyRequest}
+	// Die WAF prüft erst nach Zugriffsliste und Wartung, direkt vor dem Ziel.
+	if c, ok := settings.Waf[h.ID]; ok {
+		handlers = append(handlers, wafHandler(c, settings.WafDir))
+	}
 	handlers = append(handlers, proxy)
 	inner = append(inner, obj{"handle": handlers})
 	return wrapHostRoute(h, inner)
@@ -517,6 +524,37 @@ func NewCaddyClient(base string) *CaddyClient {
 	return &CaddyClient{base: strings.TrimRight(base, "/"), http: &http.Client{Timeout: 20 * time.Second}}
 }
 
+// caddyDownError: Die Admin-API war nicht erreichbar; die Konfiguration selbst ist nicht schuld.
+type caddyDownError struct{ err error }
+
+func (e *caddyDownError) Error() string { return "Admin-API nicht erreichbar: " + e.err.Error() }
+func (e *caddyDownError) Unwrap() error { return e.err }
+
+func defaultLogExclude(s Settings) []any {
+	out := []any{"http.log.access", "admin.api"}
+	if len(s.Waf) > 0 {
+		out = append(out, "http.handlers.waf")
+	}
+	return out
+}
+
+// wafLogConfig: Treffer der WAF als JSON in eine eigene Datei, die das Panel einliest.
+func wafLogConfig(file string) obj {
+	return obj{
+		"include": []any{"http.handlers.waf"},
+		"level":   "INFO",
+		"encoder": obj{"format": "json"},
+		"writer": obj{
+			"output":         "file",
+			"filename":       file,
+			"mode":           "0640",
+			"roll_size_mb":   50,
+			"roll_keep":      2,
+			"roll_keep_days": 7,
+		},
+	}
+}
+
 func (c *CaddyClient) Load(cfg []byte) error {
 	req, err := http.NewRequest(http.MethodPost, c.base+"/load", bytes.NewReader(cfg))
 	if err != nil {
@@ -525,7 +563,7 @@ func (c *CaddyClient) Load(cfg []byte) error {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("Admin-API nicht erreichbar: %w", err)
+		return &caddyDownError{err}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))

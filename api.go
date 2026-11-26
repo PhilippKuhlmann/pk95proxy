@@ -128,6 +128,13 @@ func (a *App) routes() http.Handler {
 	mux.Handle("GET /api/requests/clients", a.auth(a.handleRequestClients))
 	mux.Handle("GET /api/hosts/daily", a.auth(a.handleHostsDaily))
 	mux.Handle("GET /api/hosts/visitors", a.auth(a.handleHostsVisitors))
+	mux.Handle("GET /api/hosts/{id}/waf", a.auth(a.handleGetHostWaf))
+	mux.Handle("PUT /api/hosts/{id}/waf", a.auth(a.handlePutHostWaf))
+	mux.Handle("POST /api/hosts/{id}/waf/exclusions", a.auth(a.handleAddWafExclusion))
+	mux.Handle("DELETE /api/hosts/{id}/waf/exclusions/{exid}", a.auth(a.handleDeleteWafExclusion))
+	mux.Handle("GET /api/waf/status", a.auth(a.handleWafStatus))
+	mux.Handle("GET /api/waf/events", a.auth(a.handleWafEvents))
+	mux.Handle("GET /api/waf/summary", a.auth(a.handleWafSummary))
 	mux.Handle("GET /api/status", a.auth(a.handleStatus))
 
 	sub, err := fs.Sub(webFS, "web")
@@ -413,6 +420,10 @@ func (a *App) handleListHosts(w http.ResponseWriter, _ *http.Request, _ string) 
 		writeErr(w, err)
 		return
 	}
+	if err := a.fillWafModes(a.db.sql, hosts); err != nil {
+		writeErr(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, hosts)
 }
 
@@ -502,8 +513,22 @@ func (a *App) saveHost(ctx context.Context, id int64, in HostInput) (Host, error
 		if err != nil {
 			return err
 		}
+		// Neue Reverse Proxys starten im Lernmodus; HostInput kennt dafür kein Feld.
+		if id == 0 && in.Kind == kindProxy && a.wafAvailable() {
+			if err := a.db.saveWafSettings(tx, newID, defaultWafConfig(wafModeDetect), time.Now()); err != nil {
+				return err
+			}
+		}
 		saved, err = a.db.GetHost(tx, newID)
-		return err
+		if err != nil {
+			return err
+		}
+		one := []Host{saved}
+		if err := a.fillWafModes(tx, one); err != nil {
+			return err
+		}
+		saved = one[0]
+		return nil
 	})
 	if err == nil {
 		a.kickHealth()
@@ -550,7 +575,8 @@ func (a *App) handleDeleteHost(w http.ResponseWriter, r *http.Request, _ string)
 		return
 	}
 	err = a.applyChange(r.Context(), func(tx *sql.Tx) error {
-		for _, q := range []string{`DELETE FROM hosts WHERE id=?`, `DELETE FROM health_state WHERE host_id=?`, `DELETE FROM health_checks WHERE host_id=?`, `DELETE FROM health_events WHERE host_id=?`} {
+		for _, q := range []string{`DELETE FROM hosts WHERE id=?`, `DELETE FROM health_state WHERE host_id=?`, `DELETE FROM health_checks WHERE host_id=?`, `DELETE FROM health_events WHERE host_id=?`,
+			`DELETE FROM waf_hosts WHERE host_id=?`, `DELETE FROM waf_exclusions WHERE host_id=?`} {
 			if _, err := tx.Exec(q, id); err != nil {
 				return err
 			}

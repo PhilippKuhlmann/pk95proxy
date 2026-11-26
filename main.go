@@ -28,6 +28,9 @@ type Config struct {
 	TLSProbe    string
 	TelegramAPI string
 	AgentDir    string
+	// WAF: Regelwerk und Plugins im Image, Protokoll von Coraza (Standard: neben dem Access-Log).
+	WafDir string
+	WafLog string
 }
 
 type App struct {
@@ -53,6 +56,10 @@ type App struct {
 	blocklistHTTP *http.Client
 	lookupHost    func(ctx context.Context, host string) ([]string, error)
 	statusKick    chan struct{}
+	waf           wafRuntime
+	wafStats      wafStatsState
+	// Nur für Tests: fängt WAF-Ereignisse ab, statt sie auszuliefern.
+	wafEventHook func(notifyMessage)
 
 	// applyMu serialisiert Änderungen an Hosts und Einstellungen, damit
 	// Datenbank und Caddy-Konfiguration nicht auseinanderlaufen.
@@ -97,6 +104,7 @@ func main() {
 	flag.StringVar(&cfg.TLSProbe, "tls-probe", "127.0.0.1:443", "Adresse für die Zertifikatsprüfung")
 	flag.StringVar(&cfg.TelegramAPI, "telegram-api", "https://api.telegram.org", "Adresse der Telegram-API")
 	flag.StringVar(&cfg.AgentDir, "agent-dir", defaultAgentDir, "Verzeichnis des Update-Agenten")
+	flag.StringVar(&cfg.WafDir, "waf-dir", defaultWafDir, "Regelwerk der WAF (nur im Container-Image)")
 	flag.Parse()
 	if cfg.CaddyConfig == "" {
 		cfg.CaddyConfig = filepath.Join(cfg.DataDir, "caddy", "caddy.json")
@@ -145,6 +153,8 @@ func main() {
 
 	go app.syncCaddyLoop(ctx)
 	go app.runIngest(ctx)
+	go app.runWafIngest(ctx)
+	app.checkWafRuleset()
 	go app.runGuard(ctx)
 	go app.runBlocklists(ctx)
 	go app.runStatusPages(ctx)
@@ -218,11 +228,9 @@ func (a *App) syncCaddy() error {
 }
 
 func (a *App) pushConfig(hosts []Host, settings Settings) error {
-	raw, err := BuildCaddyConfig(hosts, settings, a.cfg.AccessLog)
+	// Bei einem Fehler der WAF läuft nur der betroffene Host ohne sie weiter.
+	raw, err := a.loadWithWafFallback(hosts, settings)
 	if err != nil {
-		return err
-	}
-	if err := a.caddy.Load(raw); err != nil {
 		return err
 	}
 	return writeFileAtomic(a.cfg.CaddyConfig, raw, 0o640)

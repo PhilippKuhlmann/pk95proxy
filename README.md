@@ -371,6 +371,7 @@ Seite *Sicherheit*. Das Panel wertet jede Zeile des Access-Logs aus und sperrt a
 | Nicht gefundene Seiten | 30 verschiedene | Mindestens zwei Drittel aller Anfragen |
 | Unbekannte Hostnamen | 5 verschiedene | Durchprobieren von Subdomains |
 | Wiederholung | 30 | Dieselbe Seite oder dasselbe Anmeldeformular. Mindestens zwei Drittel aller Seitenaufrufe (neu in 1.6.0) |
+| WAF-Blocks | 10 | Von der Web-Firewall geblockte Anfragen, nur im Modus „blockieren“ (neu in 1.8.0, `waf_blocks`) |
 
 - **Anwendungspfade (neu in 1.6.0 auch bei 3xx):** WordPress (`/wp-admin`, `/wp-login.php`, `/xmlrpc.php`, `/wp-json/…`
   samt Benutzersuche, `/wp-sitemap…`, `/author-sitemap.xml`), phpMyAdmin, Adminer, `/cgi-bin/`, `info.php` und Co.,
@@ -394,6 +395,87 @@ Seite *Sicherheit*. Das Panel wertet jede Zeile des Access-Logs aus und sperrt a
 - **Grenzen:** Anwendungen, die falsche Passwörter mit Status 200 beantworten (etwa Home Assistant), lassen sich an
   Anmeldefehlern nicht erkennen. Hinter einer gemeinsam genutzten Adresse (Mobilfunk mit CGNAT) trifft eine Sperre auch andere.
 - **Neustart:** Sperren liegen in der Datenbank und werden beim Booten vor Caddy geladen.
+
+## Web Application Firewall (neu in 1.8.0)
+
+Pro Reverse Proxy eine echte WAF: [Coraza](https://coraza.io) als Caddy-Modul mit dem OWASP Core Rule Set 4. „Häufige
+Angriffe blockieren“ (Block Common Exploits) bleibt unverändert daneben bestehen.
+
+- **Nur im Container-Image** für PK95 Core. Die Installation ohne Container nutzt Caddy aus dem Debian-Paket ohne
+  WAF-Modul; dort meldet `GET /api/waf/status` `available:false`.
+- **Versionen fest:** Caddy, Coraza und CRS stehen in `deploy/caddy/go.mod` (Prüfsummen in `go.sum`). Die
+  CRS-Plugins für Ausschlüsse liegen mit Tag und SHA-256 in `deploy/waf/plugins.tsv`. Die Wartung zeigt
+  „Coraza (WAF)“ und „OWASP CRS“ unter den Komponenten.
+- **Neue Reverse Proxys** starten im Lernmodus („nur erkennen“), Hosts von vor dem Update stehen auf „aus“.
+
+### Vorgehen: erst lernen, dann blocken
+
+1. **Lernmodus (`detect`):** Die WAF prüft jede Anfrage und protokolliert Treffer, lässt aber alles durch. Ein paar
+   Tage normal nutzen, auch selten genutzte Funktionen (Uploads, Editor, Verwaltung).
+2. **Protokoll ansehen:** Treffer, die zu normaler Nutzung gehören (eigene IP, bekannte Pfade), sind Fehlalarme.
+   Für bekannte Anwendungen zuerst das passende **Profil** wählen (Nextcloud, WordPress, DokuWiki, Drupal, phpBB,
+   XenForo, phpMyAdmin). Was dann noch bleibt: **Ausnahme anlegen** aus dem Treffer, mit Regel-ID und Pfadpräfix.
+   Eine Ausnahme ohne Pfad gilt für den ganzen Host; lieber so eng wie möglich.
+3. **Blocken (`block`):** Wenn über einige Tage keine Fehlalarme mehr kommen. Geblockte Anfragen bekommen 403 und
+   zählen für die automatische IP-Sperre (Regel „WAF-Blocks“).
+
+Meldet sich ein Host im Lernmodus mit sehr vielen Treffern (200 an einem Tag), kommt einmal am Tag `waf.noisy`.
+
+### Einstellungen pro Host
+
+| Feld | Werte | Bedeutung |
+|---|---|---|
+| `mode` | `off`, `detect`, `block` | Aus, nur erkennen, blockieren |
+| `paranoia` | 1, 2 | CRS-Paranoia-Stufe. 2 findet mehr, meldet aber auch mehr Fehlalarme |
+| `anomaly_threshold` | 2–100, Standard 5 | Ab diesem Anomalie-Wert wird geblockt (CRS-Standard 5) |
+| `body_limit_kb` | 0–8192, Standard 1024 | So viel vom Request-Body wird geprüft; 0 = gar nicht |
+| `profiles` | IDs aus `/api/waf/status` | CRS-Plugins für Ausschlüsse bekannter Anwendungen |
+| `exclusions` | bis 100 | `{rule_id, path_prefix, comment}`: Regel für diesen Pfad (oder den ganzen Host) abschalten |
+
+- **Bodies:** Über der Grenze wird nur der Anfang geprüft und der Rest ungeprüft durchgereicht, große Uploads
+  funktionieren also. Antworten prüft die WAF nie, Streaming (Jellyfin) bleibt ungepuffert. Ein Body mit
+  `Content-Type: application/octet-stream` verstößt gegen die CRS-Regel 920420; WebDAV-Uploads von Nextcloud deckt
+  das Profil ab, sonst hilft eine Ausnahme für 920420 auf dem Upload-Pfad.
+- **Reihenfolge:** Die WAF prüft nach Zugriffsliste und Wartung, direkt vor dem Ziel.
+- **Datenschutz:** Das Protokoll speichert den Pfad ohne Query und von jeder Regel nur die Stelle (`ARGS:user`,
+  `REQUEST_HEADERS:User-Agent`), nie den gefundenen Wert und nie Request-Bodies. Aufbewahrung wie die Zugriffe.
+- **Robustheit:** Das Panel erzeugt die Coraza-Direktiven nur aus geprüften Feldern, freien Regeltext gibt es
+  nicht. Caddy übernimmt eine Konfiguration nur ganz oder gar nicht. Lehnt Caddy sie dennoch wegen der WAF eines
+  Hosts ab, lädt das Panel ohne die WAF der zuletzt geänderten Hosts und nimmt sie einzeln wieder hinzu: Nur der
+  fehlerhafte Host läuft dann **ohne WAF** weiter (fail-open), mit `error` am Host und dem Ereignis `waf.error`.
+- **Aufwand:** Hosts mit gleichen Einstellungen teilen sich eine Coraza-Instanz. Eine Instanz mit dem ganzen CRS
+  braucht gemessen rund 2 MB Go-Heap; der Prozess wuchs je Instanz um 1 bis 16 MB (Messungen schwanken mit der
+  Speicherbereinigung). Die Latenz steigt lokal um rund 0,4 ms je Anfrage (p50). Der CI-Job `waf` misst beides
+  bei jedem Lauf und schreibt es ins Log.
+
+### API (Core)
+
+Alle WAF-Routen antworten bei Eingabefehlern mit **422** `{"error":"…","fields":{"exclusions.2.path_prefix":"…"}}`
+(Punktpfad und Meldung) und ignorieren unbekannte Felder. Ältere Versionen antworten auf alle mit 404.
+
+- **`GET`/`PUT /api/hosts/{id}/waf`:** die Einstellungen oben plus `error` (nur lesend). `GET` liefert ohne
+  gespeicherte Einstellung die Standardwerte mit `mode:"off"`. `PUT` ersetzt die Ressource ganz; Ausnahmen ohne `id`
+  bekommen eine, mit `id` (oder gleicher Regel und gleichem Pfad) behalten sie `id` und `created_at`. Nur für
+  Reverse Proxys, sonst 422. `PUT /api/hosts` und `POST /api/hosts` kennen kein WAF-Feld; `GET /api/hosts` liefert
+  pro Host nur lesend `waf_mode`.
+- **`POST /api/hosts/{id}/waf/exclusions`** `{"rule_id":942100,"path_prefix":"/api/x","comment":""}` → 201 mit
+  `{id, rule_id, path_prefix, comment, created_at}`. Gleiche Regel und gleicher Pfad → 409.
+  **`DELETE /api/hosts/{id}/waf/exclusions/{exid}`** → 204.
+- **`GET /api/waf/status`** → `{available, coraza, crs, profiles:[{id,name,description,version}],
+  hosts_with_errors:[{host_id,domain,error}]}`.
+- **`GET /api/waf/events?host=&host_id=&rule=&action=detected|blocked&ip=&country=&q=&from=&to=&limit=&before=&after=`**:
+  neueste zuerst, `limit` höchstens 500, `q` sucht in Pfad, Domain und Regelnachricht. Eine Zeile pro Anfrage:
+  `{id, ts, host, host_id, method, path, ip, country, score, action, rules:[{id,msg,severity,target}]}`.
+- **`GET /api/waf/summary?days=1|7|30`** oder **`?from=&to=`** (ms, `to` exklusiv), optional `host_id`/`host` →
+  `{from, to, computed_at, total:{detected,blocked}, series:[{date,detected,blocked}], hosts:[…], rules:[…], ips:[…]}`.
+  Ranglisten je höchstens 20, `series` nur bei `days` oder einem Bereich über mehrere Tage. Das Dashboard („heute“)
+  fragt mit `from`/`to` des eigenen Tages.
+- **IP-Sperre:** `waf_blocks` in `GET`/`PUT /api/security/guard` (0 = aus, sonst 1–1000, im gemeinsamen Zeitfenster),
+  Sperrgrund `waf`.
+- **Ereignisse:** `waf.error` (critical, eine WAF ließ sich nicht laden, der Host läuft ohne), `waf.noisy` (warning,
+  200 Treffer an einem Tag im Lernmodus), `waf.ruleset_error` (critical, Regelwerk oder Profil fehlt im Image),
+  `waf.mode_changed` (info). Pro Treffer gibt es kein Ereignis.
+- **Menü:** `/core/manifest` nennt „Web-Firewall“ (`waf`) nach „Sicherheit“.
 
 ## Sicherheits-Header und Server-Kennung
 
@@ -539,7 +621,7 @@ hat, damit sich beurteilen lässt, ob es echte Besucher waren.
 **`GET /api/hosts/visitors?host=<Domain>&date=JJJJ-MM-TT&hide_bots=1&exclude_client=<wiederholbar>&pages_only=1`**
 
 ```json
-{"host":"doku.dokuvault.de","host_type":"configured","date":"2026-11-14","from":…,"to":…,"estimated":false,
+{"host":"app.example.de","host_type":"configured","date":"2026-11-14","from":…,"to":…,"estimated":false,
  "pages_only":true,"computed_at":…,"total_visitors":37,"visitors_truncated":false,
  "visitors":[{"ip":"198.51.100.7","country":"DE","clients":["Chrome"],"is_bot":false,
    "pages":12,"requests":340,"first":…,"last":…,
@@ -628,13 +710,13 @@ In `~certsync/.ssh/authorized_keys` den Schlüssel mit `restrict` eintragen: `re
 Zertifikat braucht:
 
 ```bash
-scp certsync@192.168.10.50:/srv/pk95/certs/mail.example.de/fullchain.pem certsync@192.168.10.50:/srv/pk95/certs/mail.example.de/privkey.pem /etc/ssl/mail.example.de/
+scp certsync@192.0.2.50:/srv/pk95/certs/mail.example.de/fullchain.pem certsync@192.0.2.50:/srv/pk95/certs/mail.example.de/privkey.pem /etc/ssl/mail.example.de/
 ```
 
 Für den regelmäßigen Abruf mit Prüfung und Austausch nur bei neuem Zertifikat:
 
 ```bash
-PANEL=certsync@192.168.10.50 EXPORT=/srv/pk95/certs DOMAIN=mail.example.de sh fetch-cert.example.sh
+PANEL=certsync@192.0.2.50 EXPORT=/srv/pk95/certs DOMAIN=mail.example.de sh fetch-cert.example.sh
 ```
 
 ### Umzug einer bestehenden Installation in den Container
