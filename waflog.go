@@ -50,6 +50,8 @@ type WafRule struct {
 	Target   string `json:"target"`
 	// Gefundener Wert, gekürzt; nur aus Pfad, Argumentnamen und User-Agent (wafDataAllowed).
 	Data string `json:"data,omitempty"`
+	// Paranoia-Stufe der Regel (CRS-Tag paranoia-level/N), WAF2.
+	Paranoia int `json:"paranoia"`
 }
 
 type WafEvent struct {
@@ -64,6 +66,11 @@ type WafEvent struct {
 	Score   int       `json:"anomaly_score"`
 	Action  string    `json:"action"`
 	Rules   []WafRule `json:"rules"`
+	// WAF2: Erkennungswert (alle Stufen bis zur Erkennungsstufe), niedrigste Stufe der Regeln
+	// („würde ab Stufe N blocken“) und Blockstufe des Hosts; 0 bei Treffern von vor 1.9.0.
+	DetectionScore int `json:"detection_score"`
+	MinParanoia    int `json:"min_paranoia"`
+	BlockParanoia  int `json:"block_paranoia"`
 }
 
 // wafDataAllowed: Nur aus diesen Stellen darf der gefundene Wert ins Protokoll. Query-Werte nicht,
@@ -82,8 +89,9 @@ func wafDataAllowed(target string) bool {
 // --- Parser --------------------------------------------------------------
 
 var (
-	wafFieldRe  = regexp.MustCompile(`\[([a-z_0-9]+) "((?:[^"\\]|\\.)*)"\]`)
-	wafTargetRe = regexp.MustCompile(`found within ([A-Z_]+(?::\S*?)?): `)
+	wafParanoiaRe = regexp.MustCompile(`\[tag "paranoia-level/([1-4])"\]`)
+	wafFieldRe    = regexp.MustCompile(`\[([a-z_0-9]+) "((?:[^"\\]|\\.)*)"\]`)
+	wafTargetRe   = regexp.MustCompile(`found within ([A-Z_]+(?::\S*?)?): `)
 )
 
 // Regeln, die nur zählen oder berichten, sind keine eigenen Treffer.
@@ -175,7 +183,10 @@ func (p *wafParser) line(raw []byte, now time.Time) *WafEvent {
 		return nil
 	}
 	pend.seen[id] = true
-	rule := WafRule{ID: id, Msg: truncate(fields["msg"], 200), Severity: strings.ToUpper(fields["severity"])}
+	rule := WafRule{ID: id, Msg: truncate(fields["msg"], 200), Severity: strings.ToUpper(fields["severity"]), Paranoia: 1}
+	if m := wafParanoiaRe.FindStringSubmatch(l.Msg); m != nil {
+		rule.Paranoia, _ = strconv.Atoi(m[1])
+	}
 	// data lautet "Matched Data: <Treffer> found within <Stelle>: <ganzer Wert>".
 	data := fields["data"]
 	if m := wafTargetRe.FindStringSubmatchIndex(data); m != nil {
@@ -206,8 +217,22 @@ func (p *wafParser) finish(pend *wafPending, summary string) *WafEvent {
 		return nil
 	}
 	ev := &WafEvent{TS: pend.ts, IP: pend.ip, Path: truncate(stripQuery(pend.uri), 500), Rules: pend.rules, Action: wafActionDetected}
-	if parts := strings.SplitN(summary, "|", 5); len(parts) == 5 && parts[0] == "pk95" {
+	ev.MinParanoia = 4
+	for _, r := range pend.rules {
+		ev.MinParanoia = min(ev.MinParanoia, max(r.Paranoia, 1))
+	}
+	// pk95v2|block|schwelle|erkennung|blockstufe|host|methode (1.9.0), pk95|block|schwelle|host|methode (1.8.0).
+	switch parts := strings.SplitN(summary, "|", 7); {
+	case len(parts) == 7 && parts[0] == "pk95v2":
 		ev.Score, _ = strconv.Atoi(parts[1])
+		ev.DetectionScore, _ = strconv.Atoi(parts[3])
+		ev.BlockParanoia, _ = strconv.Atoi(parts[4])
+		ev.Host = strings.ToLower(hostnameOf(parts[5]))
+		ev.Method = truncate(parts[6], 16)
+	case len(parts) >= 5 && parts[0] == "pk95":
+		parts = strings.SplitN(summary, "|", 5)
+		ev.Score, _ = strconv.Atoi(parts[1])
+		ev.DetectionScore = ev.Score
 		ev.Host = strings.ToLower(hostnameOf(parts[3]))
 		ev.Method = truncate(parts[4], 16)
 	}
@@ -366,7 +391,8 @@ func (d *DB) insertWafEvents(ctx context.Context, evs []WafEvent, inode uint64, 
 	}
 	defer tx.Rollback()
 	if len(evs) > 0 {
-		stmt, err := tx.Prepare(`INSERT INTO waf_events(ts,host_id,host,method,path,ip,country,score,action,rules,rule_ids) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
+		stmt, err := tx.Prepare(`INSERT INTO waf_events(ts,host_id,host,method,path,ip,country,score,action,rules,rule_ids,detection_score,min_paranoia,block_paranoia)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 		if err != nil {
 			return err
 		}
@@ -378,7 +404,8 @@ func (d *DB) insertWafEvents(ctx context.Context, evs []WafEvent, inode uint64, 
 			for _, r := range ev.Rules {
 				ids += strconv.Itoa(r.ID) + ","
 			}
-			res, err := stmt.Exec(ev.TS, ev.HostID, ev.Host, ev.Method, ev.Path, ev.IP, ev.Country, ev.Score, ev.Action, string(rules), ids)
+			res, err := stmt.Exec(ev.TS, ev.HostID, ev.Host, ev.Method, ev.Path, ev.IP, ev.Country, ev.Score, ev.Action, string(rules), ids,
+				ev.DetectionScore, ev.MinParanoia, ev.BlockParanoia)
 			if err != nil {
 				return err
 			}
@@ -590,7 +617,7 @@ func (a *App) handleWafEvents(w http.ResponseWriter, r *http.Request, _ string) 
 		writeWafErr(w, f)
 		return
 	}
-	query := `SELECT id,ts,host_id,host,method,path,ip,country,score,action,rules FROM waf_events`
+	query := `SELECT id,ts,host_id,host,method,path,ip,country,score,action,rules,detection_score,min_paranoia,block_paranoia FROM waf_events`
 	if len(clauses) > 0 {
 		query += " WHERE " + strings.Join(clauses, " AND ")
 	}
@@ -605,7 +632,8 @@ func (a *App) handleWafEvents(w http.ResponseWriter, r *http.Request, _ string) 
 	for rows.Next() {
 		var ev WafEvent
 		var rules string
-		if err := rows.Scan(&ev.ID, &ev.TS, &ev.HostID, &ev.Host, &ev.Method, &ev.Path, &ev.IP, &ev.Country, &ev.Score, &ev.Action, &rules); err != nil {
+		if err := rows.Scan(&ev.ID, &ev.TS, &ev.HostID, &ev.Host, &ev.Method, &ev.Path, &ev.IP, &ev.Country, &ev.Score, &ev.Action, &rules,
+			&ev.DetectionScore, &ev.MinParanoia, &ev.BlockParanoia); err != nil {
 			writeWafErr(w, err)
 			return
 		}
@@ -644,6 +672,8 @@ type WafStats struct {
 	TopHosts   []wafHostCount `json:"top_hosts"`
 	BucketMS   int64          `json:"bucket_ms"`
 	Series     []wafBucket    `json:"series"`
+	// WAF2: Treffer nach niedrigster Stufe ihrer Regeln; "0" sind Treffer von vor 1.9.0.
+	HitsByParanoia map[string]int64 `json:"hits_by_paranoia"`
 }
 
 // wafStatsBounds: stündlich bis 48 Stunden Spanne, darüber je lokalem Tag.
@@ -708,7 +738,8 @@ func (a *App) buildWafStats(ctx context.Context, from, to, hostID int64, now tim
 	db := a.db.sql
 	bounds, bucket := wafStatsBounds(from, to, loc)
 	n := len(bounds) - 1
-	rep := &WafStats{From: from, To: to, ComputedAt: now.UnixMilli(), BucketMS: bucket, TopRules: []wafRuleCount{}, TopHosts: []wafHostCount{}, Series: make([]wafBucket, n)}
+	rep := &WafStats{From: from, To: to, ComputedAt: now.UnixMilli(), BucketMS: bucket, TopRules: []wafRuleCount{}, TopHosts: []wafHostCount{}, Series: make([]wafBucket, n),
+		HitsByParanoia: map[string]int64{"0": 0, "1": 0, "2": 0, "3": 0, "4": 0}}
 	for i := range rep.Series {
 		rep.Series[i].TS = bounds[i]
 	}
@@ -757,6 +788,19 @@ func (a *App) buildWafStats(ctx context.Context, from, to, hostID int64, now tim
 			return err
 		}
 		rep.TopRules = append(rep.TopRules, c)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := scan(`SELECT min_paranoia, COUNT(*) FROM waf_events`+where+` GROUP BY min_paranoia`, func(rows *sql.Rows) error {
+		var level int
+		var c int64
+		if err := rows.Scan(&level, &c); err != nil {
+			return err
+		}
+		if level >= 0 && level <= 4 {
+			rep.HitsByParanoia[strconv.Itoa(level)] += c
+		}
 		return nil
 	}); err != nil {
 		return nil, err
