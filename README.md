@@ -419,7 +419,7 @@ Angriffe blockieren“ (Block Common Exploits) bleibt unverändert daneben beste
 3. **Blocken (`block`):** Wenn über einige Tage keine Fehlalarme mehr kommen. Geblockte Anfragen bekommen 403 und
    zählen für die automatische IP-Sperre (Regel „WAF-Blocks“).
 
-Meldet sich ein Host im Lernmodus mit sehr vielen Treffern (200 an einem Tag), kommt einmal am Tag `waf.noisy`.
+Hat ein Host im Lernmodus sehr viele Treffer (100 in 10 Minuten), kommt `proxy.waf.spike` als Hinweis.
 
 ### Einstellungen pro Host
 
@@ -430,19 +430,25 @@ Meldet sich ein Host im Lernmodus mit sehr vielen Treffern (200 an einem Tag), k
 | `anomaly_threshold` | 2–100, Standard 5 | Ab diesem Anomalie-Wert wird geblockt (CRS-Standard 5) |
 | `body_limit_kb` | 0–8192, Standard 1024 | So viel vom Request-Body wird geprüft; 0 = gar nicht |
 | `profiles` | IDs aus `/api/waf/status` | CRS-Plugins für Ausschlüsse bekannter Anwendungen |
-| `exclusions` | bis 100 | `{rule_id, path_prefix, comment}`: Regel für diesen Pfad (oder den ganzen Host) abschalten |
+| `exceptions` | bis 100 | `{id, rule_id, path_prefix, note, created_at}`: Regel für diesen Pfad (oder den ganzen Host) abschalten |
 
 - **Bodies:** Über der Grenze wird nur der Anfang geprüft und der Rest ungeprüft durchgereicht, große Uploads
   funktionieren also. Antworten prüft die WAF nie, Streaming (Jellyfin) bleibt ungepuffert. Ein Body mit
   `Content-Type: application/octet-stream` verstößt gegen die CRS-Regel 920420; WebDAV-Uploads von Nextcloud deckt
   das Profil ab, sonst hilft eine Ausnahme für 920420 auf dem Upload-Pfad.
 - **Reihenfolge:** Die WAF prüft nach Zugriffsliste und Wartung, direkt vor dem Ziel.
-- **Datenschutz:** Das Protokoll speichert den Pfad ohne Query und von jeder Regel nur die Stelle (`ARGS:user`,
-  `REQUEST_HEADERS:User-Agent`), nie den gefundenen Wert und nie Request-Bodies. Aufbewahrung wie die Zugriffe.
+- **Ausnahmen für Auswertungsregeln** (949xxx, 959xxx, 980xxx, etwa 949110 „Inbound Anomaly Score Exceeded“) lehnt das
+  Panel ab: Sie würden das Blockieren auf dem Pfad ganz abschalten. Ausgenommen wird die auslösende Regel.
+- **Datenschutz:** Das Protokoll speichert den Pfad ohne Query und von jeder Regel die Stelle (`ARGS:user`,
+  `REQUEST_HEADERS:User-Agent`). Den gefundenen Wert (`data`, höchstens 64 Zeichen) gibt es nur für Treffer im Pfad
+  (`REQUEST_FILENAME`, `REQUEST_BASENAME`), in Argumentnamen (`ARGS_NAMES`, `ARGS_GET_NAMES`) und im User-Agent. Werte aus
+  der Query, dem Referer, dem Body, Cookies und `Authorization` werden nie gespeichert, Request-Bodies auch nicht.
+  Aufbewahrung wie die Zugriffe.
 - **Robustheit:** Das Panel erzeugt die Coraza-Direktiven nur aus geprüften Feldern, freien Regeltext gibt es
   nicht. Caddy übernimmt eine Konfiguration nur ganz oder gar nicht. Lehnt Caddy sie dennoch wegen der WAF eines
   Hosts ab, lädt das Panel ohne die WAF der zuletzt geänderten Hosts und nimmt sie einzeln wieder hinzu: Nur der
-  fehlerhafte Host läuft dann **ohne WAF** weiter (fail-open), mit `error` am Host und dem Ereignis `waf.error`.
+  fehlerhafte Host läuft dann **ohne WAF** weiter (fail-open), mit `error` am Host und dem Ereignis
+  `proxy.waf.rules_failed`.
 - **Aufwand:** Hosts mit gleichen Einstellungen teilen sich eine Coraza-Instanz. Eine Instanz mit dem ganzen CRS
   braucht gemessen rund 2 MB Go-Heap; der Prozess wuchs je Instanz um 1 bis 16 MB (Messungen schwanken mit der
   Speicherbereinigung). Die Latenz steigt lokal um rund 0,4 ms je Anfrage (p50). Der CI-Job `waf` misst beides
@@ -450,32 +456,66 @@ Meldet sich ein Host im Lernmodus mit sehr vielen Treffern (200 an einem Tag), k
 
 ### API (Core)
 
-Alle WAF-Routen antworten bei Eingabefehlern mit **422** `{"error":"…","fields":{"exclusions.2.path_prefix":"…"}}`
-(Punktpfad und Meldung) und ignorieren unbekannte Felder. Ältere Versionen antworten auf alle mit 404.
+Alle Zeiten in ms, `to` exklusiv. Die WAF-Routen ignorieren unbekannte Felder; ältere Versionen antworten auf alle mit
+404. **Fehlerformat** der WAF-Routen: 422 `{"error":"…","fields":{"exceptions.0.path_prefix":"muss mit / beginnen"}}`
+(Punktpfad und Meldung). Die übrigen Routen bleiben bei 400 `{"error":…}`.
 
-- **`GET`/`PUT /api/hosts/{id}/waf`:** die Einstellungen oben plus `error` (nur lesend). `GET` liefert ohne
-  gespeicherte Einstellung die Standardwerte mit `mode:"off"`. `PUT` ersetzt die Ressource ganz; Ausnahmen ohne `id`
-  bekommen eine, mit `id` (oder gleicher Regel und gleichem Pfad) behalten sie `id` und `created_at`. Nur für
-  Reverse Proxys, sonst 422. `PUT /api/hosts` und `POST /api/hosts` kennen kein WAF-Feld; `GET /api/hosts` liefert
-  pro Host nur lesend `waf_mode`.
-- **`POST /api/hosts/{id}/waf/exclusions`** `{"rule_id":942100,"path_prefix":"/api/x","comment":""}` → 201 mit
-  `{id, rule_id, path_prefix, comment, created_at}`. Gleiche Regel und gleicher Pfad → 409.
-  **`DELETE /api/hosts/{id}/waf/exclusions/{exid}`** → 204.
-- **`GET /api/waf/status`** → `{available, coraza, crs, profiles:[{id,name,description,version}],
-  hosts_with_errors:[{host_id,domain,error}]}`.
-- **`GET /api/waf/events?host=&host_id=&rule=&action=detected|blocked&ip=&country=&q=&from=&to=&limit=&before=&after=`**:
-  neueste zuerst, `limit` höchstens 500, `q` sucht in Pfad, Domain und Regelnachricht. Eine Zeile pro Anfrage:
-  `{id, ts, host, host_id, method, path, ip, country, score, action, rules:[{id,msg,severity,target}]}`.
-- **`GET /api/waf/summary?days=1|7|30`** oder **`?from=&to=`** (ms, `to` exklusiv), optional `host_id`/`host` →
-  `{from, to, computed_at, total:{detected,blocked}, series:[{date,detected,blocked}], hosts:[…], rules:[…], ips:[…]}`.
-  Ranglisten je höchstens 20, `series` nur bei `days` oder einem Bereich über mehrere Tage. Das Dashboard („heute“)
-  fragt mit `from`/`to` des eigenen Tages.
+**Einstellungen pro Host:** `GET /api/hosts/{id}/waf` liefert immer ein vollständiges Objekt, ohne gespeicherte
+Einstellung die Standardwerte (`mode:"off"`):
+
+```json
+{"mode":"detect","paranoia":1,"profiles":["nextcloud"],"body_limit_kb":1024,"anomaly_threshold":5,
+ "exceptions":[{"id":7,"rule_id":942100,"path_prefix":"/index.php/apps/text","note":"Editor","created_at":1764150000000}],
+ "error":""}
+```
+
+- **`PUT /api/hosts/{id}/waf`** ist ein Teil-Update: Fehlende Felder bleiben. `exceptions` im PUT ersetzt die Liste
+  (gleiche `id` oder gleiche Regel und gleicher Pfad behalten `id` und `created_at`); fehlt es, bleibt die Liste. Antwort
+  200 mit dem vollständigen Objekt. `error` ist nur lesend. Nur für Reverse Proxys, sonst 422; ohne WAF-Modul ergibt
+  `mode` ≠ `off` 422.
+- **`GET /api/hosts`** liefert pro Host nur lesend `waf_mode`. `PUT /api/hosts/{id}` und `POST /api/hosts` kennen kein
+  WAF-Feld; neue Reverse Proxys bekommen intern `detect`.
+- **Ausnahmen:** `POST /api/hosts/{id}/waf/exceptions` `{"rule_id":942100,"path_prefix":"/api/x","note":""}` → 201 mit
+  der neuen Ausnahme; gleiche Regel und gleicher Pfad → 409 `{"error":…,"id":<bestehende id>}`.
+  `DELETE /api/hosts/{id}/waf/exceptions/{exid}` → 204. `rule_id` 1–999999 ohne Auswertungsregeln, `path_prefix` leer
+  oder mit `/`, höchstens 200 Zeichen, druckbares ASCII ohne Leerzeichen, `"`, `'`, `\` und `%{`; `note` höchstens 200
+  Zeichen; höchstens 100 pro Host.
+- **`GET /api/waf/profiles`** → `[{"id":"nextcloud","label":"Nextcloud","description":"…","version":"v1.8.1"}]`, nur
+  Profile, die im Image liegen.
+- **`GET /api/waf/events?host=<id>&domain=&rule=&action=detect|block&ip=&country=&q=&from=&to=&limit=100&before=<id>`**:
+  neueste zuerst, `limit` höchstens 500, `after` wie bei `/api/requests`, `q` sucht in Pfad, Domain und Regelnachricht.
+
+  ```json
+  [{"id":123,"ts":1764150000000,"host_id":3,"domain":"app.example.de","ip":"203.0.113.9","country":"NL",
+    "method":"GET","path":"/index.php","anomaly_score":15,"action":"block",
+    "rules":[{"id":942100,"msg":"SQL Injection Attack Detected via libinjection","severity":"CRITICAL","target":"ARGS_GET:id"}]}]
+  ```
+
+  `action` ist `block`, wenn der Host im Modus block war und der Schwellwert erreicht wurde, sonst `detect`. `data`
+  steht nur bei Treffern im Pfad, in Argumentnamen und im User-Agent (siehe Datenschutz).
+- **`GET /api/waf/stats?from=&to=&host=<id>`** (ohne Zeitraum die letzten 24 Stunden):
+  `{from, to, computed_at, hits, blocks, top_rules:[{rule_id,msg,count}], top_hosts:[{host_id,domain,count}], bucket_ms,
+  series:[{ts,hits,blocks}]}`. `hits` zählt alle Treffer, `blocks` die geblockten, die Ranglisten höchstens 10 Einträge.
+  `series` ist stündlich bis 48 Stunden Spanne, darüber je lokalem Tag. „Heute“ rechnet Core selbst und schickt
+  `from`/`to`.
+- **`GET /api/waf/status`** → `{"module":true,"crs_version":"4.25.0","coraza_version":"v2.6.2","rules_loaded":true,
+  "error":"","hosts":[{"host_id":3,"domain":"…","mode":"block","error":""}]}`. `module:false` heißt: Caddy ohne
+  Coraza-Modul (Installation ohne Container), dann mit `error:"Caddy ohne WAF-Modul"`. `rules_loaded` ist `true`, wenn
+  das Regelwerk im Image vollständig ist und jeder Host mit WAF geladen wurde; sonst nennt `error` den ersten Grund,
+  `hosts[].error` den Grund pro Host.
 - **IP-Sperre:** `waf_blocks` in `GET`/`PUT /api/security/guard` (0 = aus, sonst 1–1000, im gemeinsamen Zeitfenster),
-  Sperrgrund `waf`.
-- **Ereignisse:** `waf.error` (critical, eine WAF ließ sich nicht laden, der Host läuft ohne), `waf.noisy` (warning,
-  200 Treffer an einem Tag im Lernmodus), `waf.ruleset_error` (critical, Regelwerk oder Profil fehlt im Image),
-  `waf.mode_changed` (info). Pro Treffer gibt es kein Ereignis.
-- **Menü:** `/core/manifest` nennt „Web-Firewall“ (`waf`) nach „Sicherheit“.
+  Sperrgrund `waf`. Gezählt werden nur geblockte Anfragen.
+- **Ereignisse** (zusammengefasst, nie pro Treffer):
+  - `proxy.waf.spike` (warning): eine IP mit mindestens 20 Blocks oder ein Host mit mindestens 100 Treffern in
+    10 Minuten (im Modus detect alle Treffer, im Modus block die Blocks). Höchstens einmal je IP bzw. Host und Stunde,
+    insgesamt höchstens 10 pro Minute. data: `kind` (`ip`/`host`), `ip` bzw. `host_id`, `domain`, `count`,
+    `minutes`, `action`, `top_rules`.
+  - `proxy.waf.mode_changed` (info): data `host_id`, `domain`, `from`, `to`.
+  - `proxy.waf.rules_failed` (critical): Regelwerk unvollständig oder die WAF eines Hosts ließ sich nicht laden (der
+    Host läuft ohne WAF). data `host_id`, `domain`, `error`.
+  - `proxy.waf.rules_updated` (info): CRS- oder Coraza-Version hat sich seit dem letzten Start geändert. data
+    `crs_version`, `coraza_version`, `previous`.
+- **Menü:** `/core/manifest` nennt `{"key":"waf","label":"Web-Firewall","icon":"fire"}` nach „Sicherheit“.
 
 ## Sicherheits-Header und Server-Kennung
 

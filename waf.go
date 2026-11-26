@@ -59,7 +59,7 @@ var wafProfiles = []WafProfile{
 
 type WafProfile struct {
 	ID          string `json:"id"`
-	Name        string `json:"name"`
+	Name        string `json:"label"`
 	Description string `json:"description"`
 	Version     string `json:"version"`
 }
@@ -68,7 +68,7 @@ type WafExclusion struct {
 	ID         int64  `json:"id"`
 	RuleID     int    `json:"rule_id"`
 	PathPrefix string `json:"path_prefix"`
-	Comment    string `json:"comment"`
+	Comment    string `json:"note"`
 	CreatedAt  int64  `json:"created_at"`
 }
 
@@ -79,7 +79,7 @@ type WafConfig struct {
 	AnomalyThreshold int            `json:"anomaly_threshold"`
 	BodyLimitKB      int            `json:"body_limit_kb"`
 	Profiles         []string       `json:"profiles"`
-	Exclusions       []WafExclusion `json:"exclusions"`
+	Exclusions       []WafExclusion `json:"exceptions"`
 	// Nur lesend: Grund, warum die WAF dieses Hosts nicht geladen werden konnte.
 	Error string `json:"error"`
 }
@@ -90,7 +90,7 @@ func defaultWafConfig(mode string) WafConfig {
 
 // --- Feldfehler (422) ----------------------------------------------------
 
-// fieldErrors ist das Fehlerformat der WAF-Routen: {"error":…,"fields":{"exclusions.2.path_prefix":…}}.
+// fieldErrors ist das Fehlerformat der WAF-Routen: {"error":…,"fields":{"exceptions.2.path_prefix":…}}.
 type fieldErrors map[string]string
 
 func (f fieldErrors) Error() string { return "Bitte die markierten Felder prüfen" }
@@ -132,15 +132,24 @@ func validPathPrefix(p string) string {
 	return ""
 }
 
+// wafEvaluationRule: Regeln des CRS, die nur Punkte zählen oder berichten. Eine Ausnahme für sie würde
+// das Blockieren auf dem Pfad ganz abschalten.
+func wafEvaluationRule(id int) bool {
+	return (id >= 949000 && id <= 949999) || (id >= 959000 && id <= 959999) || (id >= 980000 && id <= 980999)
+}
+
 func validateExclusion(e WafExclusion, prefix string, f fieldErrors) {
-	if e.RuleID < 1 || e.RuleID > 999999 {
+	switch {
+	case e.RuleID < 1 || e.RuleID > 999999:
 		f[prefix+"rule_id"] = "Eine Regel-ID zwischen 1 und 999999"
+	case wafEvaluationRule(e.RuleID):
+		f[prefix+"rule_id"] = "Diese Regel wertet nur die Punkte aus. Eine Ausnahme würde das Blockieren auf dem Pfad ganz abschalten. Bitte die auslösende Regel ausnehmen."
 	}
 	if msg := validPathPrefix(e.PathPrefix); msg != "" {
 		f[prefix+"path_prefix"] = msg
 	}
 	if len([]rune(e.Comment)) > wafMaxComment {
-		f[prefix+"comment"] = fmt.Sprintf("Höchstens %d Zeichen", wafMaxComment)
+		f[prefix+"note"] = fmt.Sprintf("Höchstens %d Zeichen", wafMaxComment)
 	}
 }
 
@@ -184,11 +193,11 @@ func (c *WafConfig) validate(available map[string]bool, wafAvailable, isProxy bo
 		c.Exclusions = []WafExclusion{}
 	}
 	if len(c.Exclusions) > wafMaxExclusions {
-		f["exclusions"] = fmt.Sprintf("Höchstens %d Ausnahmen", wafMaxExclusions)
+		f["exceptions"] = fmt.Sprintf("Höchstens %d Ausnahmen", wafMaxExclusions)
 	}
 	dup := map[string]bool{}
 	for i, e := range c.Exclusions {
-		prefix := "exclusions." + strconv.Itoa(i) + "."
+		prefix := "exceptions." + strconv.Itoa(i) + "."
 		validateExclusion(e, prefix, f)
 		key := strconv.Itoa(e.RuleID) + " " + e.PathPrefix
 		if dup[key] {
@@ -637,7 +646,7 @@ func (a *App) reportWafError(hosts []Host, id int64, msg string) {
 	}
 	log.Printf("WAF: %s (Host %d) läuft ohne WAF: %s", domain, id, msg)
 	a.emitWafEvent(notifyMessage{
-		Subject: "PK95 Proxy: WAF für " + domain + " nicht geladen", Type: "waf.error", Severity: "critical",
+		Subject: "PK95 Proxy: WAF für " + domain + " nicht geladen", Type: "proxy.waf.rules_failed", Severity: "critical",
 		Text: "Die Web-Firewall für " + domain + " ließ sich nicht laden. Der Host läuft ohne WAF weiter.\n" + msg,
 		Data: map[string]any{"host_id": id, "domain": domain, "error": msg},
 	})
@@ -716,10 +725,16 @@ func (a *App) handlePutHostWaf(w http.ResponseWriter, r *http.Request, _ string)
 		writeWafErr(w, err)
 		return
 	}
-	in := defaultWafConfig(wafModeOff)
+	// Teil-Update: Was fehlt, bleibt. exceptions im PUT ersetzt die Liste, fehlt es, bleibt sie.
+	in, err := a.db.getWafConfig(a.db.sql, h.ID)
+	if err != nil {
+		writeWafErr(w, err)
+		return
+	}
 	if !readLenientJSON(w, r, &in) {
 		return
 	}
+	in.Error = ""
 	if h.Kind != kindProxy {
 		writeWafErr(w, fieldErrors{"mode": "Die WAF gibt es nur für Reverse Proxys"})
 		return
@@ -762,7 +777,7 @@ func (a *App) reportWafModeChange(h Host, from, to string) {
 	}
 	labels := map[string]string{wafModeOff: "aus", wafModeDetect: "nur erkennen", wafModeBlock: "blockieren"}
 	a.emitWafEvent(notifyMessage{
-		Subject: "PK95 Proxy: WAF für " + domain + " auf „" + labels[to] + "“", Type: "waf.mode_changed", Severity: "info",
+		Subject: "PK95 Proxy: WAF für " + domain + " auf „" + labels[to] + "“", Type: "proxy.waf.mode_changed", Severity: "info",
 		Text: "Web-Firewall für " + domain + ": " + labels[from] + " → " + labels[to],
 		Data: map[string]any{"host_id": h.ID, "domain": domain, "from": from, "to": to},
 	})
@@ -788,13 +803,14 @@ func (a *App) handleAddWafExclusion(w http.ResponseWriter, r *http.Request, _ st
 	}
 	in.ID, in.CreatedAt = 0, time.Now().UnixMilli()
 	var conflict, full bool
+	var existing int64
 	err = a.applyChange(r.Context(), func(tx *sql.Tx) error {
-		var n, same int
-		if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(SUM(rule_id=? AND path_prefix=?),0) FROM waf_exclusions WHERE host_id=?`,
-			in.RuleID, in.PathPrefix, h.ID).Scan(&n, &same); err != nil {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(MAX(CASE WHEN rule_id=? AND path_prefix=? THEN id END),0) FROM waf_exclusions WHERE host_id=?`,
+			in.RuleID, in.PathPrefix, h.ID).Scan(&n, &existing); err != nil {
 			return err
 		}
-		if conflict = same > 0; conflict {
+		if conflict = existing > 0; conflict {
 			return errWafSkip
 		}
 		if full = n >= wafMaxExclusions; full {
@@ -810,7 +826,7 @@ func (a *App) handleAddWafExclusion(w http.ResponseWriter, r *http.Request, _ st
 	})
 	switch {
 	case conflict:
-		writeError(w, http.StatusConflict, "Diese Ausnahme gibt es für den Host schon")
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "Diese Ausnahme gibt es für den Host schon", "id": existing})
 	case full:
 		writeWafErr(w, fieldErrors{"rule_id": fmt.Sprintf("Höchstens %d Ausnahmen pro Host", wafMaxExclusions)})
 	case err != nil:
@@ -854,42 +870,89 @@ func (a *App) handleDeleteWafExclusion(w http.ResponseWriter, r *http.Request, _
 }
 
 type wafStatusView struct {
-	Available       bool          `json:"available"`
-	Coraza          string        `json:"coraza"`
-	CRS             string        `json:"crs"`
-	Profiles        []WafProfile  `json:"profiles"`
-	HostsWithErrors []wafHostView `json:"hosts_with_errors"`
+	// false: Caddy ohne Coraza-Modul (Installation ohne Container).
+	Module        bool          `json:"module"`
+	CRSVersion    string        `json:"crs_version"`
+	CorazaVersion string        `json:"coraza_version"`
+	RulesLoaded   bool          `json:"rules_loaded"`
+	Error         string        `json:"error"`
+	Hosts         []wafHostView `json:"hosts"`
 }
 
 type wafHostView struct {
 	HostID int64  `json:"host_id"`
 	Domain string `json:"domain"`
+	Mode   string `json:"mode"`
 	Error  string `json:"error"`
+}
+
+// wafRulesetMissing nennt, was vom Regelwerk im Image fehlt.
+func wafRulesetMissing(dir string) []string {
+	missing := []string{}
+	if _, ok := readWafVersions(dir); !ok {
+		missing = append(missing, "versions.json")
+	}
+	have := availableWafProfiles(dir)
+	for _, p := range wafProfiles {
+		if !have[p.ID] {
+			missing = append(missing, "Profil "+p.ID)
+		}
+	}
+	return missing
 }
 
 func (a *App) handleWafStatus(w http.ResponseWriter, _ *http.Request, _ string) {
 	v, ok := readWafVersions(a.wafDir())
-	view := wafStatusView{Available: ok, Coraza: v.Coraza, CRS: v.CRS, Profiles: []WafProfile{}, HostsWithErrors: []wafHostView{}}
-	if ok {
-		have := availableWafProfiles(a.wafDir())
-		for _, p := range wafProfiles {
-			if have[p.ID] {
-				view.Profiles = append(view.Profiles, p)
-			}
-		}
-	}
+	view := wafStatusView{Module: ok, CorazaVersion: v.Coraza, CRSVersion: v.CRS, Hosts: []wafHostView{}}
 	hosts, err := a.db.ListHosts(a.db.sql)
+	if err != nil {
+		writeWafErr(w, err)
+		return
+	}
+	modes, err := a.db.loadWafConfigs(a.db.sql)
 	if err != nil {
 		writeWafErr(w, err)
 		return
 	}
 	errs := a.wafHostErrors()
 	for _, h := range hosts {
-		if e, bad := errs[h.ID]; bad && len(h.Domains) > 0 {
-			view.HostsWithErrors = append(view.HostsWithErrors, wafHostView{HostID: h.ID, Domain: h.Domains[0], Error: e.msg})
+		mode := wafModeOff
+		if c, has := modes[h.ID]; has && h.Kind == kindProxy {
+			mode = c.Mode
+		}
+		e, bad := errs[h.ID]
+		if (mode == wafModeOff && !bad) || len(h.Domains) == 0 {
+			continue
+		}
+		view.Hosts = append(view.Hosts, wafHostView{HostID: h.ID, Domain: h.Domains[0], Mode: mode, Error: e.msg})
+		if bad && view.Error == "" {
+			view.Error = h.Domains[0] + ": " + e.msg
 		}
 	}
+	switch {
+	case !ok:
+		view.Error = "Caddy ohne WAF-Modul"
+	default:
+		if missing := wafRulesetMissing(a.wafDir()); len(missing) > 0 {
+			view.Error = "Im Regelwerk fehlt: " + strings.Join(missing, ", ")
+		}
+	}
+	view.RulesLoaded = ok && view.Error == ""
 	writeJSON(w, http.StatusOK, view)
+}
+
+// handleWafProfiles: die mitgelieferten Profile, die im Image liegen.
+func (a *App) handleWafProfiles(w http.ResponseWriter, _ *http.Request, _ string) {
+	out := []WafProfile{}
+	if a.wafAvailable() {
+		have := availableWafProfiles(a.wafDir())
+		for _, p := range wafProfiles {
+			if have[p.ID] {
+				out = append(out, p)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // fillWafModes setzt waf_mode je Host für die Host-Liste (nur lesend, für ein Badge).
@@ -907,27 +970,36 @@ func (a *App) fillWafModes(q querier, hosts []Host) error {
 	return nil
 }
 
-// checkWafRuleset meldet beim Start, wenn das Image eine WAF verspricht, aber Teile fehlen.
+// checkWafRuleset meldet beim Start, wenn das Image eine WAF verspricht, aber Teile fehlen, und wenn
+// sich Coraza oder CRS seit dem letzten Start geändert haben.
 func (a *App) checkWafRuleset() {
 	dir := a.wafDir()
 	if _, err := os.Stat(dir); err != nil {
 		return // keine WAF in diesem Image
 	}
-	missing := []string{}
-	if _, ok := readWafVersions(dir); !ok {
-		missing = append(missing, "versions.json")
+	if missing := wafRulesetMissing(dir); len(missing) > 0 {
+		msg := "Im Regelwerk der Web-Firewall fehlt: " + strings.Join(missing, ", ")
+		log.Printf("WAF: %s", msg)
+		a.emitWafEvent(notifyMessage{Subject: "PK95 Proxy: Regelwerk der WAF unvollständig", Type: "proxy.waf.rules_failed", Severity: "critical",
+			Text: msg, Data: map[string]any{"error": msg}})
 	}
-	have := availableWafProfiles(dir)
-	for _, p := range wafProfiles {
-		if !have[p.ID] {
-			missing = append(missing, "Profil "+p.ID)
-		}
-	}
-	if len(missing) == 0 {
+	v, ok := readWafVersions(dir)
+	if !ok {
 		return
 	}
-	msg := "Im Regelwerk der Web-Firewall fehlt: " + strings.Join(missing, ", ")
-	log.Printf("WAF: %s", msg)
-	a.emitWafEvent(notifyMessage{Subject: "PK95 Proxy: Regelwerk der WAF unvollständig", Type: "waf.ruleset_error", Severity: "critical",
-		Text: msg, Data: map[string]any{"missing": missing}})
+	raw, _ := getSetting(a.db.sql, "waf_versions")
+	var prev wafVersions
+	_ = json.Unmarshal([]byte(raw), &prev)
+	if prev.CRS == v.CRS && prev.Coraza == v.Coraza {
+		return
+	}
+	if encoded, err := json.Marshal(v); err == nil {
+		_ = setSetting(a.db.sql, "waf_versions", string(encoded))
+	}
+	if raw == "" {
+		return // erster Start mit WAF, nichts aktualisiert
+	}
+	a.emitWafEvent(notifyMessage{Subject: "PK95 Proxy: Regelwerk der WAF aktualisiert", Type: "proxy.waf.rules_updated", Severity: "info",
+		Text: "OWASP CRS " + prev.CRS + " → " + v.CRS + ", Coraza " + prev.Coraza + " → " + v.Coraza,
+		Data: map[string]any{"crs_version": v.CRS, "coraza_version": v.Coraza, "previous": map[string]any{"crs_version": prev.CRS, "coraza_version": prev.Coraza}}})
 }

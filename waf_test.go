@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -100,6 +101,7 @@ func TestWafValidate(t *testing.T) {
 			{RuleID: 3, PathPrefix: `/a"b`},
 			{RuleID: 4, PathPrefix: "/%{tx.x}"},
 			{RuleID: 5, Comment: strings.Repeat("ä", 201)},
+			{RuleID: 949110},
 			{RuleID: 6, PathPrefix: "/x"},
 			{RuleID: 6, PathPrefix: "/x"},
 		}}
@@ -113,8 +115,8 @@ func TestWafValidate(t *testing.T) {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	want := []string{"anomaly_threshold", "body_limit_kb", "exclusions.0.rule_id", "exclusions.1.path_prefix", "exclusions.2.path_prefix",
-		"exclusions.3.path_prefix", "exclusions.4.path_prefix", "exclusions.5.comment", "exclusions.7.rule_id", "mode", "paranoia", "profiles.0"}
+	want := []string{"anomaly_threshold", "body_limit_kb", "exceptions.0.rule_id", "exceptions.1.path_prefix", "exceptions.2.path_prefix",
+		"exceptions.3.path_prefix", "exceptions.4.path_prefix", "exceptions.5.note", "exceptions.6.rule_id", "exceptions.8.rule_id", "mode", "paranoia", "profiles.0"}
 	if !reflect.DeepEqual(keys, want) {
 		t.Errorf("Felder:\n%v\nerwartet\n%v", keys, want)
 	}
@@ -134,7 +136,7 @@ func TestWafValidate(t *testing.T) {
 	for i := 0; i <= wafMaxExclusions; i++ {
 		many.Exclusions = append(many.Exclusions, WafExclusion{RuleID: 900000 + i})
 	}
-	if err := many.validate(avail, true, true); err == nil || err.(fieldErrors)["exclusions"] == "" {
+	if err := many.validate(avail, true, true); err == nil || err.(fieldErrors)["exceptions"] == "" {
 		t.Errorf("zu viele Ausnahmen: %v", err)
 	}
 }
@@ -217,7 +219,7 @@ func TestWafHostAPIAndCaddyConfig(t *testing.T) {
 		rec := httptest.NewRecorder()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.SetPathValue("id", strings.Split(strings.TrimPrefix(path, "/api/hosts/"), "/")[0])
-		if parts := strings.Split(path, "/exclusions/"); len(parts) == 2 {
+		if parts := strings.Split(path, "/exceptions/"); len(parts) == 2 {
 			r.SetPathValue("exid", parts[1])
 		}
 		switch method {
@@ -248,58 +250,74 @@ func TestWafHostAPIAndCaddyConfig(t *testing.T) {
 	}
 	// PUT: Full-Replace, error wird ignoriert, unbekannte Felder auch.
 	code, m = do("PUT", pid, `{"mode":"block","paranoia":2,"anomaly_threshold":7,"body_limit_kb":256,"profiles":["nextcloud"],
-		"exclusions":[{"rule_id":942100,"path_prefix":"/api/x","comment":"Editor"}],"error":"egal","neu_in_core":1}`)
-	if code != 200 || m["mode"] != "block" || m["error"] != "" || len(m["exclusions"].([]any)) != 1 {
+		"exceptions":[{"rule_id":942100,"path_prefix":"/api/x","note":"Editor"}],"error":"egal","neu_in_core":1}`)
+	if code != 200 || m["mode"] != "block" || m["error"] != "" || len(m["exceptions"].([]any)) != 1 {
 		t.Fatalf("PUT: %d %v", code, m)
 	}
-	first := m["exclusions"].([]any)[0].(map[string]any)
+	first := m["exceptions"].([]any)[0].(map[string]any)
 	if first["id"].(float64) <= 0 || first["created_at"].(float64) <= 0 {
 		t.Errorf("Ausnahme ohne id: %v", first)
 	}
 	if !strings.Contains(string(fc.last), "SecRuleEngine On") || !strings.Contains(string(fc.last), "ctl:ruleRemoveById=942100") {
 		t.Error("Caddy hat die neue WAF nicht bekommen")
 	}
-	if len(*events) != 1 || (*events)[0].Type != "waf.mode_changed" || (*events)[0].Data["to"] != "block" {
+	if len(*events) != 1 || (*events)[0].Type != "proxy.waf.mode_changed" || (*events)[0].Data["to"] != "block" {
 		t.Errorf("Ereignisse: %+v", *events)
 	}
 	// Ausnahme mit id bleibt erhalten, ohne id neu.
 	code, m = do("PUT", pid, `{"mode":"block","paranoia":2,"anomaly_threshold":7,"body_limit_kb":256,"profiles":[],
-		"exclusions":[{"id":`+itoa(int64(first["id"].(float64)))+`,"rule_id":942100,"path_prefix":"/api/x","comment":"anders"},{"rule_id":920350}]}`)
-	ex, _ := m["exclusions"].([]any)
+		"exceptions":[{"id":`+itoa(int64(first["id"].(float64)))+`,"rule_id":942100,"path_prefix":"/api/x","note":"anders"},{"rule_id":920350}]}`)
+	ex, _ := m["exceptions"].([]any)
 	if code != 200 || len(ex) != 2 || ex[0].(map[string]any)["id"] != first["id"] || ex[0].(map[string]any)["created_at"] != first["created_at"] ||
-		ex[0].(map[string]any)["comment"] != "anders" {
+		ex[0].(map[string]any)["note"] != "anders" {
 		t.Fatalf("Ausnahmen im PUT: %d %v", code, m)
 	}
 	// 422 mit Punktpfaden.
-	code, m = do("PUT", pid, `{"mode":"block","paranoia":1,"anomaly_threshold":5,"body_limit_kb":1024,"exclusions":[{"rule_id":1},{"rule_id":2,"path_prefix":"x"}]}`)
-	if code != 422 || m["fields"].(map[string]any)["exclusions.1.path_prefix"] == nil {
+	code, m = do("PUT", pid, `{"mode":"block","paranoia":1,"anomaly_threshold":5,"body_limit_kb":1024,"exceptions":[{"rule_id":1},{"rule_id":2,"path_prefix":"x"}]}`)
+	if code != 422 || m["fields"].(map[string]any)["exceptions.1.path_prefix"] == nil {
 		t.Errorf("422: %d %v", code, m)
+	}
+	// Teil-Update: Ohne exceptions und ohne paranoia bleiben beide stehen.
+	code, m = do("PUT", pid, `{"mode":"detect"}`)
+	if code != 200 || m["mode"] != "detect" || m["paranoia"].(float64) != 2 || len(m["exceptions"].([]any)) != 2 {
+		t.Errorf("Teil-Update: %d %v", code, m)
+	}
+	// Auswertungsregeln lassen sich nicht ausnehmen, weder im PUT noch per POST.
+	for _, id := range []string{"949110", "959100", "980170"} {
+		code, m = do("PUT", pid, `{"exceptions":[{"rule_id":`+id+`}]}`)
+		if code != 422 || !strings.Contains(fmt.Sprint(m["fields"].(map[string]any)["exceptions.0.rule_id"]), "wertet nur die Punkte aus") {
+			t.Errorf("PUT %s: %d %v", id, code, m)
+		}
+		code, m = do("POST", pid+"/exceptions", `{"rule_id":`+id+`}`)
+		if code != 422 || !strings.Contains(fmt.Sprint(m["fields"].(map[string]any)["rule_id"]), "auslösende Regel") {
+			t.Errorf("POST %s: %d %v", id, code, m)
+		}
 	}
 	if code, m := do("PUT", "/api/hosts/"+itoa(redirect.ID)+"/waf", `{"mode":"detect"}`); code != 422 || m["fields"].(map[string]any)["mode"] == nil {
 		t.Errorf("Weiterleitung: %d %v", code, m)
 	}
 	// POST/DELETE einzelner Ausnahmen.
-	code, m = do("POST", pid+"/exclusions", `{"rule_id":941100,"path_prefix":"/wiki","comment":"Editor"}`)
+	code, m = do("POST", pid+"/exceptions", `{"rule_id":941100,"path_prefix":"/wiki","note":"Editor"}`)
 	if code != 201 || m["id"].(float64) <= 0 || m["rule_id"].(float64) != 941100 {
 		t.Fatalf("POST: %d %v", code, m)
 	}
 	newID := itoa(int64(m["id"].(float64)))
-	if code, _ := do("POST", pid+"/exclusions", `{"rule_id":941100,"path_prefix":"/wiki"}`); code != 409 {
-		t.Errorf("doppelt: %d", code)
+	if code, m := do("POST", pid+"/exceptions", `{"rule_id":941100,"path_prefix":"/wiki"}`); code != 409 || itoa(int64(m["id"].(float64))) != newID {
+		t.Errorf("doppelt: %d %v", code, m)
 	}
-	if code, m := do("POST", pid+"/exclusions", `{"rule_id":0}`); code != 422 || m["fields"].(map[string]any)["rule_id"] == nil {
+	if code, m := do("POST", pid+"/exceptions", `{"rule_id":0}`); code != 422 || m["fields"].(map[string]any)["rule_id"] == nil {
 		t.Errorf("POST 422: %d %v", code, m)
 	}
-	if code, _ := do("DELETE", pid+"/exclusions/"+newID, ""); code != 204 {
+	if code, _ := do("DELETE", pid+"/exceptions/"+newID, ""); code != 204 {
 		t.Errorf("DELETE: %d", code)
 	}
-	if code, _ := do("DELETE", pid+"/exclusions/"+newID, ""); code != 404 {
+	if code, _ := do("DELETE", pid+"/exceptions/"+newID, ""); code != 404 {
 		t.Errorf("DELETE doppelt: %d", code)
 	}
 	// Host-Liste mit waf_mode; Löschen entfernt die WAF-Zeilen.
 	rec := httptest.NewRecorder()
 	a.handleListHosts(rec, httptest.NewRequest("GET", "/api/hosts", nil), "admin")
-	if !strings.Contains(rec.Body.String(), `"waf_mode":"block"`) || !strings.Contains(rec.Body.String(), `"waf_mode":"off"`) {
+	if !strings.Contains(rec.Body.String(), `"waf_mode":"detect"`) || !strings.Contains(rec.Body.String(), `"waf_mode":"off"`) {
 		t.Errorf("Liste: %s", rec.Body)
 	}
 	del := httptest.NewRequest("DELETE", "/api/hosts/"+itoa(proxy.ID), nil)
@@ -316,7 +334,7 @@ func TestWafHostAPIAndCaddyConfig(t *testing.T) {
 func TestWafRoutes(t *testing.T) {
 	a, _ := coreApp(t)
 	h := a.routes()
-	for _, p := range []string{"/api/waf/status", "/api/waf/events", "/api/waf/summary", "/api/hosts/1/waf"} {
+	for _, p := range []string{"/api/waf/status", "/api/waf/profiles", "/api/waf/events", "/api/waf/stats", "/api/hosts/1/waf"} {
 		if w := call(h, "GET", p, "", ""); w.Code != 401 {
 			t.Errorf("%s ohne Token: %d", p, w.Code)
 		}
@@ -346,14 +364,20 @@ func TestWafUnavailable(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	a.handleWafStatus(rec, httptest.NewRequest("GET", "/", nil), "admin")
-	if !strings.Contains(rec.Body.String(), `"available":false`) {
+	if !strings.Contains(rec.Body.String(), `"module":false`) || !strings.Contains(rec.Body.String(), `"error":"Caddy ohne WAF-Modul"`) ||
+		!strings.Contains(rec.Body.String(), `"rules_loaded":false`) {
 		t.Errorf("Status: %s", rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	a.handleWafProfiles(rec, httptest.NewRequest("GET", "/", nil), "admin")
+	if strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Errorf("Profile ohne Modul: %s", rec.Body)
 	}
 }
 
 // Lehnt Caddy die WAF eines Hosts ab, läuft nur dieser Host ohne WAF weiter.
 func TestWafFallbackPerHost(t *testing.T) {
-	a, fc, events := wafApp(t)
+	a, fc, events := wafApp(t, wafProfileIDs()...)
 	good, err := a.saveHost(t.Context(), 0, HostInput{Kind: kindProxy, Domains: []string{"gut.example.de"}, Scheme: "http", UpstreamHost: "10.0.0.1", UpstreamPort: 80, Enabled: true})
 	if err != nil {
 		t.Fatal(err)
@@ -373,7 +397,7 @@ func TestWafFallbackPerHost(t *testing.T) {
 		_ = json.Unmarshal(rec.Body.Bytes(), &m)
 		return rec.Code, m
 	}
-	code, m := put(`{"mode":"block","paranoia":1,"anomaly_threshold":5,"body_limit_kb":1024,"exclusions":[{"rule_id":424242}]}`)
+	code, m := put(`{"mode":"block","paranoia":1,"anomaly_threshold":5,"body_limit_kb":1024,"exceptions":[{"rule_id":424242}]}`)
 	if code != 200 || !strings.Contains(m["error"].(string), "invalid directive") {
 		t.Fatalf("PUT: %d %v", code, m)
 	}
@@ -386,15 +410,22 @@ func TestWafFallbackPerHost(t *testing.T) {
 	}
 	found := false
 	for _, ev := range *events {
-		found = found || (ev.Type == "waf.error" && ev.Data["host_id"] == bad.ID)
+		found = found || (ev.Type == "proxy.waf.rules_failed" && ev.Data["host_id"] == bad.ID)
 	}
 	if !found {
 		t.Errorf("Ereignisse: %+v", *events)
 	}
 	rec := httptest.NewRecorder()
 	a.handleWafStatus(rec, httptest.NewRequest("GET", "/", nil), "admin")
-	if !strings.Contains(rec.Body.String(), `"domain":"schlecht.example.de"`) || strings.Contains(rec.Body.String(), `"domain":"gut.example.de"`) {
-		t.Errorf("Status: %s", rec.Body)
+	var st wafStatusView
+	_ = json.Unmarshal(rec.Body.Bytes(), &st)
+	if !st.Module || st.RulesLoaded || !strings.Contains(st.Error, "schlecht.example.de") || len(st.Hosts) != 2 {
+		t.Fatalf("Status: %s", rec.Body)
+	}
+	for _, h := range st.Hosts {
+		if (h.Domain == "schlecht.example.de") != (h.Error != "") {
+			t.Errorf("Fehler am falschen Host: %+v", h)
+		}
 	}
 	// Weitere Änderungen versuchen den fehlerhaften Stand nicht erneut.
 	loads := fc.loads
@@ -405,7 +436,7 @@ func TestWafFallbackPerHost(t *testing.T) {
 		t.Errorf("%d Ladeversuche", fc.loads-loads)
 	}
 	// Repariert: Der Fehler verschwindet.
-	if code, m := put(`{"mode":"block","paranoia":1,"anomaly_threshold":5,"body_limit_kb":1024,"exclusions":[]}`); code != 200 || m["error"] != "" ||
+	if code, m := put(`{"mode":"block","paranoia":1,"anomaly_threshold":5,"body_limit_kb":1024,"exceptions":[]}`); code != 200 || m["error"] != "" ||
 		!strings.Contains(string(fc.last), "SecRuleEngine On") {
 		t.Errorf("repariert: %d %v", code, m)
 	}
@@ -442,5 +473,64 @@ func TestWafProfilesMatchPluginList(t *testing.T) {
 		if got[p.ID] != p.Version || p.Description == "" || p.Name == "" {
 			t.Errorf("%s: %q gegen %q", p.ID, p.Version, got[p.ID])
 		}
+	}
+}
+
+func TestWafStatusAndProfiles(t *testing.T) {
+	a, _, _ := wafApp(t, wafProfileIDs()...)
+	if _, err := a.saveHost(t.Context(), 0, HostInput{Kind: kindProxy, Domains: []string{"app.example.de"}, Scheme: "http", UpstreamHost: "10.0.0.1", UpstreamPort: 80, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	a.handleWafStatus(rec, httptest.NewRequest("GET", "/", nil), "admin")
+	var st map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &st)
+	if st["module"] != true || st["rules_loaded"] != true || st["error"] != "" || st["crs_version"] != "4.25.0" || st["coraza_version"] != "v2.6.2" {
+		t.Errorf("Status: %s", rec.Body)
+	}
+	hosts := st["hosts"].([]any)
+	if len(hosts) != 1 || hosts[0].(map[string]any)["mode"] != "detect" || hosts[0].(map[string]any)["domain"] != "app.example.de" {
+		t.Errorf("Hosts: %v", hosts)
+	}
+	rec = httptest.NewRecorder()
+	a.handleWafProfiles(rec, httptest.NewRequest("GET", "/", nil), "admin")
+	var profiles []map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &profiles)
+	if len(profiles) != len(wafProfiles) || profiles[0]["id"] != "nextcloud" || profiles[0]["label"] != "Nextcloud" || profiles[0]["description"] == "" {
+		t.Errorf("Profile: %s", rec.Body)
+	}
+	// Fehlt ein Profil im Image, ist das Regelwerk nicht vollständig geladen.
+	if err := os.RemoveAll(filepath.Join(a.cfg.WafDir, "plugins", "drupal")); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	a.handleWafStatus(rec, httptest.NewRequest("GET", "/", nil), "admin")
+	if !strings.Contains(rec.Body.String(), `"rules_loaded":false`) || !strings.Contains(rec.Body.String(), "Profil drupal") {
+		t.Errorf("unvollständig: %s", rec.Body)
+	}
+}
+
+func wafProfileIDs() []string {
+	var ids []string
+	for _, p := range wafProfiles {
+		ids = append(ids, p.ID)
+	}
+	return ids
+}
+
+// Ändern sich Coraza oder CRS zwischen zwei Starts, kommt einmal proxy.waf.rules_updated.
+func TestWafRulesUpdatedEvent(t *testing.T) {
+	a, _, events := wafApp(t, wafProfileIDs()...)
+	a.checkWafRuleset()
+	if len(*events) != 0 {
+		t.Fatalf("erster Start: %+v", *events)
+	}
+	if err := os.WriteFile(filepath.Join(a.cfg.WafDir, "versions.json"), []byte(`{"caddy":"v2.11.4","coraza":"v2.7.0","crs":"4.26.0"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.checkWafRuleset()
+	a.checkWafRuleset()
+	if len(*events) != 1 || (*events)[0].Type != "proxy.waf.rules_updated" || (*events)[0].Data["crs_version"] != "4.26.0" {
+		t.Errorf("%+v", *events)
 	}
 }

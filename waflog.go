@@ -4,8 +4,9 @@ package main
 // dazu unsere Zusammenfassung (Regel wafSummaryRuleID) mit Anomalie-Wert, Host-Header und Methode.
 // Das Panel bündelt die Zeilen über die Transaktions-ID zu einem Eintrag pro Anfrage.
 //
-// Datenschutz: Der Pfad steht ohne Query, gefundene Werte (data) werden nie gespeichert, nur die
-// Stelle (target, etwa ARGS:user). Request-Bodies landen nie im Protokoll.
+// Datenschutz: Der Pfad steht ohne Query. Den gefundenen Wert (data) gibt es nur aus dem Pfad, aus
+// Argumentnamen und aus dem User-Agent, nie aus Query-Werten, Bodies, Cookies oder Authorization.
+// Request-Bodies landen nie im Protokoll.
 
 import (
 	"bufio"
@@ -18,7 +19,6 @@ import (
 	"net/http"
 	"os"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,14 +26,21 @@ import (
 )
 
 const (
-	wafActionDetected = "detected"
-	wafActionBlocked  = "blocked"
+	wafActionDetected = "detect"
+	wafActionBlocked  = "block"
 
 	wafPendingMax   = 10_000
 	wafPendingAge   = 10 * time.Second
-	wafNoisyPerDay  = 200
 	wafMaxRules     = 50
 	wafMaxTargetLen = 100
+	wafMaxDataLen   = 64
+
+	// proxy.waf.spike: so viele Blocks einer IP oder Treffer eines Hosts in wafSpikeWindow.
+	wafSpikeIP       = 20
+	wafSpikeHost     = 100
+	wafSpikeWindow   = 10 * time.Minute
+	wafSpikeCooldown = time.Hour
+	wafSpikePerMin   = 10
 )
 
 type WafRule struct {
@@ -41,20 +48,35 @@ type WafRule struct {
 	Msg      string `json:"msg"`
 	Severity string `json:"severity"`
 	Target   string `json:"target"`
+	// Gefundener Wert, gekürzt; nur aus Pfad, Argumentnamen und User-Agent (wafDataAllowed).
+	Data string `json:"data,omitempty"`
 }
 
 type WafEvent struct {
 	ID      int64     `json:"id"`
 	TS      int64     `json:"ts"`
-	Host    string    `json:"host"`
 	HostID  int64     `json:"host_id"`
-	Method  string    `json:"method"`
-	Path    string    `json:"path"`
+	Host    string    `json:"domain"`
 	IP      string    `json:"ip"`
 	Country string    `json:"country"`
-	Score   int       `json:"score"`
+	Method  string    `json:"method"`
+	Path    string    `json:"path"`
+	Score   int       `json:"anomaly_score"`
 	Action  string    `json:"action"`
 	Rules   []WafRule `json:"rules"`
+}
+
+// wafDataAllowed: Nur aus diesen Stellen darf der gefundene Wert ins Protokoll. Query-Werte nicht,
+// dort stehen oft Tokens; Bodies, Cookies und Authorization ohnehin nicht.
+func wafDataAllowed(target string) bool {
+	name, key, _ := strings.Cut(target, ":")
+	switch name {
+	case "REQUEST_FILENAME", "REQUEST_BASENAME", "ARGS_NAMES", "ARGS_GET_NAMES":
+		return true
+	case "REQUEST_HEADERS":
+		return strings.EqualFold(key, "User-Agent")
+	}
+	return false
 }
 
 // --- Parser --------------------------------------------------------------
@@ -153,11 +175,16 @@ func (p *wafParser) line(raw []byte, now time.Time) *WafEvent {
 		return nil
 	}
 	pend.seen[id] = true
-	target := ""
-	if m := wafTargetRe.FindStringSubmatch(fields["data"]); m != nil {
-		target = truncate(m[1], wafMaxTargetLen)
+	rule := WafRule{ID: id, Msg: truncate(fields["msg"], 200), Severity: strings.ToUpper(fields["severity"])}
+	// data lautet "Matched Data: <Treffer> found within <Stelle>: <ganzer Wert>".
+	data := fields["data"]
+	if m := wafTargetRe.FindStringSubmatchIndex(data); m != nil {
+		rule.Target = truncate(data[m[2]:m[3]], wafMaxTargetLen)
+		if matched, ok := strings.CutPrefix(strings.TrimSuffix(data[:m[0]], " "), "Matched Data: "); ok && wafDataAllowed(data[m[2]:m[3]]) {
+			rule.Data = truncate(matched, wafMaxDataLen)
+		}
 	}
-	pend.rules = append(pend.rules, WafRule{ID: id, Msg: truncate(fields["msg"], 200), Severity: strings.ToUpper(fields["severity"]), Target: target})
+	pend.rules = append(pend.rules, rule)
 	return nil
 }
 
@@ -367,14 +394,21 @@ func (d *DB) insertWafEvents(ctx context.Context, evs []WafEvent, inode uint64, 
 	return tx.Commit()
 }
 
-// --- Auswertung: IP-Sperre und viele Treffer im Lernmodus ----------------
+// --- Auswertung: IP-Sperre und Häufungen -------------------------------
+
+type wafSpikeKey struct {
+	kind string // "ip" oder "host"
+	ip   string
+	host int64
+}
 
 type wafStatsState struct {
 	mu sync.Mutex
-	// Treffer heute je Host im Modus detect, für den Tag in day.
-	day   string
-	count map[int64]int
-	sent  map[int64]bool
+	// Zeitpunkte der Treffer je IP (nur Blocks) und je Host im Fenster.
+	hits map[wafSpikeKey][]int64
+	// Letzte Meldung je Schlüssel und die Meldungen der letzten Minute.
+	sent   map[wafSpikeKey]time.Time
+	recent []time.Time
 }
 
 func (a *App) wafObserve(ctx context.Context, evs []WafEvent) {
@@ -382,80 +416,107 @@ func (a *App) wafObserve(ctx context.Context, evs []WafEvent) {
 		return
 	}
 	a.guardObserveWaf(ctx, evs)
-	a.wafNoisy(evs, time.Now())
+	a.wafSpikes(evs, time.Now())
 }
 
-// wafNoisy meldet einen Host im Modus detect, sobald er heute wafNoisyPerDay Treffer hat, einmal am Tag.
-func (a *App) wafNoisy(evs []WafEvent, now time.Time) {
-	all, err := a.db.loadWafConfigs(a.db.sql)
+// wafSpikes meldet Häufungen als proxy.waf.spike: eine IP mit wafSpikeIP Blocks oder ein Host mit
+// wafSpikeHost Treffern in wafSpikeWindow (im Modus detect zählen alle Treffer, im Modus block nur
+// die Blocks). Höchstens einmal je IP oder Host pro Stunde und wafSpikePerMin pro Minute insgesamt.
+func (a *App) wafSpikes(evs []WafEvent, now time.Time) {
+	modes, err := a.db.loadWafConfigs(a.db.sql)
 	if err != nil {
 		return
 	}
-	day := now.Format(time.DateOnly)
 	st := &a.wafStats
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.day != day {
-		st.day, st.count, st.sent = day, map[int64]int{}, map[int64]bool{}
-		raw, _ := getSetting(a.db.sql, "waf_noisy_sent")
-		var sent map[string]string
-		_ = json.Unmarshal([]byte(raw), &sent)
-		for id, d := range sent {
-			if n, err := strconv.ParseInt(id, 10, 64); err == nil && d == day {
-				st.sent[n] = true
-			}
+	if st.hits == nil {
+		st.hits, st.sent = map[wafSpikeKey][]int64{}, map[wafSpikeKey]time.Time{}
+	}
+	window := wafSpikeWindow.Milliseconds()
+	type fired struct {
+		key   wafSpikeKey
+		ev    WafEvent
+		count int
+	}
+	var out []fired
+	add := func(k wafSpikeKey, ev WafEvent, threshold int) {
+		list := append(st.hits[k], ev.TS)
+		for len(list) > 0 && ev.TS-list[0] > window {
+			list = list[1:]
+		}
+		if len(list) > threshold*2 {
+			list = list[len(list)-threshold*2:]
+		}
+		st.hits[k] = list
+		if len(list) >= threshold && now.Sub(st.sent[k]) >= wafSpikeCooldown {
+			st.sent[k] = now
+			out = append(out, fired{k, ev, len(list)})
 		}
 	}
-	y, m, d := now.Date()
-	start := time.Date(y, m, d, 0, 0, 0, 0, now.Location()).UnixMilli()
 	for _, ev := range evs {
-		if ev.HostID == 0 || all[ev.HostID].Mode != wafModeDetect || st.sent[ev.HostID] {
-			continue
+		if ev.Action == wafActionBlocked && ev.IP != "" {
+			add(wafSpikeKey{kind: "ip", ip: ev.IP}, ev, wafSpikeIP)
 		}
-		if _, ok := st.count[ev.HostID]; !ok {
-			// Erster Treffer seit dem Start: die schon gespeicherten Einträge davor mitzählen.
-			var n int
-			_ = a.db.sql.QueryRow(`SELECT COUNT(*) FROM waf_events WHERE host_id=? AND ts>=? AND id<?`, ev.HostID, start, ev.ID).Scan(&n)
-			st.count[ev.HostID] = n
+		if ev.HostID != 0 && (modes[ev.HostID].Mode == wafModeDetect || ev.Action == wafActionBlocked) {
+			add(wafSpikeKey{kind: "host", host: ev.HostID}, ev, wafSpikeHost)
 		}
-		st.count[ev.HostID]++
-		if st.count[ev.HostID] < wafNoisyPerDay {
-			continue
+	}
+	// Speicher begrenzen: alte Schlüssel fallen weg.
+	if len(st.hits) > 10_000 {
+		st.hits = map[wafSpikeKey][]int64{}
+	}
+	cut := now.Add(-time.Minute)
+	for len(st.recent) > 0 && st.recent[0].Before(cut) {
+		st.recent = st.recent[1:]
+	}
+	for _, f := range out {
+		if len(st.recent) >= wafSpikePerMin {
+			break
 		}
-		st.sent[ev.HostID] = true
-		sent := map[string]string{}
-		for id := range st.sent {
-			sent[strconv.FormatInt(id, 10)] = day
+		st.recent = append(st.recent, now)
+		since := now.Add(-wafSpikeWindow).UnixMilli()
+		data := map[string]any{"kind": f.key.kind, "count": f.count, "minutes": int(wafSpikeWindow.Minutes()), "action": f.ev.Action}
+		var subject, text string
+		if f.key.kind == "ip" {
+			data["ip"] = f.key.ip
+			data["domain"] = f.ev.Host
+			data["top_rules"] = a.wafTopRules("ip = ?", f.key.ip, since, 3)
+			subject = "PK95 Proxy: viele WAF-Blocks von " + f.key.ip
+			text = strconv.Itoa(f.count) + " geblockte Anfragen von " + f.key.ip + " in " + strconv.Itoa(int(wafSpikeWindow.Minutes())) + " Minuten, zuletzt auf " + f.ev.Host + "."
+		} else {
+			mode := modes[f.key.host].Mode
+			data["host_id"] = f.key.host
+			data["domain"] = f.ev.Host
+			data["action"] = map[string]string{wafModeDetect: wafActionDetected, wafModeBlock: wafActionBlocked}[mode]
+			data["top_rules"] = a.wafTopRules("host_id = ?", f.key.host, since, 3)
+			subject = "PK95 Proxy: viele WAF-Treffer auf " + f.ev.Host
+			text = strconv.Itoa(f.count) + " WAF-Treffer auf " + f.ev.Host + " in " + strconv.Itoa(int(wafSpikeWindow.Minutes())) + " Minuten."
+			if mode == wafModeDetect {
+				text += " Der Host steht auf „nur erkennen“: Ausnahmen prüfen oder auf „blockieren“ stellen."
+			}
 		}
-		if raw, err := json.Marshal(sent); err == nil {
-			_ = setSetting(a.db.sql, "waf_noisy_sent", string(raw))
-		}
-		a.emitWafEvent(notifyMessage{
-			Subject: "PK95 Proxy: viele WAF-Treffer auf " + ev.Host, Type: "waf.noisy", Severity: "warning",
-			Text: ev.Host + " steht auf „nur erkennen“ und hatte heute " + strconv.Itoa(st.count[ev.HostID]) +
-				" Treffer. Ausnahmen prüfen oder auf „blockieren“ stellen.",
-			Data: map[string]any{"host_id": ev.HostID, "domain": ev.Host, "detected": st.count[ev.HostID], "top_rules": a.wafTopRules(ev.HostID, start, 3)},
-		})
+		a.emitWafEvent(notifyMessage{Subject: subject, Type: "proxy.waf.spike", Severity: "warning", Text: text, Data: data})
 	}
 }
 
 type wafRuleCount struct {
-	ID    int    `json:"id"`
-	Msg   string `json:"msg"`
-	Count int64  `json:"count"`
+	RuleID int    `json:"rule_id"`
+	Msg    string `json:"msg"`
+	Count  int64  `json:"count"`
 }
 
-func (a *App) wafTopRules(hostID, since int64, n int) []wafRuleCount {
+func (a *App) wafTopRules(cond string, arg any, since int64, n int) []wafRuleCount {
 	out := []wafRuleCount{}
 	rows, err := a.db.sql.Query(`SELECT json_extract(r.value,'$.id') AS rid, MAX(json_extract(r.value,'$.msg')), COUNT(*) AS c
-		FROM waf_events, json_each(waf_events.rules) r WHERE host_id=? AND ts>=? GROUP BY rid ORDER BY c DESC, rid LIMIT ?`, hostID, since, n)
+		FROM waf_events, json_each(waf_events.rules) r WHERE `+cond+` AND ts>=? GROUP BY rid ORDER BY c DESC, rid LIMIT ?`, arg, since, n)
 	if err != nil {
 		return out
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var c wafRuleCount
-		if rows.Scan(&c.ID, &c.Msg, &c.Count) == nil {
+		if rows.Scan(&c.RuleID, &c.Msg, &c.Count) == nil {
 			out = append(out, c)
 		}
 	}
@@ -474,10 +535,10 @@ func (a *App) handleWafEvents(w http.ResponseWriter, r *http.Request, _ string) 
 	}
 	clauses, args := []string{}, []any{}
 	add := func(c string, v ...any) { clauses = append(clauses, c); args = append(args, v...) }
-	if v := q.Get("host"); v != "" {
+	if v := q.Get("domain"); v != "" {
 		add("host = ?", strings.ToLower(v))
 	}
-	for _, k := range []string{"host_id", "rule", "before", "after"} {
+	for _, k := range []string{"host", "rule", "before", "after"} {
 		v := q.Get(k)
 		if v == "" {
 			continue
@@ -488,7 +549,7 @@ func (a *App) handleWafEvents(w http.ResponseWriter, r *http.Request, _ string) 
 			continue
 		}
 		switch k {
-		case "host_id":
+		case "host":
 			add("host_id = ?", n)
 		case "rule":
 			add("rule_ids LIKE ?", "%,"+strconv.FormatInt(n, 10)+",%")
@@ -503,7 +564,7 @@ func (a *App) handleWafEvents(w http.ResponseWriter, r *http.Request, _ string) 
 	case wafActionDetected, wafActionBlocked:
 		add("action = ?", v)
 	default:
-		f["action"] = "detected oder blocked"
+		f["action"] = "detect oder block"
 	}
 	if v := q.Get("ip"); v != "" {
 		add("ip = ?", v)
@@ -559,55 +620,42 @@ func (a *App) handleWafEvents(w http.ResponseWriter, r *http.Request, _ string) 
 	writeJSON(w, http.StatusOK, out)
 }
 
-// --- API: Zusammenfassung ------------------------------------------------
+// --- API: Zahlen ---------------------------------------------------------
 
-type wafCounts struct {
-	Detected int64 `json:"detected"`
-	Blocked  int64 `json:"blocked"`
-}
-
-type wafDay struct {
-	Date string `json:"date"`
-	wafCounts
-}
-
-type wafHostSum struct {
-	Host   string `json:"host"`
+type wafHostCount struct {
 	HostID int64  `json:"host_id"`
-	Mode   string `json:"mode"`
-	wafCounts
+	Domain string `json:"domain"`
+	Count  int64  `json:"count"`
 }
 
-type wafRuleSum struct {
-	ID  int    `json:"id"`
-	Msg string `json:"msg"`
-	wafCounts
+type wafBucket struct {
+	TS     int64 `json:"ts"`
+	Hits   int64 `json:"hits"`
+	Blocks int64 `json:"blocks"`
 }
 
-type wafIPSum struct {
-	IP      string `json:"ip"`
-	Country string `json:"country"`
-	wafCounts
+type WafStats struct {
+	From       int64          `json:"from"`
+	To         int64          `json:"to"`
+	ComputedAt int64          `json:"computed_at"`
+	Hits       int64          `json:"hits"`
+	Blocks     int64          `json:"blocks"`
+	TopRules   []wafRuleCount `json:"top_rules"`
+	TopHosts   []wafHostCount `json:"top_hosts"`
+	BucketMS   int64          `json:"bucket_ms"`
+	Series     []wafBucket    `json:"series"`
 }
 
-type WafSummary struct {
-	Days       []string     `json:"days,omitempty"`
-	From       int64        `json:"from"`
-	To         int64        `json:"to"`
-	ComputedAt int64        `json:"computed_at"`
-	Total      wafCounts    `json:"total"`
-	Series     []wafDay     `json:"series,omitempty"`
-	Hosts      []wafHostSum `json:"hosts"`
-	Rules      []wafRuleSum `json:"rules"`
-	IPs        []wafIPSum   `json:"ips"`
-}
-
-// wafSummaryBounds: lokale Tagesgrenzen für days (heute eingeschlossen) oder für from/to. Eine
-// Reihe gibt es bei days und bei Bereichen über mehrere Tage.
-func wafSummaryBounds(days int, from, to int64, now time.Time, loc *time.Location) (bounds []int64, series bool) {
-	if days > 0 {
-		return dayBounds(now, days, loc), true
+// wafStatsBounds: stündlich bis 48 Stunden Spanne, darüber je lokalem Tag.
+func wafStatsBounds(from, to int64, loc *time.Location) (bounds []int64, bucket int64) {
+	if to-from <= 48*time.Hour.Milliseconds() {
+		bucket = time.Hour.Milliseconds()
+		for t := from / bucket * bucket; t < to; t += bucket {
+			bounds = append(bounds, max(t, from))
+		}
+		return append(bounds, to), bucket
 	}
+	bucket = 24 * time.Hour.Milliseconds()
 	bounds = []int64{from}
 	y, m, d := time.UnixMilli(from).In(loc).Date()
 	for i := 1; ; i++ {
@@ -617,48 +665,37 @@ func wafSummaryBounds(days int, from, to int64, now time.Time, loc *time.Locatio
 		}
 		bounds = append(bounds, next)
 	}
-	bounds = append(bounds, to)
-	return bounds, len(bounds) > 2
+	return append(bounds, to), bucket
 }
 
-func (a *App) handleWafSummary(w http.ResponseWriter, r *http.Request, _ string) {
+func (a *App) handleWafStats(w http.ResponseWriter, r *http.Request, _ string) {
 	q := r.URL.Query()
-	days := 0
-	switch v := q.Get("days"); v {
-	case "":
-	case "1", "7", "30":
-		days, _ = strconv.Atoi(v)
-	default:
-		writeWafErr(w, fieldErrors{"days": "1, 7 oder 30"})
-		return
-	}
 	from, to, err := parseTimeRange(q)
 	if err != nil {
 		writeWafErr(w, fieldErrors{"from": err.Error()})
 		return
 	}
-	if (from == 0) != (to == 0) {
-		writeWafErr(w, fieldErrors{"to": "from und to gehören zusammen"})
-		return
+	now := time.Now()
+	if to == 0 {
+		to = now.UnixMilli()
 	}
-	if days > 0 && from > 0 {
-		writeWafErr(w, fieldErrors{"days": "Entweder days oder from/to"})
-		return
+	if from == 0 {
+		from = to - 24*time.Hour.Milliseconds()
 	}
-	if days == 0 && from == 0 {
-		days = 1
+	if to-from > 400*24*time.Hour.Milliseconds() {
+		writeWafErr(w, fieldErrors{"from": "Höchstens 400 Tage"})
+		return
 	}
 	var hostID int64
-	if v := q.Get("host_id"); v != "" {
+	if v := q.Get("host"); v != "" {
 		if hostID, err = strconv.ParseInt(v, 10, 64); err != nil || hostID <= 0 {
-			writeWafErr(w, fieldErrors{"host_id": "Eine positive Zahl"})
+			writeWafErr(w, fieldErrors{"host": "Eine positive Zahl"})
 			return
 		}
 	}
-	host := strings.ToLower(q.Get("host"))
-	key := cacheKey{"waf\x00" + strconv.Itoa(days) + "\x00" + strconv.FormatInt(from, 10) + "\x00" + strconv.FormatInt(to, 10) + "\x00" + strconv.FormatInt(hostID, 10), StatsFilter{Host: host}}
-	rep, err := cached(r.Context(), a.cache, key, ranges["24h"].TTL, func(now time.Time) (*WafSummary, error) {
-		return a.buildWafSummary(r.Context(), days, from, to, hostID, host, now, time.Local)
+	key := cacheKey{"waf\x00" + strconv.FormatInt(from, 10) + "\x00" + strconv.FormatInt(to, 10) + "\x00" + strconv.FormatInt(hostID, 10), StatsFilter{}}
+	rep, err := cached(r.Context(), a.cache, key, ranges["24h"].TTL, func(now time.Time) (*WafStats, error) {
+		return a.buildWafStats(r.Context(), from, to, hostID, now, time.Local)
 	})
 	if err != nil {
 		writeWafErr(w, err)
@@ -667,32 +704,19 @@ func (a *App) handleWafSummary(w http.ResponseWriter, r *http.Request, _ string)
 	writeJSON(w, http.StatusOK, rep)
 }
 
-func (a *App) buildWafSummary(ctx context.Context, days int, from, to, hostID int64, host string, now time.Time, loc *time.Location) (*WafSummary, error) {
+func (a *App) buildWafStats(ctx context.Context, from, to, hostID int64, now time.Time, loc *time.Location) (*WafStats, error) {
 	db := a.db.sql
-	bounds, series := wafSummaryBounds(days, from, to, now, loc)
+	bounds, bucket := wafStatsBounds(from, to, loc)
 	n := len(bounds) - 1
-	rep := &WafSummary{From: bounds[0], To: bounds[n], ComputedAt: now.UnixMilli(), Hosts: []wafHostSum{}, Rules: []wafRuleSum{}, IPs: []wafIPSum{}}
-	if days > 0 {
-		for i := 0; i < n; i++ {
-			rep.Days = append(rep.Days, time.UnixMilli(bounds[i]).In(loc).Format(time.DateOnly))
-		}
+	rep := &WafStats{From: from, To: to, ComputedAt: now.UnixMilli(), BucketMS: bucket, TopRules: []wafRuleCount{}, TopHosts: []wafHostCount{}, Series: make([]wafBucket, n)}
+	for i := range rep.Series {
+		rep.Series[i].TS = bounds[i]
 	}
 	where := ` WHERE ts >= ? AND ts < ?`
-	args := []any{rep.From, rep.To}
+	args := []any{from, to}
 	if hostID > 0 {
 		where += ` AND host_id = ?`
 		args = append(args, hostID)
-	}
-	if host != "" {
-		where += ` AND host = ?`
-		args = append(args, host)
-	}
-	counts := `COALESCE(SUM(action='detected'),0), COALESCE(SUM(action='blocked'),0)`
-	if series {
-		rep.Series = make([]wafDay, n)
-		for i := range rep.Series {
-			rep.Series[i].Date = time.UnixMilli(bounds[i]).In(loc).Format(time.DateOnly)
-		}
 	}
 	scan := func(query string, each func(*sql.Rows) error) error {
 		rows, err := db.QueryContext(ctx, query, args...)
@@ -707,69 +731,45 @@ func (a *App) buildWafSummary(ctx context.Context, days int, from, to, hostID in
 		}
 		return rows.Err()
 	}
-	dayExpr := "0" // Ein einzelner Abschnitt braucht kein CASE.
+	slot := "0" // Ein einzelner Abschnitt braucht kein CASE.
 	if n > 1 {
-		dayExpr = dayCaseSQL(bounds)
+		slot = dayCaseSQL(bounds)
 	}
-	if err := scan(`SELECT `+dayExpr+` AS d, `+counts+` FROM waf_events`+where+` GROUP BY d`, func(rows *sql.Rows) error {
+	if err := scan(`SELECT `+slot+` AS d, COUNT(*), COALESCE(SUM(action='block'),0) FROM waf_events`+where+` GROUP BY d`, func(rows *sql.Rows) error {
 		var d int
-		var c wafCounts
-		if err := rows.Scan(&d, &c.Detected, &c.Blocked); err != nil {
+		var b wafBucket
+		if err := rows.Scan(&d, &b.Hits, &b.Blocks); err != nil {
 			return err
 		}
-		rep.Total.Detected += c.Detected
-		rep.Total.Blocked += c.Blocked
-		if series && d >= 0 && d < n {
-			rep.Series[d].wafCounts = c
+		rep.Hits += b.Hits
+		rep.Blocks += b.Blocks
+		if d >= 0 && d < n {
+			rep.Series[d].Hits, rep.Series[d].Blocks = b.Hits, b.Blocks
 		}
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	modes, err := a.db.loadWafConfigs(db)
-	if err != nil {
-		return nil, err
-	}
-	if err := scan(`SELECT host, host_id, `+counts+`, COUNT(*) AS c FROM waf_events`+where+` GROUP BY host, host_id ORDER BY c DESC, host LIMIT 20`, func(rows *sql.Rows) error {
-		var s wafHostSum
-		var c int64
-		if err := rows.Scan(&s.Host, &s.HostID, &s.Detected, &s.Blocked, &c); err != nil {
+	if err := scan(`SELECT json_extract(r.value,'$.id') AS rid, MAX(json_extract(r.value,'$.msg')), COUNT(*) AS c
+		FROM waf_events, json_each(waf_events.rules) r`+where+` GROUP BY rid ORDER BY c DESC, rid LIMIT 10`, func(rows *sql.Rows) error {
+		var c wafRuleCount
+		if err := rows.Scan(&c.RuleID, &c.Msg, &c.Count); err != nil {
 			return err
 		}
-		s.Mode = wafModeOff
-		if cfg, ok := modes[s.HostID]; ok {
-			s.Mode = cfg.Mode
-		}
-		rep.Hosts = append(rep.Hosts, s)
+		rep.TopRules = append(rep.TopRules, c)
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	if err := scan(`SELECT json_extract(r.value,'$.id') AS rid, MAX(json_extract(r.value,'$.msg')), `+counts+`, COUNT(*) AS c
-		FROM waf_events, json_each(waf_events.rules) r`+where+` GROUP BY rid ORDER BY c DESC, rid LIMIT 20`, func(rows *sql.Rows) error {
-		var s wafRuleSum
-		var c int64
-		if err := rows.Scan(&s.ID, &s.Msg, &s.Detected, &s.Blocked, &c); err != nil {
+	if err := scan(`SELECT host_id, MAX(host), COUNT(*) AS c FROM waf_events`+where+` GROUP BY host_id ORDER BY c DESC, host_id LIMIT 10`, func(rows *sql.Rows) error {
+		var c wafHostCount
+		if err := rows.Scan(&c.HostID, &c.Domain, &c.Count); err != nil {
 			return err
 		}
-		rep.Rules = append(rep.Rules, s)
+		rep.TopHosts = append(rep.TopHosts, c)
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	if err := scan(`SELECT ip, MAX(country), `+counts+`, COUNT(*) AS c FROM waf_events`+where+` GROUP BY ip ORDER BY c DESC, ip LIMIT 20`, func(rows *sql.Rows) error {
-		var s wafIPSum
-		var c int64
-		if err := rows.Scan(&s.IP, &s.Country, &s.Detected, &s.Blocked, &c); err != nil {
-			return err
-		}
-		rep.IPs = append(rep.IPs, s)
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	sort.SliceStable(rep.Hosts, func(i, j int) bool {
-		return rep.Hosts[i].Detected+rep.Hosts[i].Blocked > rep.Hosts[j].Detected+rep.Hosts[j].Blocked
-	})
 	return rep, nil
 }

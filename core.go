@@ -61,7 +61,7 @@ type coreMenuItem struct {
 
 // coreEventTypes sind die Ereignisse, die das Panel an Core schickt.
 var coreEventTypes = []string{"host.down", "host.up", "certificate.issued", "vulnerability.found", "update.done", "update.failed",
-	"waf.error", "waf.noisy", "waf.ruleset_error", "waf.mode_changed"}
+	"proxy.waf.spike", "proxy.waf.mode_changed", "proxy.waf.rules_failed", "proxy.waf.rules_updated"}
 
 func coreManifest() map[string]any {
 	return map[string]any{
@@ -82,7 +82,7 @@ func coreManifest() map[string]any {
 			{"certificates", "Zertifikate", "key"},
 			{"security", "Sicherheit", "shield"},
 			// Web-Firewall (Protokoll und Zahlen), neu in 1.8.0.
-			{"waf", "Web-Firewall", "shield"},
+			{"waf", "Web-Firewall", "fire"},
 			{"error-pages", "Fehlerseiten", "warn"},
 			{"updates", "Wartung", "refresh"},
 			{"settings", "Einstellungen", "cog"},
