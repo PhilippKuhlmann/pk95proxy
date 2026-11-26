@@ -707,7 +707,7 @@ func (a *App) handleWafStats(w http.ResponseWriter, r *http.Request, _ string) {
 	}
 	now := time.Now()
 	if to == 0 {
-		to = now.UnixMilli()
+		to = now.UnixMilli() + 1 // to ist exklusiv: Treffer dieser Millisekunde zählen mit
 	}
 	if from == 0 {
 		from = to - 24*time.Hour.Milliseconds()

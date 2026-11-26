@@ -426,7 +426,7 @@ Hat ein Host im Lernmodus sehr viele Treffer (100 in 10 Minuten), kommt `proxy.w
 | Feld | Werte | Bedeutung |
 |---|---|---|
 | `mode` | `off`, `detect`, `block` | Aus, nur erkennen, blockieren |
-| `paranoia` | 1, 2 | CRS-Paranoia-Stufe. 2 findet mehr, meldet aber auch mehr Fehlalarme |
+| `paranoia` | 1–4 (seit 1.9.0) | CRS-Paranoia-Stufe zum Blocken. Höher findet mehr, meldet aber auch mehr Fehlalarme; Erkennungsstufe siehe WAF2 |
 | `anomaly_threshold` | 2–100, Standard 5 | Ab diesem Anomalie-Wert wird geblockt (CRS-Standard 5) |
 | `body_limit_kb` | 0–8192, Standard 1024 | So viel vom Request-Body wird geprüft; 0 = gar nicht |
 | `profiles` | IDs aus `/api/waf/status` | CRS-Plugins für Ausschlüsse bekannter Anwendungen |
@@ -516,6 +516,83 @@ Einstellung die Standardwerte (`mode:"off"`):
   - `proxy.waf.rules_updated` (info): CRS- oder Coraza-Version hat sich seit dem letzten Start geändert. data
     `crs_version`, `coraza_version`, `previous`.
 - **Menü:** `/core/manifest` nennt `{"key":"waf","label":"Web-Firewall","icon":"fire"}` nach „Sicherheit“.
+
+### WAF-Erweiterungen (1.9.0, Vertrag WAF2)
+
+Alles ist zusätzlich zu 1.8.0. `PUT /api/hosts/{id}/waf` bleibt ein Teil-Update; fehlende neue Felder bleiben, wie sie
+sind. Ein Proxy ab 1.9.0 liefert in `GET /api/waf/status` das Feld `exception_targets`, daran erkennt Core WAF2.
+
+**Paranoia: Block- und Erkennungsstufe.**
+- `paranoia` (Blockstufe, `tx.blocking_paranoia_level`) geht jetzt von 1 bis 4.
+- Neu ist `detection_paranoia` (`tx.detection_paranoia_level`): von `paranoia` bis 4. `null` im PUT heißt gleich der
+  Blockstufe. Ein Wert unter der Blockstufe ergibt 422 auf `detection_paranoia`. Fehlt das Feld und läge es nach dem PUT
+  unter der Blockstufe, wird es angehoben. `GET` liefert immer eine Zahl.
+- Regeln oberhalb der Blockstufe zählen nur in den Erkennungswert und blocken nie. Ein Treffer nur aus solchen Regeln
+  hat deshalb `action:"detect"`.
+- Im Protokoll stehen zusätzlich `rules[].paranoia` (aus dem CRS-Tag `paranoia-level/N`), `detection_score`,
+  `min_paranoia` (die niedrigste Stufe unter den Regeln, also „würde ab Stufe N blocken“) und `block_paranoia` (die
+  Blockstufe des Hosts zum Zeitpunkt des Treffers). Bei Treffern von vor 1.9.0 stehen hier 0.
+- `GET /api/waf/stats` liefert zusätzlich `hits_by_paranoia: {"0":…,"1":…,"2":…,"3":…,"4":…}` nach `min_paranoia`.
+
+**Ausnahmen pro Parameter.**
+- `exceptions[]` bekommen das optionale Feld `target` im Format `COLLECTION:name`, genau wie `rules[].target` im
+  Protokoll. Gespeichert und ausgegeben wird es unverändert, auch bei Header-Namen.
+- Daraus wird `ctl:ruleRemoveTargetById=<rule_id>;<target>`, mit `path_prefix` nur für diesen Pfad.
+- Erlaubte Collections stehen in `status.exception_targets`: `ARGS`, `ARGS_GET`, `ARGS_POST`, `ARGS_NAMES`,
+  `ARGS_GET_NAMES`, `ARGS_POST_NAMES`, `REQUEST_COOKIES`, `REQUEST_COOKIES_NAMES`, `REQUEST_HEADERS`,
+  `REQUEST_HEADERS_NAMES`, `FILES` und `FILES_NAMES`.
+- Der Name ist Pflicht und besteht nur aus `[A-Za-z0-9_.-[]]`, `target` hat höchstens 100 Zeichen. JSON-Namen wie
+  `ARGS:json.user.name` gehen. Andere Stellen (etwa `REQUEST_URI_RAW`) lassen sich nur über Regel und Pfad ausnehmen.
+- Ein Duplikat ist eine gleiche Regel mit gleichem `path_prefix` und gleichem `target` → 409 `{error, id}`.
+
+**Regelgruppen.**
+- `GET /api/waf/groups` → `[{id, label, kind: "technology"|"attack", description}]`, abgebildet auf die Tags von CRS
+  4.25.
+- Technologien: `php`, `java`, `nodejs`, `shell`, `ruby`, `windows`, `unix`, `internet-explorer`.
+- Angriffe: `sqli`, `xss`, `rce`, `lfi`, `rfi`, `fixation`, `protocol`, `php-injection`, `java-injection`,
+  `generic-injection`, `ssrf`, `ssti`, `multipart`, `scanner`, `deprecated-header`.
+- Pro Host `disabled_groups: [id]` (unbekannt → 422 `disabled_groups.N`) → `ctl:ruleRemoveByTag` vor dem CRS.
+  Auswertung, Initialisierung und reine Antwortregeln stehen nicht in der Liste und lassen sich nicht abschalten.
+
+**Umgehung für eigene Netze.**
+- Pro Host `bypass_cidrs`, global `GET`/`PUT /api/waf/settings` → `{"use_internal_networks": false, "bypass_cidrs": []}`.
+  `PUT` ersetzt das Objekt.
+- Mit `use_internal_networks` gelten die Netze der Zugriffsliste „Intern“ live mit. Es gelten globale und Host-Liste
+  zusammen.
+- Umgesetzt als Route mit dem Matcher `client_ip` vor dem WAF-Handler, die Anfrage geht ohne WAF zum Ziel.
+  Vertrauenswürdige Proxys gelten wie bei Zugriffslisten und IP-Sperre. „Nie sperren“ der IP-Sperre ist davon getrennt.
+- Prüfung: Einzel-IPs werden zu /32 bzw. /128. Abgelehnt werden `0.0.0.0/0`, `::/0`, IPv4 kürzer als /8 und IPv6 kürzer
+  als /16, höchstens 50 Einträge. Fehler kommen als 422 `bypass_cidrs.N`.
+- Umgangene Anfragen erscheinen nicht im WAF-Protokoll. `GET /api/waf/status` zählt sie in `bypassed_today` und
+  `hosts[].bypassed_today`, aus dem Access-Log des heutigen Tages und eine Minute gecacht.
+- Vorsicht: „Intern“ kann über Hairpin-NAT auch Zugriffe enthalten, die über den Router kommen.
+
+**Grenzwerte und Erlaubtes pro Host** unter `limits`. `null` heißt CRS-Standard, fehlt `limits` im PUT, bleibt alles; in
+`limits` bleibt ein fehlendes Feld:
+
+| Feld | Werte | CRS-Variable |
+|---|---|---|
+| `allowed_methods` | Teilmenge von GET, HEAD, POST, OPTIONS, PUT, PATCH, DELETE, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK, UNLOCK, REPORT, SEARCH, MKCALENDAR, ACL; nicht leer | `tx.allowed_methods` |
+| `allowed_content_types` | 1–30 Medientypen ohne Parameter, klein geschrieben | `tx.allowed_request_content_type` |
+| `restricted_extensions` | bis 200 Endungen `.ext`, klein geschrieben; `[]` heißt keine gesperrt | `tx.restricted_extensions` |
+| `max_args` / `arg_name_length` | 1–10 000 | `tx.max_num_args` / `tx.arg_name_length` |
+| `arg_length` | 1–1 000 000 | `tx.arg_length` |
+| `total_arg_length` | 1–100 000 000 | `tx.total_arg_length` |
+| `max_file_size_kb` / `combined_file_sizes_kb` | 1–1 048 576 | `tx.max_file_size` / `tx.combined_file_sizes` |
+
+- `GET` liefert zusätzlich `defaults` mit den Werten von CRS 4.25: Methoden `GET HEAD POST OPTIONS`, sechs
+  Content-Types und die Endungsliste aus Regel 901. Die Zahlen setzt CRS nicht, sie stehen dort als `null`.
+- `suggested` enthält die Vorschläge aus `crs-setup.conf`, nur Zahlen: 255, 100, 400, 64000, 1024 KB, 1024 KB.
+- Fehler kommen als 422 `limits.<feld>` bzw. `limits.<feld>.N`.
+- `max_file_size` prüft CRS nur bei `multipart/form-data` über Content-Length, auch oberhalb von `body_limit_kb`.
+
+**Tests:** Der CI-Job `waf` prüft gegen den echten Caddy:
+- Ein Treffer der Stufe 3 (Regel 942431) ergibt bei Blockstufe 1 und Erkennungsstufe 3 200, `detect`,
+  `min_paranoia` 3 und `block_paranoia` 1.
+- Ein `target` aus dem Protokoll wirkt unverändert als Ausnahme, nur für diesen Parameter.
+- Eine abgeschaltete Gruppe `sqli` lässt SQLi durch, XSS bleibt bei 403.
+- Eine Bypass-IP bekommt 200 und erscheint nicht im Protokoll.
+- `.bak` ergibt 403. `DELETE` ergibt 403, `PROPFIND` 200, wenn es erlaubt ist.
 
 ## Sicherheits-Header und Server-Kennung
 
