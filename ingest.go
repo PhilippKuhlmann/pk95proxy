@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -383,6 +384,7 @@ func (a *App) prune(ctx context.Context) {
 	}
 	cutoff := time.Now().Add(-time.Duration(settings.RetentionDays) * 24 * time.Hour).UnixMilli()
 	a.deleteBatches(ctx, `DELETE FROM requests WHERE id IN (SELECT id FROM requests WHERE ts < ? LIMIT 10000)`, cutoff)
+	a.deleteBatches(ctx, `DELETE FROM waf_events WHERE id IN (SELECT id FROM waf_events WHERE ts < ? LIMIT 10000)`, cutoff)
 
 	healthCutoff := time.Now().Add(-healthKeepDays * 24 * time.Hour).UnixMilli()
 	a.deleteBatches(ctx, `DELETE FROM health_checks WHERE id IN (SELECT id FROM health_checks WHERE ts < ? LIMIT 10000)`, healthCutoff)
@@ -431,7 +433,9 @@ func (a *App) deleteBatches(ctx context.Context, query string, arg int64) {
 // private Adressen werden immer als LAN geführt.
 type Geo struct {
 	reader *maxminddb.Reader
-	cache  map[string]string
+	// Zugriffe, WAF-Protokoll und Sperren fragen gleichzeitig nach.
+	mu    sync.Mutex
+	cache map[string]string
 }
 
 func OpenGeo(path string) *Geo {
@@ -458,6 +462,8 @@ func (g *Geo) Country(raw string) string {
 	if g == nil || g.reader == nil {
 		return ""
 	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if c, ok := g.cache[raw]; ok {
 		return c
 	}

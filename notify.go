@@ -231,6 +231,8 @@ type notifyMessage struct {
 	// Nur für PK95 Core: Ereignistyp und Schweregrad (info, warning, critical).
 	Type     string
 	Severity string
+	// Nur für PK95 Core: strukturierte Angaben zum Ereignis.
+	Data map[string]any
 }
 
 func germanDuration(d time.Duration) string {

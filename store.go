@@ -177,7 +177,7 @@ func OpenDB(path string) (*DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(4)
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(schema + wafSchema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -269,6 +269,8 @@ type Host struct {
 	Notes              string   `json:"notes"`
 	CreatedAt          int64    `json:"created_at"`
 	UpdatedAt          int64    `json:"updated_at"`
+	// Nur lesend, für ein Badge: Die Einstellungen stehen unter /api/hosts/{id}/waf.
+	WafMode string `json:"waf_mode"`
 }
 
 // HostInput ist die vom Client gesendete Form eines Hosts.
@@ -639,7 +641,11 @@ type Settings struct {
 	// Haben eine eigene Seite und ein eigenes Speichern, darum nicht Teil der Einstellungs-API.
 	// GeoCountries ist die Liste des aktiven Modus, gesperrt oder freigegeben.
 	GeoCountries []string `json:"-"`
-	HideServer   bool     `json:"-"`
+	// WAF je Host, wie Caddy sie bekommt (nur aktive Reverse Proxys mit Modus detect oder block).
+	Waf        map[int64]WafConfig `json:"-"`
+	WafDir     string              `json:"-"`
+	WafLog     string              `json:"-"`
+	HideServer bool                `json:"-"`
 	// Nur für die Caddy-Konfiguration, siehe caddySettings.
 	StatusRoot string     `json:"-"`
 	CertFiles  []certFile `json:"-"`

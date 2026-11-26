@@ -1,0 +1,9 @@
+# Offizielle CRS-4-Plugins für Ausschlüsse (github.com/coreruleset/<id>-rule-exclusions-plugin).
+# id	tag	sha256 des Release-Archivs (archive/refs/tags/<tag>.tar.gz)
+nextcloud	v1.8.1	2e3796cc0896958b32565e2f6b1dc3aa1fc89c9241191319764ee3bea354e8ca
+wordpress	v1.2.0	8a1fc80dcf6030b13f856dcaa72dcac898b4375fe5a41689ed96d6e895929439
+dokuwiki	v1.0.0	4566dabdaaf943b9a14462f1512e14e9e69446041e9b30be6926c2cd8fae3e08
+drupal	v1.0.0	4e13d483a64a93d0626f3f83537960084872146e4dba0e8018def3a28c7a659c
+phpbb	v1.0.0	d0a7aa795924f87204f7938aeecf1f4b3570478c00fb0a77e90c625b533ac184
+xenforo	v1.0.0	88374c4821432373fa6bf4ec7516f2a9f3a8d862c1247f050d6ca519fac2676a
+phpmyadmin	v1.1.0	d3aa264dfe9e8e7b67872079e428ca79e935df0da72fe04f0059d74ff8dac4b6

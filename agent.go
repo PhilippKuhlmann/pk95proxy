@@ -425,6 +425,12 @@ func (a *agent) collectCore(ctx context.Context, s *AgentStatus) {
 		s.Components = append(s.Components, Component{Name: "Caddy", Package: "caddy", Installed: strings.Fields(out + " ")[0]})
 	}
 	s.Components = append(s.Components, Component{Name: "PK95 Proxy", Package: "proxypanel", Installed: version + " (" + a.builtGo() + ")"})
+	// Web-Firewall: Versionen stehen beim Bau im Image fest.
+	if v, ok := readWafVersions(defaultWafDir); ok {
+		s.Components = append(s.Components,
+			Component{Name: "Coraza (WAF)", Package: "coraza", Installed: v.Coraza},
+			Component{Name: "OWASP CRS", Package: "crs", Installed: v.CRS})
+	}
 	if raw, err := os.ReadFile("/etc/debian_version"); err == nil {
 		s.Debian = strings.TrimSpace(string(raw))
 	}
