@@ -93,7 +93,7 @@ func TestWafValidate(t *testing.T) {
 	if !reflect.DeepEqual(ok.Profiles, []string{"nextcloud", "wordpress"}) {
 		t.Errorf("Profile nicht normalisiert: %v", ok.Profiles)
 	}
-	bad := WafConfig{Mode: "lernen", Paranoia: 5, AnomalyThreshold: 1, BodyLimitKB: 9000, Profiles: []string{"joomla"},
+	bad := WafConfig{Mode: "lernen", WafTuning: WafTuning{Paranoia: 5, AnomalyThreshold: 1, BodyLimitKB: 9000}, Profiles: []string{"joomla"},
 		Exclusions: []WafExclusion{
 			{RuleID: 0},
 			{RuleID: 1, PathPrefix: "kein/slash"},

@@ -6,8 +6,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/netip"
@@ -82,8 +80,7 @@ var (
 	wafExtensionRe   = regexp.MustCompile(`^\.[a-z0-9_-]{1,20}$`)
 )
 
-func validateLimits(l WafLimits, f fieldErrors) {
-	const p = "limits."
+func validateLimits(l WafLimits, p string, f fieldErrors) {
 	if l.AllowedMethods != nil {
 		if len(l.AllowedMethods) == 0 {
 			f[p+"allowed_methods"] = "Mindestens eine Methode"
@@ -297,48 +294,6 @@ func normalizeBypassCIDRs(list []string, field string, f fieldErrors) []string {
 		}
 	}
 	return out
-}
-
-// WafSettings: globale Einstellungen der WAF (/api/waf/settings).
-type WafSettings struct {
-	UseInternalNetworks bool     `json:"use_internal_networks"`
-	BypassCIDRs         []string `json:"bypass_cidrs"`
-}
-
-func (d *DB) loadWafSettings(q querier) WafSettings {
-	s := WafSettings{BypassCIDRs: []string{}}
-	if raw, err := getSetting(q, "waf_settings"); err == nil && raw != "" {
-		_ = json.Unmarshal([]byte(raw), &s)
-	}
-	if s.BypassCIDRs == nil {
-		s.BypassCIDRs = []string{}
-	}
-	return s
-}
-
-func (a *App) handleGetWafSettings(w http.ResponseWriter, _ *http.Request, _ string) {
-	writeJSON(w, http.StatusOK, a.db.loadWafSettings(a.db.sql))
-}
-
-// handlePutWafSettings ersetzt das Objekt.
-func (a *App) handlePutWafSettings(w http.ResponseWriter, r *http.Request, _ string) {
-	in := WafSettings{BypassCIDRs: []string{}}
-	if !readLenientJSON(w, r, &in) {
-		return
-	}
-	f := fieldErrors{}
-	in.BypassCIDRs = normalizeBypassCIDRs(in.BypassCIDRs, "bypass_cidrs", f)
-	if len(f) > 0 {
-		writeWafErr(w, f)
-		return
-	}
-	raw, _ := json.Marshal(in)
-	if err := a.applyChange(r.Context(), func(tx *sql.Tx) error { return setSetting(tx, "waf_settings", string(raw)) }); err != nil {
-		writeWafErr(w, err)
-		return
-	}
-	a.wafBypass.reset()
-	writeJSON(w, http.StatusOK, in)
 }
 
 // globalWafBypass: die globale Liste, mit use_internal_networks auch die Netze der Liste „Intern“.

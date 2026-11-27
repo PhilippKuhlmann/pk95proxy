@@ -200,7 +200,11 @@ func (a *App) caddySettings(q querier) (Settings, error) {
 		return s, err
 	}
 	s.Waf = effectiveWafConfigs(hosts, wafAll, a.wafAvailable())
-	s.WafBypass = globalWafBypass(a.db.loadWafSettings(q), s.InternalRanges)
+	ws := a.db.loadWafSettings(q)
+	s.WafBypass = globalWafBypass(ws, s.InternalRanges)
+	for id, c := range s.Waf {
+		s.Waf[id] = effectiveWaf(c, ws.Central, ws.Exceptions)
+	}
 	blocklists, err := a.db.loadBlocklistConfig(q)
 	if err != nil {
 		return s, err

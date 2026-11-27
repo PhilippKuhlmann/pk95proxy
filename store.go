@@ -230,6 +230,10 @@ func migrate(db *sql.DB) error {
 			INSERT INTO waf_exclusions_v2(id, host_id, rule_id, path_prefix, comment, created_at) SELECT id, host_id, rule_id, path_prefix, comment, created_at FROM waf_exclusions;
 			DROP TABLE waf_exclusions;
 			ALTER TABLE waf_exclusions_v2 RENAME TO waf_exclusions;`},
+		// WAF2.1: Hosts mit Standardwerten übernehmen die zentralen Einstellungen, eigene Werte bleiben eigen.
+		{"waf_hosts", "inherit", `ALTER TABLE waf_hosts ADD COLUMN inherit INTEGER NOT NULL DEFAULT 0;
+			UPDATE waf_hosts SET inherit=1 WHERE paranoia=1 AND detection_paranoia IN (0,1) AND anomaly_threshold=5 AND body_limit_kb=1024
+				AND disabled_groups='[]' AND limits IN ('{}', '` + emptyLimitsJSON + `');`},
 		{"requests", "is_page", `ALTER TABLE requests ADD COLUMN is_page INTEGER NOT NULL DEFAULT 0;
 			INSERT OR REPLACE INTO settings(key,value) SELECT 'page_tracking_since', MAX(ts)+1 FROM requests HAVING COUNT(*) > 0;`},
 	} {
@@ -286,6 +290,8 @@ type Host struct {
 	UpdatedAt          int64    `json:"updated_at"`
 	// Nur lesend, für ein Badge: Die Einstellungen stehen unter /api/hosts/{id}/waf.
 	WafMode string `json:"waf_mode"`
+	// Nur lesend (WAF2.1): Der Host übernimmt die zentralen Einstellungen.
+	WafInherit bool `json:"waf_inherit"`
 }
 
 // HostInput ist die vom Client gesendete Form eines Hosts.

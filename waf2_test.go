@@ -92,7 +92,7 @@ func TestWaf2ParanoiaPut(t *testing.T) {
 	a, fc, _ := wafApp(t)
 	h := wafProxyHost(t, a, "app.example.de")
 	// Erkennung über der Blockstufe.
-	code, m := putWaf(t, a, h.ID, `{"paranoia":2,"detection_paranoia":4}`)
+	code, m := putWaf(t, a, h.ID, `{"inherit":false,"paranoia":2,"detection_paranoia":4}`)
 	if code != 200 || m["paranoia"].(float64) != 2 || m["detection_paranoia"].(float64) != 4 {
 		t.Fatalf("%d %v", code, m)
 	}
@@ -126,7 +126,7 @@ func TestWaf2ParanoiaPut(t *testing.T) {
 func TestWaf2LimitsPut(t *testing.T) {
 	a, fc, _ := wafApp(t)
 	h := wafProxyHost(t, a, "app.example.de")
-	code, m := putWaf(t, a, h.ID, `{"limits":{"allowed_methods":["GET","POST","PROPFIND"],"restricted_extensions":[".bak",".old"],"max_args":100,"max_file_size_kb":2048}}`)
+	code, m := putWaf(t, a, h.ID, `{"inherit":false,"limits":{"allowed_methods":["GET","POST","PROPFIND"],"restricted_extensions":[".bak",".old"],"max_args":100,"max_file_size_kb":2048}}`)
 	if code != 200 {
 		t.Fatalf("%d %v", code, m)
 	}
@@ -170,7 +170,7 @@ func TestWaf2LimitsPut(t *testing.T) {
 func TestWaf2GroupsAndTargets(t *testing.T) {
 	a, fc, _ := wafApp(t)
 	h := wafProxyHost(t, a, "app.example.de")
-	code, m := putWaf(t, a, h.ID, `{"disabled_groups":["sqli","php","sqli","windows"],"exceptions":[
+	code, m := putWaf(t, a, h.ID, `{"inherit":false,"disabled_groups":["sqli","php","sqli","windows"],"exceptions":[
 		{"rule_id":942100,"target":"ARGS:content"},
 		{"rule_id":942100,"path_prefix":"/wiki","target":"ARGS_POST:text"},
 		{"rule_id":941100,"target":"REQUEST_HEADERS:User-Agent"},
