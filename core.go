@@ -61,7 +61,8 @@ type coreMenuItem struct {
 
 // coreEventTypes sind die Ereignisse, die das Panel an Core schickt.
 var coreEventTypes = []string{"host.down", "host.up", "certificate.issued", "vulnerability.found", "update.done", "update.failed",
-	"proxy.waf.spike", "proxy.waf.mode_changed", "proxy.waf.rules_failed", "proxy.waf.rules_updated"}
+	"proxy.waf.spike", "proxy.waf.mode_changed", "proxy.waf.rules_failed", "proxy.waf.rules_updated",
+	"proxy.waf.central_changed"}
 
 func coreManifest() map[string]any {
 	return map[string]any{

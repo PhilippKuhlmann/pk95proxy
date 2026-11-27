@@ -58,6 +58,7 @@ type App struct {
 	statusKick    chan struct{}
 	waf           wafRuntime
 	wafStats      wafStatsState
+	wafBypass     wafBypassState
 	// Nur für Tests: fängt WAF-Ereignisse ab, statt sie auszuliefern.
 	wafEventHook func(notifyMessage)
 

@@ -483,8 +483,17 @@ func hostRoute(h Host, settings Settings) obj {
 		proxyRequest["replace"] = obj{"Cookie": []any{obj{"search_regexp": "(^|; *)" + authCookie + "=[^;]*", "replace": ""}}}
 	}
 	proxy["headers"] = obj{"request": proxyRequest}
-	// Die WAF prüft erst nach Zugriffsliste und Wartung, direkt vor dem Ziel.
+	// Die WAF prüft erst nach Zugriffsliste und Wartung, direkt vor dem Ziel. Eigene Netze (WAF2)
+	// gehen vorher ohne WAF zum Ziel; client_ip beachtet vertrauenswürdige Proxys.
 	if c, ok := settings.Waf[h.ID]; ok {
+		if ranges := hostWafBypass(c, settings.WafBypass); len(ranges) > 0 {
+			list := make([]any, len(ranges))
+			for i, r := range ranges {
+				list[i] = r
+			}
+			inner = append(inner, obj{"match": []any{obj{"client_ip": obj{"ranges": list}}},
+				"handle": append(append([]any{}, handlers...), proxy), "terminal": true})
+		}
 		handlers = append(handlers, wafHandler(c, settings.WafDir))
 	}
 	handlers = append(handlers, proxy)

@@ -359,3 +359,126 @@ func TestWafIntegration(t *testing.T) {
 		}
 	})
 }
+
+// WAF2 (1.9.0) gegen den echten Caddy: Erkennungsstufe, Ausnahme pro Parameter, Gruppen, Umgehung,
+// Endungen und Methoden.
+func TestWaf2Integration(t *testing.T) {
+	bin, dir := os.Getenv("CADDY_BIN"), os.Getenv("WAF_DIR")
+	if bin == "" || dir == "" {
+		t.Skip("CADDY_BIN und WAF_DIR fehlen")
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	defer upstream.Close()
+	uhost, uport, _ := net.SplitHostPort(strings.TrimPrefix(upstream.URL, "http://"))
+	port, _ := strconv.Atoi(uport)
+	proxy := func(id int64, domain string) Host {
+		return Host{ID: id, Kind: kindProxy, Domains: []string{domain}, Scheme: "http", UpstreamHost: uhost, UpstreamPort: port, Enabled: true}
+	}
+	hosts := []Host{proxy(1, "level.test"), proxy(2, "target.test"), proxy(3, "group.test"), proxy(4, "bypass.test"), proxy(5, "limits.test")}
+	level := defaultWafConfig(wafModeBlock)
+	level.DetectionParanoia = intp(3)
+	target := defaultWafConfig(wafModeBlock)
+	group := defaultWafConfig(wafModeBlock)
+	group.DisabledGroups = []string{"sqli"}
+	bypass := defaultWafConfig(wafModeBlock)
+	bypass.BypassCIDRs = []string{"127.0.0.1/32"}
+	limits := defaultWafConfig(wafModeBlock)
+	limits.Limits.AllowedMethods = []string{"GET", "HEAD", "POST", "OPTIONS", "PROPFIND"}
+	s := Settings{WafDir: dir, Waf: map[int64]WafConfig{1: level, 2: target, 3: group, 4: bypass, 5: limits}}
+
+	tmp := t.TempDir()
+	httpPort := freePort(t)
+	c := &wafCaddy{t: t, bin: bin, dir: tmp, admin: "127.0.0.1:" + strconv.Itoa(freePort(t)), base: "http://127.0.0.1:" + strconv.Itoa(httpPort),
+		logFile: filepath.Join(tmp, "waf.log")}
+	c.start(c.config(hosts, s, httpPort))
+	sqli := "1%27%20or%201=1--"
+	byHost := func(host string, min int) []WafEvent {
+		var out []WafEvent
+		for _, ev := range c.events(min) {
+			if ev.Host == host {
+				out = append(out, ev)
+			}
+		}
+		return out
+	}
+
+	t.Run("paranoia3_bei_blockstufe1", func(t *testing.T) {
+		// Acht Sonderzeichen: nur 942431 (Stufe 3) schlägt an, 942430 (Stufe 2) erst ab zwölf.
+		if code, _ := c.do("level.test", "GET", "/?a=%28%28%28%28%28%28%28%28", nil); code != 200 {
+			t.Fatalf("Stufe 3 blockt bei Blockstufe 1: %d", code)
+		}
+		evs := byHost("level.test", 1)
+		if len(evs) != 1 || evs[0].Action != wafActionDetected || evs[0].MinParanoia != 3 || evs[0].BlockParanoia != 1 || evs[0].DetectionScore == 0 || evs[0].Score != 0 {
+			t.Fatalf("Treffer: %+v", evs)
+		}
+		if r := evs[0].Rules[0]; r.ID != 942431 || r.Paranoia != 3 {
+			t.Errorf("Regel: %+v", evs[0].Rules)
+		}
+		// Ein Treffer der Blockstufe blockt weiter.
+		if code, _ := c.do("level.test", "GET", "/?id="+sqli, nil); code != 403 {
+			t.Errorf("Stufe 1: %d", code)
+		}
+	})
+
+	t.Run("ausnahme_pro_parameter", func(t *testing.T) {
+		if code, _ := c.do("target.test", "GET", "/?content="+sqli, nil); code != 403 {
+			t.Fatalf("ohne Ausnahme: %d", code)
+		}
+		// Die Stelle aus dem Protokoll, unverändert als Ausnahme.
+		var tgt string
+		for _, ev := range byHost("target.test", 1) {
+			for _, r := range ev.Rules {
+				if r.ID == 942100 {
+					tgt = r.Target
+				}
+			}
+		}
+		if tgt != "ARGS:content" || validTarget(tgt) != "" {
+			t.Fatalf("target aus dem Protokoll: %q", tgt)
+		}
+		target.Exclusions = []WafExclusion{{RuleID: 942100, Target: tgt}}
+		s.Waf[2] = target
+		c.load(c.config(hosts, s, httpPort))
+		if code, _ := c.do("target.test", "GET", "/?content="+sqli, nil); code != 200 {
+			t.Errorf("Ausnahme wirkt nicht: %d", code)
+		}
+		if code, _ := c.do("target.test", "GET", "/?anderes="+sqli, nil); code != 403 {
+			t.Errorf("Ausnahme wirkt auf andere Parameter: %d", code)
+		}
+	})
+
+	t.Run("gruppe_abgeschaltet", func(t *testing.T) {
+		if code, _ := c.do("group.test", "GET", "/?id="+sqli, nil); code != 200 {
+			t.Errorf("SQLi trotz abgeschalteter Gruppe: %d", code)
+		}
+		if code, _ := c.do("group.test", "GET", "/?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E", nil); code != 403 {
+			t.Errorf("XSS durch: %d", code)
+		}
+	})
+
+	t.Run("umgehung", func(t *testing.T) {
+		if code, _ := c.do("bypass.test", "GET", "/?id="+sqli, nil); code != 200 {
+			t.Errorf("Umgehung greift nicht: %d", code)
+		}
+		time.Sleep(300 * time.Millisecond)
+		if evs := byHost("bypass.test", 0); len(evs) != 0 {
+			t.Errorf("Umgangene Anfrage im Protokoll: %+v", evs)
+		}
+	})
+
+	t.Run("endung_und_methode", func(t *testing.T) {
+		if code, _ := c.do("limits.test", "GET", "/backup.bak", nil); code != 403 {
+			t.Errorf(".bak: %d", code)
+		}
+		if code, _ := c.do("limits.test", "DELETE", "/x", nil); code != 403 {
+			t.Errorf("DELETE: %d", code)
+		}
+		if code, _ := c.do("limits.test", "PROPFIND", "/x", nil); code != 200 {
+			t.Errorf("PROPFIND erlaubt: %d", code)
+		}
+		// Ohne eigene Methodenliste gilt der CRS-Standard: PROPFIND ist dort nicht erlaubt.
+		if code, _ := c.do("target.test", "PROPFIND", "/x", nil); code != 403 {
+			t.Errorf("PROPFIND ohne Freigabe: %d", code)
+		}
+	})
+}

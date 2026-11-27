@@ -45,7 +45,7 @@ jobs:
           sh deploy/waf/fetch-plugins.sh deploy/waf/plugins.tsv "$RUNNER_TEMP/waf"
           printf '{"caddy":"x","coraza":"x","crs":"x"}\n' > "$RUNNER_TEMP/waf/versions.json"
       - name: Integrationstest
-        run: CADDY_BIN="$RUNNER_TEMP/caddy" WAF_DIR="$RUNNER_TEMP/waf" go test -tags wafintegration -run WafIntegration -count=1 -v .
+        run: CADDY_BIN="$RUNNER_TEMP/caddy" WAF_DIR="$RUNNER_TEMP/waf" go test -tags wafintegration -run 'WafIntegration|Waf2Integration' -count=1 -v .
 
   image:
     needs: [test, waf]

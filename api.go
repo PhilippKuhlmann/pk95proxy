@@ -134,6 +134,11 @@ func (a *App) routes() http.Handler {
 	mux.Handle("DELETE /api/hosts/{id}/waf/exceptions/{exid}", a.auth(a.handleDeleteWafExclusion))
 	mux.Handle("GET /api/waf/status", a.auth(a.handleWafStatus))
 	mux.Handle("GET /api/waf/profiles", a.auth(a.handleWafProfiles))
+	mux.Handle("GET /api/waf/groups", a.auth(a.handleWafGroups))
+	mux.Handle("GET /api/waf/settings", a.auth(a.handleGetWafSettings))
+	mux.Handle("PUT /api/waf/settings", a.auth(a.handlePutWafSettings))
+	mux.Handle("POST /api/waf/settings/exceptions", a.auth(a.handleAddCentralException))
+	mux.Handle("DELETE /api/waf/settings/exceptions/{exid}", a.auth(a.handleDeleteCentralException))
 	mux.Handle("GET /api/waf/events", a.auth(a.handleWafEvents))
 	mux.Handle("GET /api/waf/stats", a.auth(a.handleWafStats))
 	mux.Handle("GET /api/status", a.auth(a.handleStatus))
@@ -514,9 +519,11 @@ func (a *App) saveHost(ctx context.Context, id int64, in HostInput) (Host, error
 		if err != nil {
 			return err
 		}
-		// Neue Reverse Proxys starten im Lernmodus; HostInput kennt dafür kein Feld.
+		// Neue Reverse Proxys starten mit new_host_mode und den zentralen Einstellungen; HostInput kennt dafür kein Feld.
 		if id == 0 && in.Kind == kindProxy && a.wafAvailable() {
-			if err := a.db.saveWafSettings(tx, newID, defaultWafConfig(wafModeDetect), time.Now()); err != nil {
+			c := defaultWafConfig(a.db.loadWafSettings(tx).NewHostMode)
+			c.Inherit = true
+			if err := a.db.saveWafSettings(tx, newID, c, time.Now()); err != nil {
 				return err
 			}
 		}

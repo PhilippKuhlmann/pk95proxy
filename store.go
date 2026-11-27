@@ -215,6 +215,25 @@ func migrate(db *sql.DB) error {
 			INSERT OR REPLACE INTO settings(key,value) VALUES('bytes_in_since', CAST(strftime('%s','now') AS INTEGER)*1000);`},
 		// Vorhandene Zeilen kennen keine Seitenaufrufe; bis zu ihrem Ende schätzt /api/hosts/daily.
 		// Neue Zeilen folgen im Log nach der jüngsten, darum gilt die Erfassung ab dort.
+		// WAF2 (1.9.0). Ältere Hosts: Erkennungsstufe 0 heißt gleich der Blockstufe.
+		{"waf_hosts", "detection_paranoia", `ALTER TABLE waf_hosts ADD COLUMN detection_paranoia INTEGER NOT NULL DEFAULT 0;`},
+		{"waf_hosts", "disabled_groups", `ALTER TABLE waf_hosts ADD COLUMN disabled_groups TEXT NOT NULL DEFAULT '[]';`},
+		{"waf_hosts", "bypass_cidrs", `ALTER TABLE waf_hosts ADD COLUMN bypass_cidrs TEXT NOT NULL DEFAULT '[]';`},
+		{"waf_hosts", "limits", `ALTER TABLE waf_hosts ADD COLUMN limits TEXT NOT NULL DEFAULT '{}';`},
+		{"waf_events", "detection_score", `ALTER TABLE waf_events ADD COLUMN detection_score INTEGER NOT NULL DEFAULT 0;`},
+		{"waf_events", "min_paranoia", `ALTER TABLE waf_events ADD COLUMN min_paranoia INTEGER NOT NULL DEFAULT 0;`},
+		{"waf_events", "block_paranoia", `ALTER TABLE waf_events ADD COLUMN block_paranoia INTEGER NOT NULL DEFAULT 0;`},
+		// Der eindeutige Schlüssel der Ausnahmen bekommt target dazu; SQLite ändert ihn nur über eine neue Tabelle.
+		{"waf_exclusions", "target", `CREATE TABLE waf_exclusions_v2(id INTEGER PRIMARY KEY, host_id INTEGER NOT NULL, rule_id INTEGER NOT NULL,
+			path_prefix TEXT NOT NULL, comment TEXT NOT NULL, created_at INTEGER NOT NULL, target TEXT NOT NULL DEFAULT '',
+			UNIQUE(host_id, rule_id, path_prefix, target));
+			INSERT INTO waf_exclusions_v2(id, host_id, rule_id, path_prefix, comment, created_at) SELECT id, host_id, rule_id, path_prefix, comment, created_at FROM waf_exclusions;
+			DROP TABLE waf_exclusions;
+			ALTER TABLE waf_exclusions_v2 RENAME TO waf_exclusions;`},
+		// WAF2.1: Hosts mit Standardwerten übernehmen die zentralen Einstellungen, eigene Werte bleiben eigen.
+		{"waf_hosts", "inherit", `ALTER TABLE waf_hosts ADD COLUMN inherit INTEGER NOT NULL DEFAULT 0;
+			UPDATE waf_hosts SET inherit=1 WHERE paranoia=1 AND detection_paranoia IN (0,1) AND anomaly_threshold=5 AND body_limit_kb=1024
+				AND disabled_groups='[]' AND limits IN ('{}', '` + emptyLimitsJSON + `');`},
 		{"requests", "is_page", `ALTER TABLE requests ADD COLUMN is_page INTEGER NOT NULL DEFAULT 0;
 			INSERT OR REPLACE INTO settings(key,value) SELECT 'page_tracking_since', MAX(ts)+1 FROM requests HAVING COUNT(*) > 0;`},
 	} {
@@ -271,6 +290,8 @@ type Host struct {
 	UpdatedAt          int64    `json:"updated_at"`
 	// Nur lesend, für ein Badge: Die Einstellungen stehen unter /api/hosts/{id}/waf.
 	WafMode string `json:"waf_mode"`
+	// Nur lesend (WAF2.1): Der Host übernimmt die zentralen Einstellungen.
+	WafInherit bool `json:"waf_inherit"`
 }
 
 // HostInput ist die vom Client gesendete Form eines Hosts.
@@ -642,10 +663,12 @@ type Settings struct {
 	// GeoCountries ist die Liste des aktiven Modus, gesperrt oder freigegeben.
 	GeoCountries []string `json:"-"`
 	// WAF je Host, wie Caddy sie bekommt (nur aktive Reverse Proxys mit Modus detect oder block).
-	Waf        map[int64]WafConfig `json:"-"`
-	WafDir     string              `json:"-"`
-	WafLog     string              `json:"-"`
-	HideServer bool                `json:"-"`
+	Waf    map[int64]WafConfig `json:"-"`
+	WafDir string              `json:"-"`
+	WafLog string              `json:"-"`
+	// Globale Umgehung der WAF (WAF2), mit use_internal_networks samt den Netzen von „Intern“.
+	WafBypass  []string `json:"-"`
+	HideServer bool     `json:"-"`
 	// Nur für die Caddy-Konfiguration, siehe caddySettings.
 	StatusRoot string     `json:"-"`
 	CertFiles  []certFile `json:"-"`

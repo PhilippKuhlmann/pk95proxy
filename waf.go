@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -41,6 +42,7 @@ const (
 
 	// Eigene Regel-IDs im Bereich für lokale Regeln (bis 99 999), weit weg von den CRS-IDs.
 	wafSetupRuleID      = 98000
+	wafCentralRuleID0   = 97001
 	wafExclusionRuleID0 = 98001
 	wafSummaryRuleID    = 98999
 )
@@ -69,23 +71,89 @@ type WafExclusion struct {
 	RuleID     int    `json:"rule_id"`
 	PathPrefix string `json:"path_prefix"`
 	Comment    string `json:"note"`
-	CreatedAt  int64  `json:"created_at"`
+	// Nur diese Stelle, genau wie rules[].target im Protokoll (WAF2); leer heißt die ganze Regel.
+	Target    string `json:"target"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+// WafTuning: die Einstellungen, die ein Host von der zentralen Konfiguration erben kann (WAF2.1).
+// Im Host-Objekt und in central stehen sie flach mit denselben Namen.
+type WafTuning struct {
+	Paranoia          int       `json:"paranoia"`
+	DetectionParanoia *int      `json:"detection_paranoia"`
+	AnomalyThreshold  int       `json:"anomaly_threshold"`
+	BodyLimitKB       int       `json:"body_limit_kb"`
+	DisabledGroups    []string  `json:"disabled_groups"`
+	Limits            WafLimits `json:"limits"`
 }
 
 // WafConfig ist die Ressource /api/hosts/{id}/waf.
 type WafConfig struct {
-	Mode             string         `json:"mode"`
-	Paranoia         int            `json:"paranoia"`
-	AnomalyThreshold int            `json:"anomaly_threshold"`
-	BodyLimitKB      int            `json:"body_limit_kb"`
-	Profiles         []string       `json:"profiles"`
-	Exclusions       []WafExclusion `json:"exceptions"`
+	Mode string `json:"mode"`
+	WafTuning
+	Profiles    []string       `json:"profiles"`
+	Exclusions  []WafExclusion `json:"exceptions"`
+	BypassCIDRs []string       `json:"bypass_cidrs"`
+	// WAF2.1: true übernimmt die WafTuning-Werte der zentralen Konfiguration; die eigenen bleiben gespeichert.
+	Inherit bool `json:"inherit"`
+	// Nur für die Direktiven: zentrale Ausnahmen, die vor den eigenen stehen.
+	CentralExclusions []WafExclusion `json:"-"`
 	// Nur lesend: Grund, warum die WAF dieses Hosts nicht geladen werden konnte.
 	Error string `json:"error"`
 }
 
+// defaultWafTuning ist der CRS-Standard.
+func defaultWafTuning() WafTuning {
+	return WafTuning{Paranoia: 1, DetectionParanoia: intp(1), AnomalyThreshold: 5, BodyLimitKB: 1024, DisabledGroups: []string{}}
+}
+
 func defaultWafConfig(mode string) WafConfig {
-	return WafConfig{Mode: mode, Paranoia: 1, AnomalyThreshold: 5, BodyLimitKB: 1024, Profiles: []string{}, Exclusions: []WafExclusion{}}
+	return WafConfig{Mode: mode, WafTuning: defaultWafTuning(), Profiles: []string{}, Exclusions: []WafExclusion{}, BypassCIDRs: []string{}}
+}
+
+func intp(n int) *int { return &n }
+
+// detectionLevel: die Erkennungsstufe, mindestens die Blockstufe.
+func (t WafTuning) detectionLevel() int {
+	if t.DetectionParanoia == nil || *t.DetectionParanoia < t.Paranoia {
+		return t.Paranoia
+	}
+	return *t.DetectionParanoia
+}
+
+// normalized: Erkennungsstufe als Zahl, leere Listen statt null.
+func (t WafTuning) normalized() WafTuning {
+	t.DetectionParanoia = intp(t.detectionLevel())
+	t.DisabledGroups = nonNil(t.DisabledGroups)
+	return t
+}
+
+// isDefault: entspricht dem CRS-Standard (für die Migration auf inherit).
+func (t WafTuning) isDefault() bool {
+	return t.Paranoia == 1 && t.detectionLevel() == 1 && t.AnomalyThreshold == 5 && t.BodyLimitKB == 1024 &&
+		len(t.DisabledGroups) == 0 && limitsEmpty(t.Limits)
+}
+
+func limitsEmpty(l WafLimits) bool {
+	return l.AllowedMethods == nil && l.AllowedContentTypes == nil && l.RestrictedExtensions == nil && l.MaxArgs == nil && l.ArgNameLength == nil &&
+		l.ArgLength == nil && l.TotalArgLength == nil && l.MaxFileSizeKB == nil && l.CombinedFileSizesKB == nil
+}
+
+// effectiveWaf: was für den Host tatsächlich gilt.
+func effectiveWaf(c WafConfig, central WafTuning, centralEx []WafExclusion) WafConfig {
+	if c.Inherit {
+		c.WafTuning = central
+	}
+	c.CentralExclusions = centralEx
+	return c
+}
+
+// wafHostResponse ist GET /api/hosts/{id}/waf: die Ressource plus wirksame Werte, Standardwerte und Vorschläge.
+type wafHostResponse struct {
+	WafConfig
+	Effective WafTuning       `json:"effective"`
+	Defaults  WafLimits       `json:"defaults"`
+	Suggested WafNumberLimits `json:"suggested"`
 }
 
 // --- Feldfehler (422) ----------------------------------------------------
@@ -151,6 +219,9 @@ func validateExclusion(e WafExclusion, prefix string, f fieldErrors) {
 	if len([]rune(e.Comment)) > wafMaxComment {
 		f[prefix+"note"] = fmt.Sprintf("Höchstens %d Zeichen", wafMaxComment)
 	}
+	if msg := validTarget(e.Target); msg != "" {
+		f[prefix+"target"] = msg
+	}
 }
 
 // validate prüft alle Felder und normalisiert die Profile (sortiert, ohne Doppelte).
@@ -166,15 +237,8 @@ func (c *WafConfig) validate(available map[string]bool, wafAvailable, isProxy bo
 	default:
 		f["mode"] = "off, detect oder block"
 	}
-	if c.Paranoia < 1 || c.Paranoia > 2 {
-		f["paranoia"] = "1 oder 2"
-	}
-	if c.AnomalyThreshold < 2 || c.AnomalyThreshold > 100 {
-		f["anomaly_threshold"] = "Zwischen 2 und 100"
-	}
-	if c.BodyLimitKB < 0 || c.BodyLimitKB > wafMaxBodyLimitKB {
-		f["body_limit_kb"] = fmt.Sprintf("Zwischen 0 und %d", wafMaxBodyLimitKB)
-	}
+	c.WafTuning.validate("", f)
+	c.BypassCIDRs = normalizeBypassCIDRs(c.BypassCIDRs, "bypass_cidrs", f)
 	seen := map[string]bool{}
 	profiles := []string{}
 	for i, p := range c.Profiles {
@@ -192,23 +256,72 @@ func (c *WafConfig) validate(available map[string]bool, wafAvailable, isProxy bo
 	if c.Exclusions == nil {
 		c.Exclusions = []WafExclusion{}
 	}
-	if len(c.Exclusions) > wafMaxExclusions {
+	validateExclusionList(c.Exclusions, f)
+	if len(f) > 0 {
+		return f
+	}
+	return nil
+}
+
+// validateExclusionList prüft eine Liste von Ausnahmen (Host oder zentral) unter exceptions.N.
+func validateExclusionList(list []WafExclusion, f fieldErrors) {
+	if len(list) > wafMaxExclusions {
 		f["exceptions"] = fmt.Sprintf("Höchstens %d Ausnahmen", wafMaxExclusions)
 	}
 	dup := map[string]bool{}
-	for i, e := range c.Exclusions {
+	for i, e := range list {
 		prefix := "exceptions." + strconv.Itoa(i) + "."
 		validateExclusion(e, prefix, f)
-		key := strconv.Itoa(e.RuleID) + " " + e.PathPrefix
+		key := wafExclusionKey(e)
 		if dup[key] {
 			f[prefix+"rule_id"] = "Diese Ausnahme steht schon in der Liste"
 		}
 		dup[key] = true
 	}
-	if len(f) > 0 {
-		return f
+}
+
+// validate prüft die erbbaren Werte unter prefix ("" beim Host, "central." zentral) und ordnet
+// die Gruppen wie in /api/waf/groups.
+func (t *WafTuning) validate(prefix string, f fieldErrors) {
+	if t.Paranoia < 1 || t.Paranoia > 4 {
+		f[prefix+"paranoia"] = "1 bis 4"
+	} else if t.DetectionParanoia != nil && (*t.DetectionParanoia < t.Paranoia || *t.DetectionParanoia > 4) {
+		f[prefix+"detection_paranoia"] = fmt.Sprintf("Zwischen der Blockstufe (%d) und 4", t.Paranoia)
 	}
-	return nil
+	groups := []string{}
+	disabled := map[string]bool{}
+	for i, id := range t.DisabledGroups {
+		if _, ok := wafGroupByID(id); !ok {
+			f[prefix+"disabled_groups."+strconv.Itoa(i)] = "Unbekannte Gruppe"
+			continue
+		}
+		disabled[id] = true
+	}
+	for _, g := range wafGroups {
+		if disabled[g.ID] {
+			groups = append(groups, g.ID)
+		}
+	}
+	t.DisabledGroups = groups
+	validateLimits(t.Limits, prefix+"limits.", f)
+	if t.AnomalyThreshold < 2 || t.AnomalyThreshold > 100 {
+		f[prefix+"anomaly_threshold"] = "Zwischen 2 und 100"
+	}
+	if t.BodyLimitKB < 0 || t.BodyLimitKB > wafMaxBodyLimitKB {
+		f[prefix+"body_limit_kb"] = fmt.Sprintf("Zwischen 0 und %d", wafMaxBodyLimitKB)
+	}
+}
+
+// applyDetectionNull setzt detection_paranoia nach den Regeln des Teil-Updates: null heißt gleich der
+// Blockstufe; fehlt das Feld und läge es unter der Blockstufe, wird es angehoben.
+func (t *WafTuning) applyDetectionNull(keys map[string]json.RawMessage) {
+	if v, sent := keys["detection_paranoia"]; !sent {
+		if t.DetectionParanoia != nil && *t.DetectionParanoia < t.Paranoia {
+			t.DetectionParanoia = intp(t.Paranoia)
+		}
+	} else if string(v) == "null" {
+		t.DetectionParanoia = intp(t.Paranoia)
+	}
 }
 
 // --- Direktiven ----------------------------------------------------------
@@ -237,38 +350,65 @@ func wafDirectives(c WafConfig, dir string) string {
 		line("SecRequestBodyLimitAction ProcessPartial")
 	}
 	line("Include @crs-setup.conf.example")
-	line(fmt.Sprintf(`SecAction "id:%d,phase:1,pass,t:none,nolog,setvar:tx.blocking_paranoia_level=%d,setvar:tx.detection_paranoia_level=%d,setvar:tx.inbound_anomaly_score_threshold=%d"`,
-		wafSetupRuleID, c.Paranoia, c.Paranoia, c.AnomalyThreshold))
+	// Einstellungen vor dem CRS: 901 setzt nur, was hier noch fehlt.
+	setup := []string{"id:" + strconv.Itoa(wafSetupRuleID), "phase:1", "pass", "t:none", "nolog",
+		"setvar:tx.blocking_paranoia_level=" + strconv.Itoa(c.Paranoia),
+		"setvar:tx.detection_paranoia_level=" + strconv.Itoa(c.detectionLevel()),
+		"setvar:tx.inbound_anomaly_score_threshold=" + strconv.Itoa(c.AnomalyThreshold)}
+	line(`SecAction "` + strings.Join(append(setup, limitSetvars(c.Limits)...), ",") + `"`)
 	for _, p := range c.Profiles {
 		line("Include " + wafPluginFile(dir, p, "config"))
 		if fileExists(wafPluginFile(dir, p, "before")) {
 			line("Include " + wafPluginFile(dir, p, "before"))
 		}
 	}
-	// Ausnahmen mit Pfad laufen vor dem CRS und nehmen die Regel nur für diese Anfrage heraus.
-	n := 0
-	for _, e := range c.Exclusions {
-		if e.PathPrefix == "" {
-			continue
+	// Abgeschaltete Gruppen: alle Regeln mit den Tags der Gruppe heraus, vor dem CRS.
+	for i, id := range c.DisabledGroups {
+		g, _ := wafGroupByID(id)
+		actions := []string{"id:" + strconv.Itoa(wafGroupRuleID0+i), "phase:1", "pass", "t:none", "nolog"}
+		for _, tag := range g.tags {
+			actions = append(actions, "ctl:ruleRemoveByTag="+tag)
 		}
-		line(fmt.Sprintf(`SecRule REQUEST_FILENAME "@beginsWith %s" "id:%d,phase:1,pass,t:none,nolog,ctl:ruleRemoveById=%d"`,
-			e.PathPrefix, wafExclusionRuleID0+n, e.RuleID))
-		n++
+		line(`SecAction "` + strings.Join(actions, ",") + `"`)
 	}
+	// Ausnahmen mit Pfad oder Stelle laufen vor dem CRS und gelten nur für diese Anfrage; die zentralen
+	// (eigene Regel-IDs) vor denen des Hosts.
+	scoped := func(list []WafExclusion, firstID int) {
+		n := 0
+		for _, e := range list {
+			if e.PathPrefix == "" && e.Target == "" {
+				continue
+			}
+			ctl := "ctl:ruleRemoveById=" + strconv.Itoa(e.RuleID)
+			if e.Target != "" {
+				ctl = "ctl:ruleRemoveTargetById=" + strconv.Itoa(e.RuleID) + ";" + e.Target
+			}
+			id := strconv.Itoa(firstID + n)
+			if e.PathPrefix != "" {
+				line(`SecRule REQUEST_FILENAME "@beginsWith ` + e.PathPrefix + `" "id:` + id + `,phase:1,pass,t:none,nolog,` + ctl + `"`)
+			} else {
+				line(`SecAction "id:` + id + `,phase:1,pass,t:none,nolog,` + ctl + `"`)
+			}
+			n++
+		}
+	}
+	scoped(c.CentralExclusions, wafCentralRuleID0)
+	scoped(c.Exclusions, wafExclusionRuleID0)
 	line("Include @owasp_crs/*.conf")
 	for _, p := range c.Profiles {
 		if fileExists(wafPluginFile(dir, p, "after")) {
 			line("Include " + wafPluginFile(dir, p, "after"))
 		}
 	}
-	for _, e := range c.Exclusions {
-		if e.PathPrefix == "" {
+	for _, e := range append(append([]WafExclusion{}, c.CentralExclusions...), c.Exclusions...) {
+		if e.PathPrefix == "" && e.Target == "" {
 			line("SecRuleRemoveById " + strconv.Itoa(e.RuleID))
 		}
 	}
-	// Eine Zeile pro Anfrage mit Treffern: Anomalie-Gesamtwert, Schwelle, Host-Header und Methode.
-	// Phase 5 läuft auch nach einem Block; das Panel bündelt damit die einzelnen Treffer.
-	line(fmt.Sprintf(`SecRule TX:BLOCKING_INBOUND_ANOMALY_SCORE "@gt 0" "id:%d,phase:5,pass,t:none,log,noauditlog,severity:'NOTICE',msg:'PK95 summary',logdata:'pk95|%%{tx.blocking_inbound_anomaly_score}|%%{tx.inbound_anomaly_score_threshold}|%%{SERVER_NAME}|%%{REQUEST_METHOD}'"`,
+	// Eine Zeile pro Anfrage mit Treffern: Block- und Erkennungswert, Schwelle, Blockstufe, Host-Header
+	// und Methode. Phase 5 läuft auch nach einem Block; das Panel bündelt damit die einzelnen Treffer.
+	// Der Erkennungswert umfasst auch Regeln oberhalb der Blockstufe.
+	line(fmt.Sprintf(`SecRule TX:DETECTION_INBOUND_ANOMALY_SCORE "@gt 0" "id:%d,phase:5,pass,t:none,log,noauditlog,severity:'NOTICE',msg:'PK95 summary',logdata:'pk95v2|%%{tx.blocking_inbound_anomaly_score}|%%{tx.inbound_anomaly_score_threshold}|%%{tx.detection_inbound_anomaly_score}|%%{tx.blocking_paranoia_level}|%%{SERVER_NAME}|%%{REQUEST_METHOD}'"`,
 		wafSummaryRuleID))
 	return b.String()
 }
@@ -367,7 +507,12 @@ CREATE TABLE IF NOT EXISTS waf_hosts(
 	anomaly_threshold INTEGER NOT NULL,
 	body_limit_kb INTEGER NOT NULL,
 	profiles TEXT NOT NULL,
-	updated_at INTEGER NOT NULL
+	updated_at INTEGER NOT NULL,
+	detection_paranoia INTEGER NOT NULL DEFAULT 0,
+	disabled_groups TEXT NOT NULL DEFAULT '[]',
+	bypass_cidrs TEXT NOT NULL DEFAULT '[]',
+	limits TEXT NOT NULL DEFAULT '{}',
+	inherit INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS waf_exclusions(
 	id INTEGER PRIMARY KEY,
@@ -376,7 +521,8 @@ CREATE TABLE IF NOT EXISTS waf_exclusions(
 	path_prefix TEXT NOT NULL,
 	comment TEXT NOT NULL,
 	created_at INTEGER NOT NULL,
-	UNIQUE(host_id, rule_id, path_prefix)
+	target TEXT NOT NULL DEFAULT '',
+	UNIQUE(host_id, rule_id, path_prefix, target)
 );
 CREATE TABLE IF NOT EXISTS waf_events(
 	id INTEGER PRIMARY KEY,
@@ -390,7 +536,10 @@ CREATE TABLE IF NOT EXISTS waf_events(
 	score INTEGER NOT NULL,
 	action TEXT NOT NULL,
 	rules TEXT NOT NULL,
-	rule_ids TEXT NOT NULL
+	rule_ids TEXT NOT NULL,
+	detection_score INTEGER NOT NULL DEFAULT 0,
+	min_paranoia INTEGER NOT NULL DEFAULT 0,
+	block_paranoia INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_waf_events_ts ON waf_events(ts);
 CREATE INDEX IF NOT EXISTS idx_waf_events_host_ts ON waf_events(host_id, ts);
@@ -400,29 +549,41 @@ CREATE INDEX IF NOT EXISTS idx_waf_events_host_ts ON waf_events(host_id, ts);
 // stehen auf off (Bestand vor der WAF).
 func (d *DB) loadWafConfigs(q querier) (map[int64]WafConfig, error) {
 	out := map[int64]WafConfig{}
-	rows, err := q.Query(`SELECT host_id, mode, paranoia, anomaly_threshold, body_limit_kb, profiles FROM waf_hosts`)
+	rows, err := q.Query(`SELECT host_id, mode, paranoia, anomaly_threshold, body_limit_kb, profiles, detection_paranoia, disabled_groups, bypass_cidrs, limits, inherit FROM waf_hosts`)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		c := defaultWafConfig(wafModeOff)
 		var id int64
-		var profiles string
-		if err := rows.Scan(&id, &c.Mode, &c.Paranoia, &c.AnomalyThreshold, &c.BodyLimitKB, &profiles); err != nil {
+		var detection int
+		var profiles, groups, bypass, limits string
+		if err := rows.Scan(&id, &c.Mode, &c.Paranoia, &c.AnomalyThreshold, &c.BodyLimitKB, &profiles, &detection, &groups, &bypass, &limits, &c.Inherit); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(profiles), &c.Profiles)
+		_ = json.Unmarshal([]byte(groups), &c.DisabledGroups)
+		_ = json.Unmarshal([]byte(bypass), &c.BypassCIDRs)
+		_ = json.Unmarshal([]byte(limits), &c.Limits)
 		if c.Profiles == nil {
 			c.Profiles = []string{}
 		}
+		if c.DisabledGroups == nil {
+			c.DisabledGroups = []string{}
+		}
+		if c.BypassCIDRs == nil {
+			c.BypassCIDRs = []string{}
+		}
+		// 0: gespeichert vor 1.9.0, gleich der Blockstufe.
+		c.DetectionParanoia = intp(max(detection, c.Paranoia))
 		out[id] = c
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	rows, err = q.Query(`SELECT id, host_id, rule_id, path_prefix, comment, created_at FROM waf_exclusions ORDER BY id`)
+	rows, err = q.Query(`SELECT id, host_id, rule_id, path_prefix, comment, target, created_at FROM waf_exclusions ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -430,12 +591,17 @@ func (d *DB) loadWafConfigs(q querier) (map[int64]WafConfig, error) {
 	for rows.Next() {
 		var e WafExclusion
 		var hostID int64
-		if err := rows.Scan(&e.ID, &hostID, &e.RuleID, &e.PathPrefix, &e.Comment, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ID, &hostID, &e.RuleID, &e.PathPrefix, &e.Comment, &e.Target, &e.CreatedAt); err != nil {
 			return nil, err
+		}
+		// Host 0 sind die zentralen Ausnahmen (loadCentralExceptions).
+		if hostID == 0 {
+			continue
 		}
 		c, ok := out[hostID]
 		if !ok {
 			c = defaultWafConfig(wafModeOff)
+			c.Inherit = true
 		}
 		c.Exclusions = append(c.Exclusions, e)
 		out[hostID] = c
@@ -451,15 +617,24 @@ func (d *DB) getWafConfig(q querier, hostID int64) (WafConfig, error) {
 	if c, ok := all[hostID]; ok {
 		return c, nil
 	}
-	return defaultWafConfig(wafModeOff), nil
+	// Ohne gespeicherte Einstellung: aus, und es gilt die zentrale Konfiguration.
+	c := defaultWafConfig(wafModeOff)
+	c.Inherit = true
+	return c, nil
 }
 
 func (d *DB) saveWafSettings(tx *sql.Tx, hostID int64, c WafConfig, now time.Time) error {
 	profiles, _ := json.Marshal(c.Profiles)
-	_, err := tx.Exec(`INSERT INTO waf_hosts(host_id, mode, paranoia, anomaly_threshold, body_limit_kb, profiles, updated_at) VALUES(?,?,?,?,?,?,?)
+	groups, _ := json.Marshal(nonNil(c.DisabledGroups))
+	bypass, _ := json.Marshal(nonNil(c.BypassCIDRs))
+	limits, _ := json.Marshal(c.Limits)
+	_, err := tx.Exec(`INSERT INTO waf_hosts(host_id, mode, paranoia, anomaly_threshold, body_limit_kb, profiles, updated_at, detection_paranoia, disabled_groups, bypass_cidrs, limits, inherit)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(host_id) DO UPDATE SET mode=excluded.mode, paranoia=excluded.paranoia, anomaly_threshold=excluded.anomaly_threshold,
-		body_limit_kb=excluded.body_limit_kb, profiles=excluded.profiles, updated_at=excluded.updated_at`,
-		hostID, c.Mode, c.Paranoia, c.AnomalyThreshold, c.BodyLimitKB, string(profiles), now.UnixMilli())
+		body_limit_kb=excluded.body_limit_kb, profiles=excluded.profiles, updated_at=excluded.updated_at, detection_paranoia=excluded.detection_paranoia,
+		disabled_groups=excluded.disabled_groups, bypass_cidrs=excluded.bypass_cidrs, limits=excluded.limits, inherit=excluded.inherit`,
+		hostID, c.Mode, c.Paranoia, c.AnomalyThreshold, c.BodyLimitKB, string(profiles), now.UnixMilli(), c.detectionLevel(),
+		string(groups), string(bypass), string(limits), c.Inherit)
 	return err
 }
 
@@ -468,18 +643,18 @@ func (d *DB) saveWafSettings(tx *sql.Tx, hostID int64, c WafConfig, now time.Tim
 func (d *DB) replaceWafExclusions(tx *sql.Tx, hostID int64, list []WafExclusion, now time.Time) error {
 	cur := map[int64]WafExclusion{}
 	byKey := map[string]WafExclusion{}
-	rows, err := tx.Query(`SELECT id, rule_id, path_prefix, comment, created_at FROM waf_exclusions WHERE host_id=?`, hostID)
+	rows, err := tx.Query(`SELECT id, rule_id, path_prefix, comment, target, created_at FROM waf_exclusions WHERE host_id=?`, hostID)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var e WafExclusion
-		if err := rows.Scan(&e.ID, &e.RuleID, &e.PathPrefix, &e.Comment, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ID, &e.RuleID, &e.PathPrefix, &e.Comment, &e.Target, &e.CreatedAt); err != nil {
 			rows.Close()
 			return err
 		}
 		cur[e.ID] = e
-		byKey[strconv.Itoa(e.RuleID)+" "+e.PathPrefix] = e
+		byKey[wafExclusionKey(e)] = e
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -492,7 +667,7 @@ func (d *DB) replaceWafExclusions(tx *sql.Tx, hostID int64, list []WafExclusion,
 	for _, e := range list {
 		prev, ok := cur[e.ID]
 		if !ok || used[prev.ID] {
-			prev, ok = byKey[strconv.Itoa(e.RuleID)+" "+e.PathPrefix]
+			prev, ok = byKey[wafExclusionKey(e)]
 		}
 		created := now.UnixMilli()
 		var id any
@@ -500,8 +675,8 @@ func (d *DB) replaceWafExclusions(tx *sql.Tx, hostID int64, list []WafExclusion,
 			id, created = prev.ID, prev.CreatedAt
 			used[prev.ID] = true
 		}
-		if _, err := tx.Exec(`INSERT INTO waf_exclusions(id, host_id, rule_id, path_prefix, comment, created_at) VALUES(?,?,?,?,?,?)`,
-			id, hostID, e.RuleID, e.PathPrefix, e.Comment, created); err != nil {
+		if _, err := tx.Exec(`INSERT INTO waf_exclusions(id, host_id, rule_id, path_prefix, comment, target, created_at) VALUES(?,?,?,?,?,?,?)`,
+			id, hostID, e.RuleID, e.PathPrefix, e.Comment, e.Target, created); err != nil {
 			return err
 		}
 	}
@@ -682,8 +857,9 @@ func (a *App) wafHostFromPath(r *http.Request, q querier) (Host, error) {
 	return a.db.GetHost(q, id)
 }
 
-// wafView ist die Antwort von GET /api/hosts/{id}/waf.
-func (a *App) wafView(h Host, c WafConfig) WafConfig {
+// wafView ist die Antwort von GET /api/hosts/{id}/waf. Die Felder von WAF2 stehen immer da, auch mit
+// Standardwerten: Daran erkennt Core einen Proxy ab 1.9.0.
+func (a *App) wafView(h Host, c WafConfig) wafHostResponse {
 	if h.Kind != kindProxy {
 		c.Mode = wafModeOff
 	}
@@ -691,7 +867,20 @@ func (a *App) wafView(h Host, c WafConfig) WafConfig {
 	if e, ok := a.wafHostErrors()[h.ID]; ok {
 		c.Error = e.msg
 	}
-	return c
+	c.WafTuning = c.WafTuning.normalized()
+	c.BypassCIDRs = nonNil(c.BypassCIDRs)
+	eff := c.WafTuning
+	if c.Inherit {
+		eff = a.db.loadWafSettings(a.db.sql).Central.normalized()
+	}
+	return wafHostResponse{WafConfig: c, Effective: eff, Defaults: wafLimitDefaults(), Suggested: wafLimitSuggested()}
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }
 
 func (a *App) handleGetHostWaf(w http.ResponseWriter, r *http.Request, _ string) {
@@ -726,15 +915,20 @@ func (a *App) handlePutHostWaf(w http.ResponseWriter, r *http.Request, _ string)
 		return
 	}
 	// Teil-Update: Was fehlt, bleibt. exceptions im PUT ersetzt die Liste, fehlt es, bleibt sie.
+	// In limits gilt dasselbe je Feld; null heißt dort CRS-Standard.
 	in, err := a.db.getWafConfig(a.db.sql, h.ID)
 	if err != nil {
 		writeWafErr(w, err)
 		return
 	}
-	if !readLenientJSON(w, r, &in) {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	var keys map[string]json.RawMessage
+	if err != nil || json.Unmarshal(raw, &in) != nil || json.Unmarshal(raw, &keys) != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "Ungültige Anfrage", "fields": map[string]string{}})
 		return
 	}
 	in.Error = ""
+	in.WafTuning.applyDetectionNull(keys)
 	if h.Kind != kindProxy {
 		writeWafErr(w, fieldErrors{"mode": "Die WAF gibt es nur für Reverse Proxys"})
 		return
@@ -791,23 +985,30 @@ func (a *App) handleAddWafExclusion(w http.ResponseWriter, r *http.Request, _ st
 		writeWafErr(w, err)
 		return
 	}
+	a.addWafExclusion(w, r, h.ID)
+}
+
+// addWafExclusion legt eine Ausnahme für hostID an (0: zentral) und meldet, ob sie neu ist.
+func (a *App) addWafExclusion(w http.ResponseWriter, r *http.Request, hostID int64) bool {
+	h := Host{ID: hostID}
+	var err error
 	var in WafExclusion
 	if !readLenientJSON(w, r, &in) {
-		return
+		return false
 	}
 	f := fieldErrors{}
 	validateExclusion(in, "", f)
 	if len(f) > 0 {
 		writeWafErr(w, f)
-		return
+		return false
 	}
 	in.ID, in.CreatedAt = 0, time.Now().UnixMilli()
 	var conflict, full bool
 	var existing int64
 	err = a.applyChange(r.Context(), func(tx *sql.Tx) error {
 		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(MAX(CASE WHEN rule_id=? AND path_prefix=? THEN id END),0) FROM waf_exclusions WHERE host_id=?`,
-			in.RuleID, in.PathPrefix, h.ID).Scan(&n, &existing); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(MAX(CASE WHEN rule_id=? AND path_prefix=? AND target=? THEN id END),0) FROM waf_exclusions WHERE host_id=?`,
+			in.RuleID, in.PathPrefix, in.Target, h.ID).Scan(&n, &existing); err != nil {
 			return err
 		}
 		if conflict = existing > 0; conflict {
@@ -816,8 +1017,8 @@ func (a *App) handleAddWafExclusion(w http.ResponseWriter, r *http.Request, _ st
 		if full = n >= wafMaxExclusions; full {
 			return errWafSkip
 		}
-		res, err := tx.Exec(`INSERT INTO waf_exclusions(host_id, rule_id, path_prefix, comment, created_at) VALUES(?,?,?,?,?)`,
-			h.ID, in.RuleID, in.PathPrefix, in.Comment, in.CreatedAt)
+		res, err := tx.Exec(`INSERT INTO waf_exclusions(host_id, rule_id, path_prefix, comment, target, created_at) VALUES(?,?,?,?,?,?)`,
+			h.ID, in.RuleID, in.PathPrefix, in.Comment, in.Target, in.CreatedAt)
 		if err != nil {
 			return err
 		}
@@ -833,7 +1034,9 @@ func (a *App) handleAddWafExclusion(w http.ResponseWriter, r *http.Request, _ st
 		writeWafErr(w, err)
 	default:
 		writeJSON(w, http.StatusCreated, in)
+		return true
 	}
+	return false
 }
 
 func (a *App) handleDeleteWafExclusion(w http.ResponseWriter, r *http.Request, _ string) {
@@ -842,10 +1045,16 @@ func (a *App) handleDeleteWafExclusion(w http.ResponseWriter, r *http.Request, _
 		writeWafErr(w, err)
 		return
 	}
+	a.deleteWafExclusion(w, r, h.ID)
+}
+
+// deleteWafExclusion löscht eine Ausnahme von hostID (0: zentral) und meldet, ob es sie gab.
+func (a *App) deleteWafExclusion(w http.ResponseWriter, r *http.Request, hostID int64) bool {
+	h := Host{ID: hostID}
 	exid, err := strconv.ParseInt(r.PathValue("exid"), 10, 64)
 	if err != nil || exid <= 0 {
 		writeError(w, http.StatusNotFound, "Nicht gefunden")
-		return
+		return false
 	}
 	missing := false
 	err = a.applyChange(r.Context(), func(tx *sql.Tx) error {
@@ -866,7 +1075,9 @@ func (a *App) handleDeleteWafExclusion(w http.ResponseWriter, r *http.Request, _
 		writeWafErr(w, err)
 	default:
 		w.WriteHeader(http.StatusNoContent)
+		return true
 	}
+	return false
 }
 
 type wafStatusView struct {
@@ -877,13 +1088,18 @@ type wafStatusView struct {
 	RulesLoaded   bool          `json:"rules_loaded"`
 	Error         string        `json:"error"`
 	Hosts         []wafHostView `json:"hosts"`
+	// WAF2 (1.9.0): heute an der WAF vorbeigeleitete Anfragen und die Collections für Ausnahmen.
+	// exception_targets zeigt Core zugleich, dass der Proxy WAF2 kann.
+	BypassedToday    int64    `json:"bypassed_today"`
+	ExceptionTargets []string `json:"exception_targets"`
 }
 
 type wafHostView struct {
-	HostID int64  `json:"host_id"`
-	Domain string `json:"domain"`
-	Mode   string `json:"mode"`
-	Error  string `json:"error"`
+	HostID        int64  `json:"host_id"`
+	Domain        string `json:"domain"`
+	Mode          string `json:"mode"`
+	Error         string `json:"error"`
+	BypassedToday int64  `json:"bypassed_today"`
 }
 
 // wafRulesetMissing nennt, was vom Regelwerk im Image fehlt.
@@ -901,9 +1117,11 @@ func wafRulesetMissing(dir string) []string {
 	return missing
 }
 
-func (a *App) handleWafStatus(w http.ResponseWriter, _ *http.Request, _ string) {
+func (a *App) handleWafStatus(w http.ResponseWriter, r *http.Request, _ string) {
 	v, ok := readWafVersions(a.wafDir())
-	view := wafStatusView{Module: ok, CorazaVersion: v.Coraza, CRSVersion: v.CRS, Hosts: []wafHostView{}}
+	view := wafStatusView{Module: ok, CorazaVersion: v.Coraza, CRSVersion: v.CRS, Hosts: []wafHostView{}, ExceptionTargets: wafExceptionTargets}
+	bypassed, total := a.wafBypassCounts(r.Context(), time.Now())
+	view.BypassedToday = total
 	hosts, err := a.db.ListHosts(a.db.sql)
 	if err != nil {
 		writeWafErr(w, err)
@@ -924,7 +1142,7 @@ func (a *App) handleWafStatus(w http.ResponseWriter, _ *http.Request, _ string) 
 		if (mode == wafModeOff && !bad) || len(h.Domains) == 0 {
 			continue
 		}
-		view.Hosts = append(view.Hosts, wafHostView{HostID: h.ID, Domain: h.Domains[0], Mode: mode, Error: e.msg})
+		view.Hosts = append(view.Hosts, wafHostView{HostID: h.ID, Domain: h.Domains[0], Mode: mode, Error: e.msg, BypassedToday: bypassed[h.ID]})
 		if bad && view.Error == "" {
 			view.Error = h.Domains[0] + ": " + e.msg
 		}
@@ -962,9 +1180,12 @@ func (a *App) fillWafModes(q querier, hosts []Host) error {
 		return err
 	}
 	for i := range hosts {
-		hosts[i].WafMode = wafModeOff
-		if c, ok := all[hosts[i].ID]; ok && hosts[i].Kind == kindProxy {
-			hosts[i].WafMode = c.Mode
+		hosts[i].WafMode, hosts[i].WafInherit = wafModeOff, true
+		if c, ok := all[hosts[i].ID]; ok {
+			hosts[i].WafInherit = c.Inherit
+			if hosts[i].Kind == kindProxy {
+				hosts[i].WafMode = c.Mode
+			}
 		}
 	}
 	return nil
