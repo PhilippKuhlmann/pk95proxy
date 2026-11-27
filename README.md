@@ -594,6 +594,33 @@ sind. Ein Proxy ab 1.9.0 liefert in `GET /api/waf/status` das Feld `exception_ta
 - Eine Bypass-IP bekommt 200 und erscheint nicht im Protokoll.
 - `.bak` ergibt 403. `DELETE` ergibt 403, `PROPFIND` 200, wenn es erlaubt ist.
 
+### Zentrale Einstellungen (1.9.0, WAF2.1)
+
+Die WAF wird zentral gepflegt; Hosts übernehmen die zentrale Konfiguration, statt jeden einzeln einzustellen.
+
+- **`GET`/`PUT /api/waf/settings`** → `{use_internal_networks, bypass_cidrs, central, new_host_mode, exceptions}`, dazu im
+  `GET` `defaults` und `suggested` wie bei `/waf`. `PUT` ist ein Teil-Update: Fehlt ein Feld oben, bleibt es.
+  - `central`: `{paranoia, detection_paranoia, anomaly_threshold, body_limit_kb, disabled_groups, limits}` mit denselben
+    Regeln, derselben null-Semantik und denselben 422-Pfaden wie beim Host, mit Präfix `central.` (etwa
+    `central.limits.max_args`). Standard ist der CRS-Standard.
+  - `new_host_mode`: `off` | `detect` | `block`, Standard `detect`. Neue Reverse Proxys bekommen diesen Modus und
+    `inherit: true`.
+  - `exceptions`: zentrale Ausnahmen für alle Hosts mit WAF, zusätzlich zu den eigenen. Schema, Prüfung, Sperre der
+    Auswertungsregeln und Duplikat-409 wie beim Host. `PUT` ohne `exceptions` lässt die Liste stehen. Einzeln:
+    `POST /api/waf/settings/exceptions` → 201, `DELETE /api/waf/settings/exceptions/{exid}` → 204. In den Direktiven
+    stehen sie vor den Host-Ausnahmen (eigene Regel-IDs ab 97001).
+- **Pro Host `inherit`:** Bei `true` gelten für `paranoia`, `detection_paranoia`, `anomaly_threshold`, `body_limit_kb`,
+  `disabled_groups` und `limits` die zentralen Werte. Die eigenen bleiben gespeichert und gelten wieder bei `false`.
+  `mode`, `profiles`, eigene `exceptions` und eigene `bypass_cidrs` bleiben immer pro Host.
+  `GET /api/hosts/{id}/waf` liefert zusätzlich `effective` mit den tatsächlich geltenden Werten, `GET /api/hosts` nur
+  lesend `waf_inherit`.
+- **Migration:** Bestandshosts mit Standardwerten bekommen `inherit: true`, Hosts mit eigenen Werten `inherit: false`.
+- **Ereignis** `proxy.waf.central_changed` (info), einmal pro Speichern mit tatsächlicher Änderung: `changed_fields`
+  (Punktpfade wie `central.paranoia`, `exceptions`) und `hosts_affected` (Hosts mit WAF, deren wirksame Einstellung sich
+  ändert).
+- **Instanzen:** Erbende Hosts mit gleichen Profilen und gleichen eigenen Ausnahmen haben denselben Direktiventext und
+  teilen sich eine Coraza-Instanz.
+
 ## Sicherheits-Header und Server-Kennung
 
 **Pro Host** unter *Hosts → Bearbeiten → Erweitert*. Header, die die Anwendung selbst sendet, bleiben unverändert.
