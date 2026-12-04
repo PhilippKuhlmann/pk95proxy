@@ -401,6 +401,8 @@ func (a *App) prune(ctx context.Context) {
 			a.deleteBatches(ctx, `DELETE FROM requests WHERE id IN (SELECT id FROM requests WHERE id < ? ORDER BY id LIMIT 10000)`, minID.Int64+over)
 		}
 	}
+	// Verdichtete Stunden ohne Rohdaten fallen mit weg.
+	a.pruneRollups(ctx)
 	if _, err := a.db.sql.Exec(`DELETE FROM sessions WHERE expires < ?`, time.Now().Unix()); err != nil {
 		log.Printf("Wartung: %v", err)
 	}

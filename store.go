@@ -177,7 +177,7 @@ func OpenDB(path string) (*DB, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(4)
-	if _, err := db.Exec(schema + wafSchema); err != nil {
+	if _, err := db.Exec(schema + wafSchema + rollupSchema); err != nil {
 		db.Close()
 		return nil, err
 	}

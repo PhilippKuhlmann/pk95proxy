@@ -158,50 +158,28 @@ func (a *App) buildHostsDaily(ctx context.Context, f StatsFilter, days int, now 
 		}
 		return h
 	}
-	rows, err := db.QueryContext(ctx, `SELECT host, `+dayCaseSQL(bounds)+` AS d, COUNT(*), SUM(`+page+`),
-		COUNT(DISTINCT `+visitor+`) FROM requests`+where+` GROUP BY host, d`, args...)
+	counts, totals, ok, err := a.dailyFromRollup(ctx, f, bounds, since)
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var host string
-		var d int
-		var c DailyCounts
-		if err := rows.Scan(&host, &d, &c.Requests, &c.Pages, &c.Visitors); err != nil {
-			rows.Close()
+	if !ok {
+		if counts, totals, err = a.dailyRaw(ctx, where, args, bounds, page, visitor); err != nil {
 			return nil, err
 		}
-		if d < 0 || d >= days {
+	}
+	for _, r := range counts {
+		if r.day < 0 || r.day >= days {
 			continue
 		}
-		h := get(host)
-		h.Series[d].DailyCounts = c
-		h.Total.Requests += c.Requests
-		h.Total.Pages += c.Pages
+		h := get(r.host)
+		h.Series[r.day].DailyCounts = r.c
+		h.Total.Requests += r.c.Requests
+		h.Total.Pages += r.c.Pages
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	// Besucher über den ganzen Zeitraum lassen sich nicht aus den Tagen summieren.
-	rows, err = db.QueryContext(ctx, `SELECT host, COUNT(DISTINCT `+visitor+`) FROM requests`+where+` GROUP BY host`, args...)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var host string
-		var v int64
-		if err := rows.Scan(&host, &v); err != nil {
-			rows.Close()
-			return nil, err
-		}
+	for host, v := range totals {
 		if h := hosts[host]; h != nil {
 			h.Total.Visitors = v
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	domains, err := a.configuredDomains()
 	if err != nil {
@@ -218,4 +196,44 @@ func (a *App) buildHostsDaily(ctx context.Context, f StatsFilter, days int, now 
 		return rep.Hosts[i].Host < rep.Hosts[j].Host
 	})
 	return rep, nil
+}
+
+// dailyRaw zählt je Host und Tag aus den Rohdaten; dailyFromRollup liefert dasselbe aus der
+// Verdichtung.
+func (a *App) dailyRaw(ctx context.Context, where string, args []any, bounds []int64, page, visitor string) ([]dailyRow, map[string]int64, error) {
+	db := a.db.sql
+	rows, err := db.QueryContext(ctx, `SELECT host, `+dayCaseSQL(bounds)+` AS d, COUNT(*), SUM(`+page+`),
+		COUNT(DISTINCT `+visitor+`) FROM requests`+where+` GROUP BY host, d`, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	var counts []dailyRow
+	for rows.Next() {
+		var r dailyRow
+		if err := rows.Scan(&r.host, &r.day, &r.c.Requests, &r.c.Pages, &r.c.Visitors); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		counts = append(counts, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	// Besucher über den ganzen Zeitraum lassen sich nicht aus den Tagen summieren.
+	rows, err = db.QueryContext(ctx, `SELECT host, COUNT(DISTINCT `+visitor+`) FROM requests`+where+` GROUP BY host`, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	totals := map[string]int64{}
+	for rows.Next() {
+		var host string
+		var v int64
+		if err := rows.Scan(&host, &v); err != nil {
+			return nil, nil, err
+		}
+		totals[host] = v
+	}
+	return counts, totals, rows.Err()
 }
