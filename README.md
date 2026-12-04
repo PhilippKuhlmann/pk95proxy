@@ -966,6 +966,63 @@ Teure Statistiken schützt ein Cache: Es läuft nur eine Berechnung gleichzeitig
 mindestens zehnmal so lange, wie die Berechnung gedauert hat. So bleibt die Last durch ein offenes
 Dashboard bei rund 10 % eines Kerns. Die Anzeige „Stand“ nennt den Zeitpunkt der Berechnung.
 
+### Verdichtete Statistik (neu in 1.10.0)
+
+`/api/stats` und `/api/hosts/daily` lesen lange Zeiträume nicht mehr aus allen Zugriffen, sondern aus
+verdichteten Tabellen (`stats_rollup.go`):
+
+- **`stats_q`:** je Viertelstunde (UTC), Host und Bot-Flag die Summen. Daraus kommen Zeitverlauf, Summen,
+  Durchschnitt und Top-Hosts, exakt in jeder Zeitzone.
+- **`stats_h`:** je Stunde, Host und Bot-Flag die Ranglisten (Adresse, Land, Client, Protokoll, Status, Pfad,
+  Referer), die Adressen mit Seitenaufrufen und ein Latenz-Histogramm.
+- **`stats_d`:** dieselben Zeilen, über ganze UTC-Tage summiert.
+
+Ein Zeitraum setzt sich zusammen aus:
+- Rohdaten bis zur ersten verdichteten Stunde und ab der letzten,
+- den Randstunden aus `stats_h`,
+- den ganzen Tagen aus `stats_d`.
+
+Verdichtet wird im Hintergrund:
+- beim Start alles, was fehlt, die neuesten Stunden zuerst,
+- danach jede Minute die abgeschlossenen Stunden, 10 Minuten hinter jetzt.
+
+Die Abfragen für 24 Stunden, 7 und 30 Tage werden jede Minute vorgerechnet. Die Wartung löscht verdichtete
+Stunden zusammen mit den Rohdaten.
+
+**Abweichungen zur Rohdaten-Rechnung:**
+- **p95** kommt aus dem Histogramm: höchstens 2 % über dem genauen Wert; unter 0,1 ms steht 0,1 ms.
+- **Pfade und Referer** sind je Stunde, Host und Bot-Flag auf die 500 häufigsten gekappt. Ein Eintrag aus dem
+  langen Rest kann in der Top-10 fehlen oder zu niedrig stehen.
+- **Exakt bleiben:** Besucher, alle Summen, Zeitverlauf, Länder, Clients, Status und Protokolle.
+
+**Weiter aus den Rohdaten:**
+- `client` und `exclude_client`,
+- der Zeitraum `1h`,
+- `/api/hosts/daily` in Zeitzonen mit halben Stunden oder solange die Erfassung der Seitenaufrufe erst im
+  Zeitraum beginnt.
+
+**Messung** mit 2 Mio. synthetischen Zugriffen über 31 Tage, kalt ohne Cache, ohne Filter / mit `host` /
+`hide_bots`. Der CI-Job `stats-bench` wiederholt sie:
+
+| Abfrage | roh | verdichtet |
+|---|---|---|
+| `/api/stats` 24h | 1,7 s | 44–99 ms |
+| `/api/stats` 7d | 12,5 s | 131–266 ms |
+| `/api/stats` 30d | 53 s | 384–879 ms |
+| `/api/hosts/daily` 7 Tage | 2,4 s | 70–179 ms |
+| `/api/hosts/daily` 30 Tage | 11,4 s | 336–970 ms |
+
+**Platzbedarf und Rechenzeit:**
+- Die Verdichtung braucht rund 60 % des Platzes der Rohdaten: 8,7 MB je Tag, 260 MB bei 30 Tagen, neben
+  439 MB Rohdaten.
+- Sie wächst nicht weiter, weil sie mit der Aufbewahrungsdauer gelöscht wird.
+- Eine Stunde verdichten dauert rund 0,25 s. Das erste Nachverdichten von 30 Tagen dauert rund 2 Minuten
+  und läuft in kleinen Schritten neben dem Einlesen.
+
+**Wartung:** Die stündliche Wartung macht nach dem Löschen `PRAGMA wal_checkpoint(TRUNCATE)`. Ein VACUUM
+läuft nicht: Frei gewordene Seiten bleiben in der Datei und werden für neue Zeilen wieder genutzt. Die
+Datei wächst daher einmal um die Verdichtung und bleibt dann ungefähr gleich groß.
+
 **Bekannte Grenze:** Ist das Panel während einer Log-Rotation gestoppt, fehlen die bis dahin nicht
 gelesenen Zeilen der alten Datei in der Statistik. Der Proxy selbst ist davon nicht betroffen.
 
