@@ -279,7 +279,15 @@ func (a *App) computeStats(ctx context.Context, f StatsFilter) (*Stats, error) {
 	})
 }
 
+// buildStats nimmt die verdichteten Stunden, wo sie passen (stats_rollup.go), sonst die Rohdaten.
 func (a *App) buildStats(ctx context.Context, f StatsFilter, spec rangeSpec, now time.Time) (*Stats, error) {
+	if s, err := a.buildStatsRollup(ctx, f, spec, now); err != nil || s != nil {
+		return s, err
+	}
+	return a.buildStatsRaw(ctx, f, spec, now)
+}
+
+func (a *App) buildStatsRaw(ctx context.Context, f StatsFilter, spec rangeSpec, now time.Time) (*Stats, error) {
 	bucketMS := spec.Bucket.Milliseconds()
 	bounds, groupMS := statsBounds(now, spec, time.Local)
 	from, to := bounds[0], bounds[len(bounds)-1]
@@ -361,7 +369,7 @@ func (a *App) buildStats(ctx context.Context, f StatsFilter, spec rangeSpec, now
 
 	top := func(expr, extra string, limit int) ([]TopItem, error) {
 		q := `SELECT ` + expr + ` AS k, COUNT(*) AS c, COALESCE(SUM(bytes),0) FROM requests` + where + extra +
-			` GROUP BY k ORDER BY c DESC LIMIT ` + strconv.Itoa(limit)
+			` GROUP BY k ORDER BY c DESC, k LIMIT ` + strconv.Itoa(limit)
 		rows, err := db.QueryContext(ctx, q, args...)
 		if err != nil {
 			return nil, err

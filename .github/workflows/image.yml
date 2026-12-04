@@ -47,8 +47,19 @@ jobs:
       - name: Integrationstest
         run: CADDY_BIN="$RUNNER_TEMP/caddy" WAF_DIR="$RUNNER_TEMP/waf" go test -tags wafintegration -run 'WafIntegration|Waf2Integration' -count=1 -v .
 
+  # /api/stats und /api/hosts/daily mit ~2 Mio. synthetischen Zugriffen: roh gegen verdichtet, kalt.
+  # Scheitert, wenn verdichtet 24h über 0,5 s oder 7d/30d über 1 s liegt.
+  stats-bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test -tags statsbench -run StatsBench -count=1 -v -timeout 30m .
+
   image:
-    needs: [test, waf]
+    needs: [test, waf, stats-bench]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:

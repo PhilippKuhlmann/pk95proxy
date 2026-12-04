@@ -154,6 +154,7 @@ func main() {
 
 	go app.syncCaddyLoop(ctx)
 	go app.runIngest(ctx)
+	go app.runStatsRollup(ctx)
 	go app.runWafIngest(ctx)
 	app.checkWafRuleset()
 	go app.runGuard(ctx)
