@@ -27,6 +27,7 @@ import (
 const (
 	rollupQuarter = int64(15 * 60_000)
 	rollupHour    = int64(3_600_000)
+	rollupDay     = 24 * rollupHour
 	// So weit hinter jetzt bleibt die Verdichtung, damit spät eingelesene Zeilen noch mitkommen.
 	rollupLag    = 10 * time.Minute
 	rollupTopCap = 500
@@ -53,7 +54,7 @@ CREATE TABLE IF NOT EXISTS stats_q(
 	dur REAL NOT NULL,
 	pages INTEGER NOT NULL,
 	PRIMARY KEY(q, host, bot)
-);
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS stats_h(
 	dim TEXT NOT NULL,
 	h INTEGER NOT NULL,
@@ -63,7 +64,17 @@ CREATE TABLE IF NOT EXISTS stats_h(
 	n INTEGER NOT NULL,
 	bytes INTEGER NOT NULL,
 	PRIMARY KEY(dim, h, host, bot, key)
-);
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS stats_d(
+	dim TEXT NOT NULL,
+	d INTEGER NOT NULL,
+	host TEXT NOT NULL,
+	bot INTEGER NOT NULL,
+	key TEXT NOT NULL,
+	n INTEGER NOT NULL,
+	bytes INTEGER NOT NULL,
+	PRIMARY KEY(dim, d, host, bot, key)
+) WITHOUT ROWID;
 `
 
 // rollupDims: Dimensionen mit Ausdruck, Zusatzbedingung, Länge der Rangliste in /api/stats (0 =
@@ -85,6 +96,8 @@ var rollupDims = []struct {
 
 func floorHour(ms int64) int64 { return ms / rollupHour * rollupHour }
 func ceilHour(ms int64) int64  { return (ms + rollupHour - 1) / rollupHour * rollupHour }
+func floorDay(ms int64) int64  { return ms / rollupDay * rollupDay }
+func ceilDay(ms int64) int64   { return (ms + rollupDay - 1) / rollupDay * rollupDay }
 
 func latBucket(ms float64) int {
 	if ms <= 0 {
@@ -216,6 +229,18 @@ func (d *DB) rollupHour(ctx context.Context, h, covFrom, covTo int64) error {
 			return err
 		}
 	}
+	// Ist der UTC-Tag dieser Stunde damit ganz verdichtet, kommt er in stats_d: dieselben Zeilen
+	// wie in stats_h, über den Tag summiert. So liest ein Monat 30 statt 720 Gruppen je Adresse.
+	if day := floorDay(h); day >= covFrom && day+rollupDay <= covTo {
+		if _, err := tx.Exec(`DELETE FROM stats_d WHERE d = ?`, day); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO stats_d(dim, d, host, bot, key, n, bytes)
+			SELECT dim, ?, host, bot, key, SUM(n), SUM(bytes) FROM stats_h WHERE h >= ? AND h < ?
+			GROUP BY dim, host, bot, key`, day, day, day+rollupDay); err != nil {
+			return err
+		}
+	}
 	if err := setRollupCoverage(tx, covFrom, covTo); err != nil {
 		return err
 	}
@@ -327,6 +352,10 @@ func (a *App) pruneRollups(ctx context.Context) {
 		if _, err := tx.Exec(`DELETE FROM stats_h WHERE h < ?`, keep); err != nil {
 			return err
 		}
+		// Ein angebrochener Tag fällt aus stats_d; seine übrigen Stunden stehen in stats_h.
+		if _, err := tx.Exec(`DELETE FROM stats_d WHERE d < ?`, keep); err != nil {
+			return err
+		}
 		if !minTS.Valid {
 			return setRollupCoverage(tx, 0, 0)
 		}
@@ -378,12 +407,35 @@ func (p rollupPlan) qWhere() (string, []any) {
 	return ` WHERE q >= ? AND q < ?` + p.cond, append([]any{p.r0, p.r1}, p.args...)
 }
 
+// src liefert cols aus den verdichteten Zeilen der Dimension dim: ganze UTC-Tage aus stats_d, die
+// Stunden davor und danach aus stats_h.
+func (p rollupPlan) src(dim, cols string) (string, []any) {
+	var parts []string
+	var args []any
+	add := func(table, col string, a, b int64) {
+		if b <= a {
+			return
+		}
+		parts = append(parts, `SELECT `+cols+` FROM `+table+` WHERE dim = ? AND `+col+` >= ? AND `+col+` < ?`+p.cond)
+		args = append(append(args, dim, a, b), p.args...)
+	}
+	if d0, d1 := ceilDay(p.r0), floorDay(p.r1); d1 > d0 {
+		add("stats_h", "h", p.r0, d0)
+		add("stats_d", "d", d0, d1)
+		add("stats_h", "h", d1, p.r1)
+	} else {
+		add("stats_h", "h", p.r0, p.r1)
+	}
+	return strings.Join(parts, " UNION ALL "), args
+}
+
 func (p rollupPlan) hWhere(dim string) (string, []any) {
 	return ` WHERE dim = ? AND h >= ? AND h < ?` + p.cond, append([]any{dim, p.r0, p.r1}, p.args...)
 }
 
-// unionTop baut eine Rangliste aus Rohdaten-Abschnitten und verdichteten Zeilen.
-func (a *App) unionTop(ctx context.Context, p rollupPlan, rawExpr, rawExtra, rollSelect string, rollArgs []any, limit int) ([]TopItem, error) {
+// unionTop baut eine Rangliste aus Rohdaten-Abschnitten und verdichteten Zeilen. groups ist die
+// Zahl aller verschiedenen Schlüssel, für die Dimension ip also die Besucher.
+func (a *App) unionTop(ctx context.Context, p rollupPlan, rawExpr, rawExtra, rollSelect string, rollArgs []any, limit int) (items []TopItem, groups int64, err error) {
 	var parts []string
 	var args []any
 	for _, s := range p.segs {
@@ -393,21 +445,21 @@ func (a *App) unionTop(ctx context.Context, p rollupPlan, rawExpr, rawExtra, rol
 	}
 	parts = append(parts, rollSelect)
 	args = append(args, rollArgs...)
-	q := `SELECT k, SUM(c) AS c, SUM(b) FROM (` + strings.Join(parts, " UNION ALL ") + `) GROUP BY k ORDER BY c DESC, k LIMIT ` + strconv.Itoa(limit)
+	q := `SELECT k, SUM(c) AS c, SUM(b), COUNT(*) OVER () FROM (` + strings.Join(parts, " UNION ALL ") + `) GROUP BY k ORDER BY c DESC, k LIMIT ` + strconv.Itoa(limit)
 	rows, err := a.db.sql.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
-	items := []TopItem{}
+	items = []TopItem{}
 	for rows.Next() {
 		var it TopItem
-		if err := rows.Scan(&it.Key, &it.Count, &it.Bytes); err != nil {
-			return nil, err
+		if err := rows.Scan(&it.Key, &it.Count, &it.Bytes, &groups); err != nil {
+			return nil, 0, err
 		}
 		items = append(items, it)
 	}
-	return items, rows.Err()
+	return items, groups, rows.Err()
 }
 
 // buildStatsRollup rechnet wie buildStatsRaw, nutzt aber die verdichteten Stunden. Liefert nil, wenn
@@ -491,21 +543,6 @@ func (a *App) buildStatsRollup(ctx context.Context, f StatsFilter, spec rangeSpe
 		s.AvgMS = totalDuration / float64(s.Requests)
 	}
 
-	// Besucher exakt: verschiedene Adressen aus Rohdaten und verdichteten Stunden.
-	var parts []string
-	var args []any
-	for _, seg := range p.segs {
-		where, wa := statsWhere(f, seg[0], seg[1])
-		parts = append(parts, `SELECT ip FROM requests`+where)
-		args = append(args, wa...)
-	}
-	ipWhere, ipArgs := p.hWhere("ip")
-	parts = append(parts, `SELECT key FROM stats_h`+ipWhere)
-	args = append(args, ipArgs...)
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (`+strings.Join(parts, " UNION ")+`)`, args...).Scan(&s.Visitors); err != nil {
-		return nil, err
-	}
-
 	// p95 aus dem Histogramm: Obergrenze der Stufe, höchstens 2 % über dem genauen Wert.
 	if s.Requests > 0 {
 		hist := map[int]int64{}
@@ -525,8 +562,8 @@ func (a *App) buildStatsRollup(ctx context.Context, f StatsFilter, spec rangeSpe
 			}
 			rows.Close()
 		}
-		latWhere, latArgs := p.hWhere("lat")
-		rows, err := db.QueryContext(ctx, `SELECT key, SUM(n) FROM stats_h`+latWhere+` GROUP BY key`, latArgs...)
+		latSrc, latArgs := p.src("lat", "key, n")
+		rows, err := db.QueryContext(ctx, `SELECT key, SUM(n) FROM (`+latSrc+`) GROUP BY key`, latArgs...)
 		if err != nil {
 			return nil, err
 		}
@@ -558,7 +595,7 @@ func (a *App) buildStatsRollup(ctx context.Context, f StatsFilter, spec rangeSpe
 	}
 
 	// Ranglisten.
-	hosts, err := a.unionTop(ctx, p, "host", "", `SELECT host AS k, SUM(n) AS c, SUM(bytes) AS b FROM stats_q`+qWhere+` GROUP BY k`, qArgs, 10)
+	hosts, _, err := a.unionTop(ctx, p, "host", "", `SELECT host AS k, SUM(n) AS c, SUM(bytes) AS b FROM stats_q`+qWhere+` GROUP BY k`, qArgs, 10)
 	if err != nil {
 		return nil, err
 	}
@@ -567,14 +604,15 @@ func (a *App) buildStatsRollup(ctx context.Context, f StatsFilter, spec rangeSpe
 		if dm.limit == 0 {
 			continue
 		}
-		w, wa := p.hWhere(dm.dim)
-		items, err := a.unionTop(ctx, p, dm.expr, dm.extra, `SELECT key AS k, SUM(n) AS c, SUM(bytes) AS b FROM stats_h`+w+` GROUP BY k`, wa, dm.limit)
+		src, sa := p.src(dm.dim, "key, n, bytes")
+		items, groups, err := a.unionTop(ctx, p, dm.expr, dm.extra, `SELECT key AS k, SUM(n) AS c, SUM(bytes) AS b FROM (`+src+`) GROUP BY k`, sa, dm.limit)
 		if err != nil {
 			return nil, err
 		}
 		switch dm.dim {
 		case "ip":
-			s.IPs = items
+			// Besucher exakt: alle verschiedenen Adressen der Rangliste, ohne eigenen Durchlauf.
+			s.IPs, s.Visitors = items, groups
 		case "country":
 			s.Countries = items
 		case "client":

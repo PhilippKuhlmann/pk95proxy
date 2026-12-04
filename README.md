@@ -656,6 +656,7 @@ Internet → Caddy (:80, :443) → Dienste im Netz
 | `ingest.go` | Einlesen des Access-Logs, Wartung, GeoIP |
 | `stats.go` | Statistik, Zugriffsliste, Zertifikatsprüfung |
 | `daily.go` | Seitenaufrufe pro Host und Tag (`/api/hosts/daily`) |
+| `stats_rollup.go` | Verdichtete Statistik für `/api/stats` und `/api/hosts/daily` |
 | `health.go` | Health Checks und deren Auswertung |
 | `notify.go` | Benachrichtigungen über Telegram und E-Mail |
 | `agent.go` | Root-Dienst für Updates |

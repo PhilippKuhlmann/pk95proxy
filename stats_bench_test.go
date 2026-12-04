@@ -51,6 +51,7 @@ func benchRows(r *rand.Rand, zipfIP, zipfPath *rand.Zipf, from, span int64, n in
 			IsBot:   client == "Googlebot" || client == "bingbot",
 			UA:      "Mozilla/5.0 (synthetisch)",
 			Referer: ref,
+			IsPage:  r.Intn(10) < 3,
 		}
 	}
 	return rows
@@ -76,9 +77,10 @@ func TestStatsBench(t *testing.T) {
 	}
 	t.Logf("%d Zeilen eingefügt in %s", total, time.Since(start).Round(time.Millisecond))
 
-	measure := func(label string, fn func(StatsFilter) (*Stats, error), limits map[string]time.Duration) {
+	filters := []StatsFilter{{}, {Host: "b.example.de"}, {HideBots: true}, {Host: "a.example.de", HideBots: true}}
+	measure := func(label string, fs []StatsFilter, fn func(StatsFilter) (*Stats, error), limits map[string]time.Duration) {
 		for _, rg := range []string{"24h", "7d", "30d"} {
-			for _, f := range []StatsFilter{{}, {Host: "b.example.de"}, {HideBots: true}, {Host: "a.example.de", HideBots: true}} {
+			for _, f := range fs {
 				f.Range = rg
 				t0 := time.Now()
 				s, err := fn(f)
@@ -93,24 +95,76 @@ func TestStatsBench(t *testing.T) {
 			}
 		}
 	}
-	measure("roh", func(f StatsFilter) (*Stats, error) { return a.buildStatsRaw(ctx, f, ranges[f.Range], now) }, nil)
+	measureDaily := func(label string, fs []StatsFilter) {
+		for _, days := range []int{7, 30} {
+			for _, f := range fs {
+				f.Range = strconv.Itoa(days)
+				t0 := time.Now()
+				rep, err := a.buildHostsDaily(ctx, f, days, now, time.Local)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("%-10s daily %2d host=%-14q hide_bots=%-5v %8s  (%d Hosts)", label, days, f.Host, f.HideBots, time.Since(t0).Round(time.Millisecond), len(rep.Hosts))
+			}
+		}
+	}
+	// Belegter Platz der Datenbank (ohne freie Seiten), nach einem Checkpoint.
+	dbBytes := func() int64 {
+		if _, err := a.db.sql.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+			t.Fatal(err)
+		}
+		var pages, free, size int64
+		a.db.sql.QueryRow(`PRAGMA page_count`).Scan(&pages)
+		a.db.sql.QueryRow(`PRAGMA freelist_count`).Scan(&free)
+		a.db.sql.QueryRow(`PRAGMA page_size`).Scan(&size)
+		return (pages - free) * size
+	}
+
+	// Rohdaten nur ohne Filter, das genügt zum Vergleich und hält den CI-Job kurz.
+	measure("roh", filters[:1], func(f StatsFilter) (*Stats, error) { return a.buildStatsRaw(ctx, f, ranges[f.Range], now) }, nil)
+	measureDaily("roh", filters[:1])
+	rawSize := dbBytes()
 
 	start = time.Now()
 	rollupAll(t, a, now)
-	var q, h int
-	if err := a.db.sql.QueryRow(`SELECT (SELECT COUNT(*) FROM stats_q), (SELECT COUNT(*) FROM stats_h)`).Scan(&q, &h); err != nil {
+	var q, h, d int
+	if err := a.db.sql.QueryRow(`SELECT (SELECT COUNT(*) FROM stats_q), (SELECT COUNT(*) FROM stats_h), (SELECT COUNT(*) FROM stats_d)`).Scan(&q, &h, &d); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("Verdichtung in %s (stats_q %d, stats_h %d Zeilen)", time.Since(start).Round(time.Millisecond), q, h)
+	t.Logf("Verdichtung in %s (stats_q %d, stats_h %d, stats_d %d Zeilen)", time.Since(start).Round(time.Millisecond), q, h, d)
+	grown := dbBytes() - rawSize
+	days := float64(span) / float64(rollupDay)
+	t.Logf("Datenbank: Rohdaten %.0f MB, Verdichtung +%.1f MB (%.0f %%), %.2f MB je Tag, %.0f MB bei 30 Tagen",
+		float64(rawSize)/1e6, float64(grown)/1e6, 100*float64(grown)/float64(rawSize), float64(grown)/1e6/days, 30*float64(grown)/1e6/days)
 
 	targets := map[string]time.Duration{"24h": 500 * time.Millisecond, "7d": time.Second, "30d": time.Second}
-	measure("verdichtet", func(f StatsFilter) (*Stats, error) {
+	measure("verdichtet", filters, func(f StatsFilter) (*Stats, error) {
 		s, err := a.buildStatsRollup(ctx, f, ranges[f.Range], now)
 		if err == nil && s == nil {
 			err = fmt.Errorf("Verdichtung nicht genutzt")
 		}
 		return s, err
 	}, targets)
+	measureDaily("verdichtet", filters)
+
+	// Besucher über 30 Tage mit Host-Filter: COUNT DISTINCT nur über Stunden- gegen Tageszeilen.
+	bounds, _ := statsBounds(now, ranges["30d"], time.Local)
+	p, ok := a.planRollup(StatsFilter{Range: "30d", Host: "a.example.de"}, bounds[0], bounds[len(bounds)-1])
+	if !ok {
+		t.Fatal("kein Plan")
+	}
+	var n int64
+	t0 := time.Now()
+	if err := a.db.sql.QueryRow(`SELECT COUNT(DISTINCT key) FROM stats_h WHERE dim = 'ip' AND h >= ? AND h < ? AND host = ?`, p.r0, p.r1, "a.example.de").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("COUNT DISTINCT 30d host, nur Stundenzeilen: %s (%d)", time.Since(t0).Round(time.Millisecond), n)
+	src, args := p.src("ip", "key")
+	t0 = time.Now()
+	if err := a.db.sql.QueryRow(`SELECT COUNT(DISTINCT key) FROM (`+src+`)`, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("COUNT DISTINCT 30d host, Tages- und Randstunden: %s (%d)", time.Since(t0).Round(time.Millisecond), n)
 
 	// So lange dauert es, die jüngste verdichtete Stunde neu zu rechnen (jede Stunde im Betrieb).
 	covFrom, covTo := a.db.rollupCoverage(a.db.sql)
