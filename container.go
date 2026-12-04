@@ -28,11 +28,40 @@ const (
 	geoipRetryAfter = 6 * time.Hour
 )
 
+// envScope sagt, welche Variablen des Containers ein Kindprozess erbt.
+type envScope int
+
+const (
+	// envPlain: alles außer Core-URL und Core-Token (Streams, Anmeldung, Export, Agent).
+	envPlain envScope = iota
+	// envPanel: alles, auch Core-URL und Core-Token. Nur das Panel spricht mit Core.
+	envPanel
+	// envCaddy: ohne PK95_- und PROXYPANEL_-Variablen. Caddy braucht keine davon.
+	envCaddy
+)
+
+// childEnv baut die Umgebung eines Kindprozesses aus base (os.Environ()) und extra.
+func childEnv(base []string, scope envScope, extra ...string) []string {
+	env := make([]string, 0, len(base)+len(extra))
+	for _, kv := range base {
+		name, _, _ := strings.Cut(kv, "=")
+		switch {
+		case scope == envCaddy && (strings.HasPrefix(name, "PK95_") || strings.HasPrefix(name, "PROXYPANEL_")):
+			continue
+		case scope != envPanel && (name == "PK95_CORE_TOKEN" || name == "PK95_CORE_URL"):
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, extra...)
+}
+
 // service ist ein dauerhaft laufender Prozess (wie Type=simple mit Restart=always).
 type service struct {
 	name     string
 	user     string
 	args     []string
+	scope    envScope
 	env      []string
 	bindLow  bool // CAP_NET_BIND_SERVICE (Ports unter 1024)
 	groups   bool // Zusatzgruppen aus /etc/group (wie SupplementaryGroups=)
@@ -43,9 +72,10 @@ type service struct {
 
 func containerServices(listen string) []*service {
 	return []*service{
-		{name: "caddy", user: "caddy", bindLow: true, env: []string{"HOME=/var/lib/caddy"},
-			args: []string{"caddy", "run", "--environ", "--config", filepath.Join(containerDataDir, "caddy", "caddy.json")}},
-		{name: "panel", user: "proxypanel", groups: true, args: []string{containerBinary, "-listen", listen}},
+		// Ohne --environ: Das schrieb die ganze Umgebung samt Core-Token ins Container-Log.
+		{name: "caddy", user: "caddy", bindLow: true, scope: envCaddy, env: []string{"HOME=/var/lib/caddy"},
+			args: []string{"caddy", "run", "--config", filepath.Join(containerDataDir, "caddy", "caddy.json")}},
+		{name: "panel", user: "proxypanel", groups: true, scope: envPanel, args: []string{containerBinary, "-listen", listen}},
 		{name: "streams", user: "proxypanel", bindLow: true, args: []string{containerBinary, "streams"}},
 		{name: "auth", user: "proxypanel", args: []string{containerBinary, "auth"}},
 		// Mit Zusatzgruppen: proxypanel-certs für setgid an den Ordnern in acme-export.
@@ -84,8 +114,7 @@ func (s *service) run(ctx context.Context, wg *sync.WaitGroup) {
 			log.Printf("%s: %v", s.name, err)
 			return
 		}
-		cmd := exec.Command(s.args[0], s.args[1:]...)
-		cmd.Env = append(os.Environ(), s.env...)
+		cmd := s.command()
 		cmd.SysProcAttr = attr
 		out := prefixWriter(s.name, os.Stdout)
 		cmd.Stdout, cmd.Stderr = out, out
@@ -118,6 +147,13 @@ func (s *service) run(ctx context.Context, wg *sync.WaitGroup) {
 			}
 		}
 	}
+}
+
+// command baut den Aufruf mit der Umgebung, die dieser Dienst sehen darf.
+func (s *service) command() *exec.Cmd {
+	cmd := exec.Command(s.args[0], s.args[1:]...)
+	cmd.Env = childEnv(os.Environ(), s.scope, s.env...)
+	return cmd
 }
 
 func (s *service) signal(sig os.Signal) {
@@ -164,8 +200,15 @@ func (j *jobRunner) start(job string, done func(error)) bool {
 	return true
 }
 
-func agentExec(job string) error {
+// agentCommand: Der Agent braucht PK95_CORE_MODE, aber weder Core-URL noch Core-Token.
+func agentCommand(job string) *exec.Cmd {
 	cmd := exec.Command(containerBinary, "agent", job)
+	cmd.Env = childEnv(os.Environ(), envPlain)
+	return cmd
+}
+
+func agentExec(job string) error {
+	cmd := agentCommand(job)
 	out := prefixWriter("agent "+job, os.Stdout)
 	defer out.Close()
 	cmd.Stdout, cmd.Stderr = out, out

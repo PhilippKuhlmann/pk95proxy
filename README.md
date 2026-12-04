@@ -686,6 +686,10 @@ Statt mit `deploy/install.sh` läuft das Panel auch als Container `ghcr.io/phili
   sind nftables-Tabellen im Netz des LXC. Das funktioniert im unprivilegierten LXC mit `nesting=1`.
 - **Panel auf Port 8090** (8080 belegt Core). Im Core-Modus gibt es keine eigene Oberfläche und kein Login:
   `/api/*` nimmt nur den Token von Core an, die Seiten rendert Core.
+- **Core-Token nur für das Panel (seit 1.10.1).** `PK95_CORE_URL` und `PK95_CORE_TOKEN` erbt nur das Panel.
+  Agent, Streams, Anmelde- und Exportdienst bekommen sie nicht, Caddy bekommt keine `PK95_`- und
+  `PROXYPANEL_`-Variablen. Bis 1.10.0 startete Caddy mit `--environ` und schrieb so seine ganze Umgebung samt
+  Token ins Container-Log. Wer 1.0.0 bis 1.10.0 betrieben hat, sollte das Token in Core neu erzeugen.
 - **Benachrichtigungen und Updates** übernimmt Core. Ausfälle, neue Zertifikate, Schwachstellen und Läufe gehen
   als Ereignisse an Core (`host.down`, `host.up`, `certificate.issued`, `vulnerability.found`, `update.*`).
   Pakete, Caddy und Panel kommen mit dem Image, der Agent führt nur noch Ländersperre und GeoIP aus.

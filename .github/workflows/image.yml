@@ -45,7 +45,7 @@ jobs:
           sh deploy/waf/fetch-plugins.sh deploy/waf/plugins.tsv "$RUNNER_TEMP/waf"
           printf '{"caddy":"x","coraza":"x","crs":"x"}\n' > "$RUNNER_TEMP/waf/versions.json"
       - name: Integrationstest
-        run: CADDY_BIN="$RUNNER_TEMP/caddy" WAF_DIR="$RUNNER_TEMP/waf" go test -tags wafintegration -run 'WafIntegration|Waf2Integration' -count=1 -v .
+        run: CADDY_BIN="$RUNNER_TEMP/caddy" WAF_DIR="$RUNNER_TEMP/waf" go test -tags wafintegration -run 'WafIntegration|Waf2Integration|CaddyEnvIntegration' -count=1 -v .
 
   # /api/stats und /api/hosts/daily mit ~2 Mio. synthetischen Zugriffen: roh gegen verdichtet, kalt.
   # Scheitert, wenn verdichtet 24h über 0,5 s oder 7d/30d über 1 s liegt.
