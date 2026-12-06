@@ -731,6 +731,7 @@ func (a *App) handleRequests(w http.ResponseWriter, r *http.Request, _ string) {
 	}
 	rows, err := a.listRequests(r.Context(), RequestFilter{
 		Host: q.Get("host"), IP: q.Get("ip"), Country: q.Get("country"), Status: q.Get("status"), Query: q.Get("q"),
+		Proto: q.Get("proto"), Path: q.Get("path"), Referer: q.Get("referer"),
 		HideBots: q.Get("hide_bots") == "1", Client: client, ExcludeClients: exclude,
 		Before: before, After: after, From: from, To: to, Limit: limit,
 	})
