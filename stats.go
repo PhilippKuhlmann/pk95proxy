@@ -452,11 +452,16 @@ func (a *App) listClients(ctx context.Context, f StatsFilter) ([]ClientCount, er
 // --- Zugriffsliste -------------------------------------------------------
 
 type RequestFilter struct {
-	Host     string
-	IP       string
-	Country  string
-	Status   string // "404", "5xx" oder leer
-	Query    string // Teilstring im Pfad
+	Host    string
+	IP      string
+	Country string
+	Status  string // "404", "5xx" oder leer
+	Query   string // Teilstring im Pfad
+	// Exakt wie die Schlüssel in /api/stats: protos, paths (Pfad ohne Query) und referers (voller
+	// Referer-Header, wie gespeichert).
+	Proto    string
+	Path     string
+	Referer  string
 	HideBots bool
 	Client   string
 	// Diese Clients ausblenden.
@@ -469,11 +474,19 @@ type RequestFilter struct {
 	Limit int
 }
 
-func (a *App) listRequests(ctx context.Context, f RequestFilter) ([]RequestRow, error) {
+// requestsQuery baut das SQL für listRequests.
+func requestsQuery(f RequestFilter) (string, []any, error) {
 	clauses := []string{}
 	args := []any{}
+	// Mit exaktem Pfad oder Referer ist deren Index fast immer der beste: Er liefert wenige Treffer
+	// schon in id-Reihenfolge. Das Plus hält den Planer von idx_requests_host_ts, der sonst den
+	// ganzen Zeitraum des Hosts liest und sortiert (gemessen 3 s statt unter 1 ms bei 2 Mio. Zeilen).
+	hostCol, tsCol := "host", "ts"
+	if f.Path != "" || f.Referer != "" {
+		hostCol, tsCol = "+host", "+ts"
+	}
 	if f.Host != "" {
-		clauses = append(clauses, "host = ?")
+		clauses = append(clauses, hostCol+" = ?")
 		args = append(args, f.Host)
 	}
 	if f.IP != "" {
@@ -488,14 +501,14 @@ func (a *App) listRequests(ctx context.Context, f RequestFilter) ([]RequestRow, 
 		if len(f.Status) == 3 && strings.HasSuffix(f.Status, "xx") {
 			base, err := strconv.Atoi(f.Status[:1])
 			if err != nil {
-				return nil, invalid("Ungültiger Statusfilter")
+				return "", nil, invalid("Ungültiger Statusfilter")
 			}
 			clauses = append(clauses, "status >= ? AND status < ?")
 			args = append(args, base*100, (base+1)*100)
 		} else {
 			code, err := strconv.Atoi(f.Status)
 			if err != nil {
-				return nil, invalid("Ungültiger Statusfilter")
+				return "", nil, invalid("Ungültiger Statusfilter")
 			}
 			clauses = append(clauses, "status = ?")
 			args = append(args, code)
@@ -506,6 +519,13 @@ func (a *App) listRequests(ctx context.Context, f RequestFilter) ([]RequestRow, 
 		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(f.Query)
 		args = append(args, "%"+escaped+"%")
 	}
+	// Exakte Vergleiche; die Indexe liefern die Treffer schon in id-Reihenfolge.
+	for _, c := range []struct{ col, v string }{{"proto", f.Proto}, {"path", f.Path}, {"referer", f.Referer}} {
+		if c.v != "" {
+			clauses = append(clauses, c.col+" = ?")
+			args = append(args, c.v)
+		}
+	}
 	if f.HideBots {
 		clauses = append(clauses, "is_bot = 0")
 	}
@@ -515,11 +535,11 @@ func (a *App) listRequests(ctx context.Context, f RequestFilter) ([]RequestRow, 
 	args = append(args, cArgs...)
 	// Über idx_requests_ts bzw. mit Host über idx_requests_host_ts.
 	if f.From > 0 {
-		clauses = append(clauses, "ts >= ?")
+		clauses = append(clauses, tsCol+" >= ?")
 		args = append(args, f.From)
 	}
 	if f.To > 0 {
-		clauses = append(clauses, "ts < ?")
+		clauses = append(clauses, tsCol+" < ?")
 		args = append(args, f.To)
 	}
 	if f.Before > 0 {
@@ -536,6 +556,14 @@ func (a *App) listRequests(ctx context.Context, f RequestFilter) ([]RequestRow, 
 	}
 	q += " ORDER BY id DESC LIMIT ?"
 	args = append(args, f.Limit)
+	return q, args, nil
+}
+
+func (a *App) listRequests(ctx context.Context, f RequestFilter) ([]RequestRow, error) {
+	q, args, err := requestsQuery(f)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := a.db.sql.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err

@@ -809,6 +809,27 @@ Core öffnet damit „Host + IP + Tag“ in den Zugriffen und filtert die Zugrif
 - Eine eigene Erkennung gibt es nicht: Ältere Versionen ignorieren `from` und `to`. Core erkennt 1.5.0 an
   `/api/hosts/visitors`.
 
+**Zugriffe nach Protokoll, Pfad und Referer (neu in 1.10.2).** `GET /api/requests` nimmt drei weitere,
+optionale Filter. Jeder vergleicht exakt mit dem Schlüssel aus der passenden Rangliste in `/api/stats`, ein
+Klick auf einen Eintrag dort öffnet also genau dessen Zugriffe:
+
+| Parameter | Schlüssel aus `/api/stats` | Form |
+|---|---|---|
+| `proto` | `protos` | wie gespeichert, z. B. `HTTP/3.0` (Groß- und Kleinschreibung zählt) |
+| `path` | `paths` | Pfad ohne Query, z. B. `/shop/kasse`; `q` bleibt die Teilstring-Suche |
+| `referer` | `referers` | voller Referer-Header wie gespeichert, also die ganze URL mit Pfad und Query, nicht nur der Host |
+
+- **Leer oder fehlend** heißt kein Filter. Ein unbekannter Wert ergibt eine leere Liste (200), keinen Fehler.
+- **Kombinierbar** mit allen anderen Filtern, mit `from`/`to` und mit `limit`, `before` und `after`.
+- **Schnell auch bei vielen Zugriffen:** Je Spalte gibt es einen Index (`idx_requests_proto`, `idx_requests_path`,
+  `idx_requests_referer`), der die Treffer schon in Listenreihenfolge liefert.
+  - Mit `path` oder `referer` nimmt die Abfrage deren Index auch dann, wenn `host` und ein Zeitraum dabei sind.
+  - Gemessen mit 2 Mio. Zugriffen: unter 1 ms, auch ohne Treffer. Ohne Index waren es 0,2–0,8 s, mit Host und
+    Zeitraum 3 s.
+- **Platz und Umstellung:** Die Indexe brauchen rund 20 % des Platzes der Rohdaten (94 MB bei 2 Mio. Zugriffen).
+  Sie entstehen beim ersten Start von 1.10.2, das dauert bei 2 Mio. Zugriffen rund 4 s.
+- **Keine eigene Zählroute:** `/api/requests` liefert die Liste, die Anzahl steht in `/api/stats`.
+
 **Zugriffe ohne Host (`host_type`).** Für Namen ohne eingerichteten Host antwortet Caddy mit der Standardseite und
 protokolliert den Host-Header, wie er kam. Wer die öffentliche IP direkt aufruft (Scanner, `http://<IP>` im
 Browser), erscheint deshalb mit der IP als Host, in „Aufrufe“ wie in den Zugriffen. Seit 1.5.0 tragen die Hosts in

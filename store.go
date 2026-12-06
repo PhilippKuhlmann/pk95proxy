@@ -135,6 +135,10 @@ CREATE INDEX IF NOT EXISTS idx_requests_host_ts ON requests(host, ts);
 CREATE INDEX IF NOT EXISTS idx_requests_ip ON requests(ip);
 -- Mit der rowid im Index liefert client = ? die Zugriffsliste ohne Sortieren in id-Reihenfolge.
 CREATE INDEX IF NOT EXISTS idx_requests_client ON requests(client);
+-- Exakte Filter in /api/requests (proto, path, referer); ebenfalls Treffer in id-Reihenfolge.
+CREATE INDEX IF NOT EXISTS idx_requests_proto ON requests(proto);
+CREATE INDEX IF NOT EXISTS idx_requests_path ON requests(path);
+CREATE INDEX IF NOT EXISTS idx_requests_referer ON requests(referer);
 CREATE TABLE IF NOT EXISTS health_checks(
 	id INTEGER PRIMARY KEY,
 	host_id INTEGER NOT NULL,
