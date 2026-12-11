@@ -1,7 +1,320 @@
+{{/*
+  Auswahlfeld wie x-input.combobox in Core (Alpine-Komponente "combobox" aus pk95.js).
+  dict: id, label, model (Eigenschaft für x-model), options (Ausdruck: JSON der Optionen),
+  placeholder, reset (Text oder leer), search, multiple, many.
+  Die Lage des Menüs kommt als Objekt (menuStyle), weil die CSP style="" verbietet.
+*/}}
+{{define "log-combobox"}}
+<div class="group/combobox relative" data-combobox
+    x-data="combobox({id: '{{.id}}', multiple: {{if .multiple}}true{{else}}false{{end}}, search: {{if .search}}true{{else}}false{{end}}, placeholder: '{{.placeholder}}', many: '{{or .many "ausgewählt"}}'})"
+    x-modelable="value" x-model="{{.model}}" :data-options="{{.options}}"
+    x-on:click.outside="close(false)" x-on:resize.window="place()" x-on:scroll.window.capture="place()">
+    <button type="button" x-ref="trigger" role="combobox" aria-haspopup="listbox" aria-controls="{{.id}}-list" aria-label="{{.label}}"
+        :aria-expanded="open.toString()" x-on:click="toggle()" x-on:keydown="key($event)"
+        class="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm shadow-xs focus:border-cerulean-500 focus:outline-hidden focus:ring-2 focus:ring-cerulean-500/40 dark:border-gray-700 dark:bg-gray-800">
+        <span class="truncate" :class="empty ? 'text-gray-500 dark:text-gray-400' : 'text-gray-900 dark:text-gray-100'" x-text="display">{{.placeholder}}</span>
+        <span class="shrink-0 text-gray-400 transition-transform" :class="open && 'rotate-180'">{{icon "chevron-down" "h-4 w-4"}}</span>
+    </button>
+    <div x-ref="menu" x-show="open" x-cloak :style="menuStyle(style)" x-transition.opacity.duration.100ms
+        class="fixed z-50 flex flex-col overflow-hidden rounded-lg border border-gray-200 bg-white text-sm shadow-xl dark:border-gray-700 dark:bg-gray-800">
+        {{if .search}}
+        <div class="border-b border-gray-100 p-2 dark:border-gray-700">
+            <input x-ref="search" type="text" x-model="query" x-on:input="active = 0; reveal()" x-on:keydown="key($event)" autocomplete="off"
+                role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="{{.id}}-list" :aria-activedescendant="items.length ? optId(active) : null"
+                aria-label="{{.label}} durchsuchen" placeholder="Suchen …"
+                class="w-full rounded-md border border-gray-300 bg-white px-2.5 py-2 text-sm text-gray-900 focus:border-cerulean-500 focus:outline-hidden focus:ring-2 focus:ring-cerulean-500/40 max-sm:py-2.5 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100">
+        </div>
+        {{end}}
+        {{if .reset}}
+        <button type="button" x-on:click="clear()" tabindex="-1"
+            class="border-b border-gray-100 px-3 py-2 text-left text-cerulean-700 hover:bg-gray-50 max-sm:py-3 dark:border-gray-700 dark:text-cerulean-300 dark:hover:bg-gray-700">{{.reset}}</button>
+        {{end}}
+        <ul id="{{.id}}-list" role="listbox" aria-label="{{.label}}" {{if .multiple}}aria-multiselectable="true"{{end}} tabindex="-1" class="min-h-0 flex-1 overflow-y-auto py-1">
+            <template x-for="(o, i) in items" :key="o.value">
+                <li role="presentation">
+                    <div x-show="o.head" x-text="o.head" aria-hidden="true" class="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400"></div>
+                    <div role="option" :id="optId(i)" :aria-selected="isSelected(o.value).toString()" x-on:click="choose(o)" x-on:mousemove="active = i"
+                        class="flex cursor-pointer items-center gap-2 px-3 py-2 max-sm:py-3"
+                        :class="active === i ? 'bg-cerulean-50 text-cerulean-900 dark:bg-gray-700 dark:text-white' : 'text-gray-800 dark:text-gray-100'">
+                        {{if .multiple}}
+                        <span class="flex h-4 w-4 shrink-0 items-center justify-center rounded border"
+                            :class="isSelected(o.value) ? 'border-cerulean-600 bg-cerulean-600 text-white' : 'border-gray-300 dark:border-gray-500'">
+                            <span x-show="isSelected(o.value)">{{icon "check" "h-3 w-3"}}</span>
+                        </span>
+                        {{else}}
+                        <span class="shrink-0 text-cerulean-600 dark:text-cerulean-400" :class="!isSelected(o.value) && 'invisible'">{{icon "check" "h-4 w-4"}}</span>
+                        {{end}}
+                        <span class="min-w-0 flex-1 truncate"><template x-for="p in parts(o.label)"><span :class="p.m && 'rounded-sm bg-amber-100 font-semibold text-gray-900 dark:bg-amber-500/30 dark:text-white'" x-text="p.t"></span></template></span>
+                        <span x-show="o.hint" x-text="o.hint" class="shrink-0 text-xs tabular-nums text-gray-500 dark:text-gray-400"></span>
+                    </div>
+                </li>
+            </template>
+            <li x-show="items.length === 0" role="presentation" class="px-3 py-3 text-gray-500 dark:text-gray-400">Keine Treffer</li>
+        </ul>
+    </div>
+</div>
+{{end}}
+
 {{define "content"}}
-<div class="flex flex-wrap w-full items-center justify-between gap-3 px-3 pt-4 pb-1">
-    <div class="flex min-w-0 flex-col">
-        <h1 class="flex flex-wrap items-center gap-3 text-2xl font-CoconPro text-gray-900 dark:text-gray-100">{{.Page.Label}}</h1>
+{{/* Wie Core: resources/views/modules/proxy/log.blade.php */}}
+<div x-data="log">
+    <div class="{{cls "header"}}">
+        <div class="flex min-w-0 flex-col"><h1 class="{{cls "h1"}}">Zugriffe</h1></div>
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+            <div class="flex items-center gap-2">
+                {{/* Spaltenauswahl, im Browser gemerkt */}}
+                <div class="relative" x-on:click.outside="columnsOpen = false" x-on:keydown.escape="columnsOpen = false; $refs.columnsButton.focus()">
+                    <button type="button" x-ref="columnsButton" x-on:click="columnsOpen = !columnsOpen" :aria-expanded="columnsOpen.toString()" aria-controls="log-columns" data-columns-button
+                        class="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-cerulean-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
+                        {{icon "list" "h-4 w-4"}}Spalten
+                    </button>
+                    <div id="log-columns" x-show="columnsOpen" x-cloak x-transition.opacity.duration.100ms role="group" aria-label="Spalten der Tabelle" data-columns
+                        class="absolute right-0 z-30 mt-1 w-60 rounded-lg border border-gray-200 bg-white p-2 text-sm shadow-xl dark:border-gray-700 dark:bg-gray-800">
+                        <template x-for="c in columnList" :key="c[0]">
+                            <label class="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-gray-50 dark:hover:bg-gray-700/60">
+                                <input type="checkbox" :checked="columns.includes(c[0])" x-on:click="toggleColumn(c[0], $event.target)" :data-column="c[0]"
+                                    class="rounded border-gray-300 text-cerulean-600 focus:ring-cerulean-500 dark:border-gray-600 dark:bg-gray-900">
+                                <span class="text-gray-800 dark:text-gray-100" x-text="c[1]"></span>
+                            </label>
+                        </template>
+                        <div class="mt-1 border-t border-gray-100 pt-1 dark:border-gray-700">
+                            <button type="button" x-on:click="resetColumns()" data-columns-reset
+                                class="w-full rounded-md px-2 py-1.5 text-left text-cerulean-700 hover:bg-gray-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-cerulean-500 dark:text-cerulean-300 dark:hover:bg-gray-700/60">Standard wiederherstellen</button>
+                        </div>
+                    </div>
+                </div>
+                <button type="button" x-on:click="live = !live" :aria-pressed="live.toString()"
+                    class="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
+                    <span class="h-2 w-2 rounded-full" :class="pf.dot(live ? 'good' : 'none') + (live ? ' animate-pulse' : '')"></span><span x-text="live ? 'Live' : 'Angehalten'"></span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    {{/* Filter: ab md immer offen, darunter öffnet sie der Knopf "Filter (n)" */}}
+    <div class="mx-3 mt-2">
+        <button type="button" x-on:click="filtersOpen = !filtersOpen" :aria-expanded="filtersOpen.toString()" aria-controls="log-filters" data-filters-toggle
+            class="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-cerulean-500 md:hidden dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200">
+            {{icon "search" "h-4 w-4"}}<span x-text="'Filter' + (activeFilters ? ' (' + activeFilters + ')' : '')">Filter</span>
+            <span class="text-gray-400 transition-transform" :class="filtersOpen && 'rotate-180'">{{icon "chevron-down" "h-4 w-4"}}</span>
+        </button>
+        <div id="log-filters" :class="{ 'max-md:hidden': !filtersOpen }" class="max-md:mt-2 max-md:hidden" data-filters>
+            <div class="grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
+                <div class="sm:col-span-2">
+                    <span class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Zeitraum</span>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div class="flex rounded-lg border border-gray-200 bg-white p-0.5 dark:border-gray-700 dark:bg-gray-800" role="group" aria-label="Zeitraum" data-segments="joined">
+                            <button type="button" x-on:click="setRange('all')" :aria-pressed="String(rangeActive === 'all')"
+                                class="rounded-md px-2.5 py-1 text-xs max-sm:min-h-9" :class="pf.segment(rangeActive === 'all')">Alle</button>
+                            <template x-for="[k, label] in Object.entries(ranges)" :key="k">
+                                <button type="button" x-on:click="setRange(k)" :aria-pressed="String(rangeActive === k)"
+                                    class="rounded-md px-2.5 py-1 text-xs max-sm:min-h-9" :class="pf.segment(rangeActive === k)" x-text="label"></button>
+                            </template>
+                        </div>
+                        <input type="date" x-model="day" aria-label="Tag" data-day-input class="rounded-lg border-gray-300 bg-white py-1 text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                    </div>
+                </div>
+                <div>
+                    <span class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Host</span>
+                    {{template "log-combobox" (dict "id" "cb-host" "label" "Host" "model" "host" "options" "hostOptions()" "placeholder" "Alle Hosts" "reset" "Alle Hosts" "search" true)}}
+                </div>
+                <div>
+                    <span class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Status</span>
+                    {{template "log-combobox" (dict "id" "cb-status" "label" "Status" "model" "status" "options" "statusOptions()" "placeholder" "Alle Status" "reset" "Alle Status" "search" true)}}
+                </div>
+                <div>
+                    <span class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">HTTP-Version</span>
+                    {{template "log-combobox" (dict "id" "cb-proto" "label" "HTTP-Version" "model" "proto" "options" "protoOptions()" "placeholder" "Alle Versionen" "reset" "Alle Versionen" "search" false)}}
+                </div>
+                <div>
+                    <label for="log-country" class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Land</label>
+                    <input id="log-country" type="search" list="log-countries" x-model.debounce.400ms="country" placeholder="z. B. DE" autocomplete="off"
+                        class="w-full rounded-lg border-gray-300 bg-white py-2 text-sm disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                    <datalist id="log-countries">
+                        <template x-for="it in (suggest.countries || [])" :key="it.key"><option :value="it.key" x-text="pf.country(it.key) + ' · ' + pf.num(it.count)"></option></template>
+                    </datalist>
+                </div>
+                <div>
+                    <label for="log-ip" class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">IP-Adresse</label>
+                    <input id="log-ip" type="search" list="log-ips" x-model.debounce.300ms="ip" placeholder="IP-Adresse" autocomplete="off"
+                        class="w-full rounded-lg border-gray-300 bg-white py-2 text-sm disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 font-mono">
+                    <datalist id="log-ips">
+                        <template x-for="it in (suggest.ips || [])" :key="it.key"><option :value="it.key" x-text="pf.num(it.count)"></option></template>
+                    </datalist>
+                </div>
+                <div>
+                    <span class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Client</span>
+                    {{template "log-combobox" (dict "id" "cb-client" "label" "Nur Client" "model" "client" "options" "clientOptions()" "placeholder" "Alle Clients" "reset" "Alle Clients" "search" true)}}
+                </div>
+                <div>
+                    <span class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Clients ausblenden</span>
+                    {{template "log-combobox" (dict "id" "cb-hidden" "label" "Clients ausblenden" "model" "hidden" "options" "hiddenOptions()" "placeholder" "Clients ausblenden …" "reset" "Alle zeigen" "search" true "multiple" true "many" "Clients ausgeblendet")}}
+                </div>
+                <div class="sm:col-span-2 md:col-span-1">
+                    <div class="mb-1 flex items-center justify-between gap-2">
+                        <label for="log-path" class="text-xs font-medium text-gray-600 dark:text-gray-300">Pfad</label>
+                        <label class="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300">
+                            <input type="checkbox" :checked="pathExact" x-on:click="setPathExact(!pathExact)" data-path-exact
+                                class="rounded border-gray-300 text-cerulean-600 focus:ring-cerulean-500 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-900">exakt
+                        </label>
+                    </div>
+                    <template x-if="pathExact">
+                        <input id="log-path" type="search" list="log-paths" x-model.debounce.400ms="path" placeholder="Pfad genau, z. B. /login" autocomplete="off"
+                            class="w-full rounded-lg border-gray-300 bg-white py-2 text-sm disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 font-mono">
+                    </template>
+                    <template x-if="!pathExact">
+                        <input id="log-path" type="search" list="log-paths" x-model.debounce.300ms="q" placeholder="Pfad enthält …" autocomplete="off"
+                            class="w-full rounded-lg border-gray-300 bg-white py-2 text-sm disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 font-mono">
+                    </template>
+                    <datalist id="log-paths">
+                        <template x-for="it in (suggest.paths || [])" :key="it.key"><option :value="it.key" x-text="pf.num(it.count)"></option></template>
+                    </datalist>
+                </div>
+                <div class="sm:col-span-2 md:col-span-1">
+                    <label for="log-referer" class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Verweis (genau)</label>
+                    <input id="log-referer" type="search" list="log-referers" x-model.debounce.400ms="referer" placeholder="https://…" autocomplete="off"
+                        class="w-full rounded-lg border-gray-300 bg-white py-2 text-sm disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300">
+                    <datalist id="log-referers">
+                        <template x-for="it in (suggest.referers || [])" :key="it.key"><option :value="it.key" x-text="pf.num(it.count)"></option></template>
+                    </datalist>
+                </div>
+                <div class="flex items-end pb-2">
+                    <label class="mt-1 inline-flex items-start gap-2">
+                        <input type="checkbox" x-model="hideBots" class="{{cls "checkbox"}}">
+                        <span class="text-sm text-gray-700 dark:text-gray-300">Bots ausblenden</span>
+                    </label>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    {{/* die gesetzten Filter, jeder entfernbar */}}
+    <template x-if="chips.length">
+        <div class="mx-3 mt-2 flex flex-wrap items-center gap-2" data-filter-chips>
+            <template x-for="c in chips" :key="c.key">
+                <button type="button" x-on:click="clearFilter(c.key)" data-tip="Filter entfernen" :aria-label="'Filter ' + c.text + ' entfernen'" :data-filter-chip="c.key"
+                    class="rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs text-gray-700 hover:border-rose-300 hover:bg-rose-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-cerulean-500 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:border-rose-800 dark:hover:bg-rose-950 max-w-80 truncate"
+                    x-text="c.text + ' ×'"></button>
+            </template>
+            <button type="button" x-show="chips.length > 1" x-on:click="clearAllFilters()" data-clear-filters class="text-xs text-cerulean-700 underline hover:no-underline dark:text-cerulean-300">Alle entfernen</button>
+        </div>
+    </template>
+
+    <template x-if="hidden.length">
+        <div class="mx-3 mt-2 flex flex-wrap items-center gap-2 text-xs" data-client-chips>
+            <span class="text-gray-600 dark:text-gray-300" x-text="(hidden.length === 1 ? '1 Client ausgeblendet' : hidden.length + ' Clients ausgeblendet') + ':'"></span>
+            <template x-for="n in hidden" :key="n">
+                <button type="button" x-on:click="showClient(n)" data-tip="Wieder zeigen"
+                    class="max-w-56 truncate rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-gray-700 hover:border-rose-300 hover:bg-rose-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:border-rose-800 dark:hover:bg-rose-950"
+                    x-text="n + ' ×'"></button>
+            </template>
+            <button type="button" x-on:click="showAllClients()" class="text-cerulean-700 underline hover:no-underline dark:text-cerulean-300">Alle zeigen</button>
+        </div>
+    </template>
+
+    {{/* dimmt, während ein Filter oder "Ältere laden" lädt (nicht beim Live-Abruf) */}}
+    <div class="loading-area" :aria-busy="busy.toString()" data-loading-area>
+        <template x-if="loadError">
+            <div class="{{cls "callout"}} m-3">
+                <div class="min-w-0 flex-1">
+                    <div class="{{cls "calloutH"}}">Zugriffe konnten nicht geladen werden</div>
+                    <div class="{{cls "calloutT"}}" x-text="loadError"></div>
+                </div>
+            </div>
+        </template>
+
+        <template x-if="loaded && !rows.length && !loadError">
+            <div class="{{cls "panel" "p-weit"}} m-3">
+                <div class="text-center">
+                    <div class="{{cls "h2"}}">Keine passenden Zugriffe</div>
+                    <p class="mt-2 text-sm text-gray-500" x-text="chips.length ? 'Entferne einen Filter oder wähle einen längeren Zeitraum.' : 'Hier erscheinen Anfragen, sobald sie über den Proxy laufen.'"></p>
+                </div>
+            </div>
+        </template>
+
+        {{/* ab md alle gewählten Spalten nebeneinander, darunter die ersten, der Rest in einer zweiten Zeile */}}
+        <template x-if="rows.length">
+            <div class="{{cls "panel"}} m-3 md:overflow-x-auto">
+                <table class="w-full text-left text-xs" data-log-table>
+                    <thead class="border-b border-gray-200 uppercase tracking-wide text-gray-500 dark:border-gray-700 dark:text-gray-400">
+                        <tr>
+                            <template x-for="k in shown" :key="k">
+                                <th :class="headClass(k)" :data-col="k" x-text="columnLabel(k)"></th>
+                            </template>
+                        </tr>
+                    </thead>
+                    <template x-for="r in rows" :key="r.id">
+                        <tbody>
+                            <tr x-on:click="toggle(r.id)" tabindex="0" :aria-expanded="isOpen(r.id).toString()"
+                                x-on:keydown.enter.prevent="toggle(r.id)" x-on:keydown.space.prevent="toggle(r.id)"
+                                class="border-t border-gray-100 dark:border-gray-700" :class="rowClass(r)">
+                                <template x-for="k in shown" :key="k">
+                                    <td :class="cellClass(k, r)" :data-tip="cellTip(k, r)">
+                                        <template x-if="k !== 'ip' && k !== 'client'"><span x-text="cellText(k, r)"></span></template>
+                                        <template x-if="k === 'ip'">
+                                            <span :data-tip="r.country ? pf.country(r.country) : null"><span x-text="(pf.flag(r.country) + ' ' + r.ip).trim()"></span>
+                                                <span x-show="r.country && r.country !== 'LAN' && !shown.includes('country')" class="text-gray-500 dark:text-gray-400" x-text="r.country"></span></span>
+                                        </template>
+                                        <template x-if="k === 'client'">
+                                            <span class="flex items-center gap-1">
+                                                <span class="truncate" x-text="r.client"></span>
+                                                <span x-show="r.is_bot && !shown.includes('bot')" class="shrink-0 rounded bg-gray-100 px-1 py-0.5 text-[10px] text-gray-600 dark:bg-gray-700 dark:text-gray-300">Bot</span>
+                                                {{/* Schnellaktion: diesen Client ausblenden (bei Hover/Fokus sichtbar) */}}
+                                                <button type="button" x-show="r.client" x-on:click.stop="hideClient(r.client)" :data-tip="'Client „' + r.client + '“ ausblenden'" :aria-label="'Client ' + r.client + ' ausblenden'"
+                                                    class="shrink-0 rounded p-0.5 text-gray-400 opacity-0 hover:bg-gray-100 hover:text-gray-700 focus:opacity-100 group-hover/client:opacity-100 dark:hover:bg-gray-700 dark:hover:text-gray-200">
+                                                    {{icon "eye-off" "h-3.5 w-3.5"}}
+                                                </button>
+                                            </span>
+                                        </template>
+                                    </td>
+                                </template>
+                            </tr>
+                            <template x-if="secondary.length">
+                                {{/* kleine Schirme: die übrigen gewählten Spalten als zweite Zeile */}}
+                                <tr x-on:click="toggle(r.id)" class="md:hidden" :class="rowClass(r)" data-second-line>
+                                    <td :colspan="primary.length" class="px-3 pb-1.5 pt-0">
+                                        <div class="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-gray-600 dark:text-gray-300">
+                                            <template x-for="k in secondary" :key="k">
+                                                <span class="min-w-0 max-w-full break-all"><span class="text-gray-400 dark:text-gray-500" x-text="columnLabel(k)"></span> <span x-text="secondText(k, r)"></span></span>
+                                            </template>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </template>
+                            <template x-if="isOpen(r.id)">
+                                <tr class="bg-gray-50 dark:bg-gray-900/40">
+                                    <td :colspan="shown.length" class="px-3 py-3">
+                                        <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
+                                            <dt class="text-gray-500">Pfad</dt><dd class="break-all font-mono" x-text="r.path"></dd>
+                                            <dt class="text-gray-500">Protokoll</dt><dd x-text="r.proto"></dd>
+                                            <dt class="text-gray-500">Download</dt><dd x-text="pf.bytes(r.bytes)"></dd>
+                                            <dt class="text-gray-500">Upload</dt><dd x-text="pf.bytes(r.bytes_in)"></dd>
+                                            <dt class="text-gray-500">Land</dt><dd x-text="pf.label(r.country)"></dd>
+                                            <dt class="text-gray-500">Client</dt><dd x-text="(r.client || '–') + (r.is_bot ? ' (Bot)' : '')"></dd>
+                                            <dt class="text-gray-500">User-Agent</dt><dd class="break-all" x-text="r.ua || '–'"></dd>
+                                            <dt class="text-gray-500">Verweis</dt><dd class="break-all" x-text="r.referer || '–'"></dd>
+                                        </dl>
+                                        <div class="mt-2 flex flex-wrap gap-2">
+                                            <button type="button" x-on:click.stop="filterBy('ip', r.ip)" class="{{cls "btn" "sm" "gray"}}">Nur diese IP-Adresse</button>
+                                            <button type="button" x-show="r.host" x-on:click.stop="filterBy('host', r.host)" class="{{cls "btn" "sm" "gray"}}">Nur dieser Host</button>
+                                            <button type="button" x-show="r.client" x-on:click.stop="onlyClient(r.client)" class="{{cls "btn" "sm" "gray"}}">Nur dieser Client</button>
+                                            <button type="button" x-show="r.client" x-on:click.stop="hideClient(r.client)" class="{{cls "btn" "sm" "gray"}}">
+                                                {{icon "eye-off" "h-3.5 w-3.5"}}<span x-text="'Client „' + r.client + '“ ausblenden'"></span>
+                                            </button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </template>
+                </table>
+                <template x-if="more">
+                    <div class="border-t border-gray-100 p-3 text-center dark:border-gray-700">
+                        <button type="button" x-on:click="older()" :disabled="busy" class="{{cls "btn" "sm" "gray"}}">Ältere laden</button>
+                    </div>
+                </template>
+            </div>
+        </template>
     </div>
 </div>
 {{end}}
