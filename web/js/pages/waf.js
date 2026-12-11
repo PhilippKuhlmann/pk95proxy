@@ -15,16 +15,10 @@ document.addEventListener('alpine:init', () => {
         3: 'Stufe 3: sehr streng, Ausnahmen nötig',
         4: 'Stufe 4: maximal, viele Fehlalarme',
     };
-    const METHODS = ['GET', 'HEAD', 'POST', 'OPTIONS', 'PUT', 'PATCH', 'DELETE',
-        'PROPFIND', 'PROPPATCH', 'MKCOL', 'COPY', 'MOVE', 'LOCK', 'UNLOCK', 'REPORT', 'SEARCH', 'MKCALENDAR', 'ACL'];
-    const LIMIT_NUMBERS = [
-        ['max_args', 'Parameter je Anfrage', 'Anzahl'],
-        ['arg_name_length', 'Länge eines Parameternamens', 'Zeichen'],
-        ['arg_length', 'Länge eines Parameterwerts', 'Zeichen'],
-        ['total_arg_length', 'Länge aller Parameter zusammen', 'Zeichen'],
-        ['max_file_size_kb', 'Größe einer hochgeladenen Datei', 'KB'],
-        ['combined_file_sizes_kb', 'Größe aller Dateien einer Anfrage', 'KB'],
-    ];
+    const { tuningForm, tuningPayload } = pf.waf;
+    const fieldErrors = pf.fieldErrors;
+    const METHODS = pf.waf.METHODS;
+    const LIMIT_NUMBERS = pf.waf.LIMIT_NUMBERS;
     const DEFAULTS = { paranoia: 1, anomaly_threshold: 5, body_limit_kb: 1024 };
     const FILTERS = ['host', 'rule', 'action', 'ip', 'country', 'q'];
     // Ab so vielen Hosts mit WAF listet der Reiter Ausnahmen nur Links, statt jeden Host zu laden.
@@ -33,11 +27,8 @@ document.addEventListener('alpine:init', () => {
     // Felder in „Erweitert“: Ein Fehler darin klappt den Bereich auf.
     const ADVANCED = ['detection_paranoia', 'anomaly_threshold', 'body_limit_kb', 'disabled_groups', 'limits'];
 
-    const lines = (text) => String(text || '').split(/\r\n|\r|\n/).map((l) => l.trim()).filter((l) => l !== '');
+    const lines = pf.lines;
     const strs = (list) => (Array.isArray(list) ? list.map(String) : []);
-    const int = (v) => (/^\d+$/.test(String(v ?? '').trim()) ? parseInt(String(v).trim(), 10) : String(v ?? '').trim());
-    const sameSet = (a, b) => Array.isArray(b) && a.every((x) => b.includes(x)) && b.every((x) => a.includes(x));
-    const unique = (list) => [...new Set(list)];
 
     /** Regeln, die die Punktzahl auswerten (949, 959, 980), bekommen keine Ausnahme. */
     function excludable(id) {
@@ -61,72 +52,9 @@ document.addEventListener('alpine:init', () => {
         return collections.includes(coll) && TARGET_NAME.test(name) ? target : null;
     }
 
-    /** 422-Felder → Formularschlüssel; ein Index wird zu „Zeile N: …“. */
-    function fieldErrors(fields) {
-        const out = {};
-        for (const [field, message] of Object.entries(fields || {})) {
-            let key = String(field);
-            let msg = String(message);
-            const m = key.match(/^(.+)\.(\d+)$/);
-            if (m) {
-                key = m[1];
-                msg = 'Zeile ' + (Number(m[2]) + 1) + ': ' + msg;
-            }
-            out[key] = out[key] ? out[key] + ' ' + msg : msg;
-        }
-        return out;
-    }
 
-    /** Die sechs Einstellungen, die ein Host von der Zentrale erbt, als Formularzustand. */
-    function tuningForm(w, defaults) {
-        w = Object.assign({}, DEFAULTS, w || {});
-        const limits = w.limits || {};
-        const list = (k) => strs(limits[k] ?? defaults[k] ?? []);
-        const form = {
-            paranoia: String(w.paranoia),
-            anomaly_threshold: String(w.anomaly_threshold),
-            body_limit_kb: String(w.body_limit_kb),
-            detection_paranoia: String(w.detection_paranoia ?? w.paranoia),
-            disabled_groups: strs(w.disabled_groups),
-            limits: {
-                allowed_methods: list('allowed_methods'),
-                allowed_content_types: list('allowed_content_types').join('\n'),
-                restricted_extensions: list('restricted_extensions').join('\n'),
-            },
-        };
-        LIMIT_NUMBERS.forEach(([k]) => { form.limits[k] = limits[k] !== null && limits[k] !== undefined ? String(limits[k]) : ''; });
-        return form;
-    }
 
-    /** Grenzwerte → API: was dem CRS-Standard entspricht, bleibt null. */
-    function limitsPayload(l, defaults) {
-        const methods = METHODS.filter((m) => (l.allowed_methods || []).map((x) => String(x).toUpperCase()).includes(m));
-        const types = unique(lines(l.allowed_content_types).map((t) => t.split(';')[0].trim().toLowerCase()));
-        const ext = unique(lines(String(l.restricted_extensions || '').replace(/[, ]/g, '\n'))
-            .map((e) => '.' + e.toLowerCase().replace(/^\.+/, '')));
-        const out = {
-            allowed_methods: sameSet(methods, defaults.allowed_methods) ? null : methods,
-            allowed_content_types: !types.length || sameSet(types, defaults.allowed_content_types) ? null : types,
-            restricted_extensions: sameSet(ext, defaults.restricted_extensions) ? null : ext,
-        };
-        LIMIT_NUMBERS.forEach(([k]) => {
-            const v = String(l[k] ?? '').trim();
-            out[k] = v === '' ? null : (/^\d+$/.test(v) ? parseInt(v, 10) : v);
-        });
-        return out;
-    }
 
-    function tuningPayload(f, defaults) {
-        const body = {
-            paranoia: int(f.paranoia),
-            detection_paranoia: int(f.detection_paranoia ?? f.paranoia),
-            anomaly_threshold: int(f.anomaly_threshold),
-            body_limit_kb: int(f.body_limit_kb),
-            disabled_groups: strs(f.disabled_groups),
-        };
-        if (defaults) body.limits = limitsPayload(f.limits || {}, defaults);
-        return body;
-    }
 
     Alpine.data('waf', () => ({
         tabs: TABS,

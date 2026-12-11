@@ -35,23 +35,15 @@ document.addEventListener('alpine:init', () => {
     };
     const PARANOIA = [['1', 'Stufe 1: Standard, kaum Fehlalarme'], ['2', 'Stufe 2: streng, gelegentlich Fehlalarme'],
         ['3', 'Stufe 3: sehr streng, Ausnahmen nötig'], ['4', 'Stufe 4: maximal, viele Fehlalarme']];
-    const METHODS = ['GET', 'HEAD', 'POST', 'OPTIONS', 'PUT', 'PATCH', 'DELETE',
-        'PROPFIND', 'PROPPATCH', 'MKCOL', 'COPY', 'MOVE', 'LOCK', 'UNLOCK', 'REPORT', 'SEARCH', 'MKCALENDAR', 'ACL'];
-    const LIMIT_NUMBERS = [
-        ['max_args', 'Parameter je Anfrage', 'Anzahl'],
-        ['arg_name_length', 'Länge eines Parameternamens', 'Zeichen'],
-        ['arg_length', 'Länge eines Parameterwerts', 'Zeichen'],
-        ['total_arg_length', 'Länge aller Parameter zusammen', 'Zeichen'],
-        ['max_file_size_kb', 'Größe einer hochgeladenen Datei', 'KB'],
-        ['combined_file_sizes_kb', 'Größe aller Dateien einer Anfrage', 'KB'],
-    ];
+    const { tuningForm, tuningPayload } = pf.waf;
+    const fieldErrors = pf.fieldErrors;
+    const METHODS = pf.waf.METHODS;
+    const LIMIT_NUMBERS = pf.waf.LIMIT_NUMBERS;
     const WAF_DEFAULTS = { mode: 'detect', paranoia: 1, anomaly_threshold: 5, body_limit_kb: 1024, profiles: [] };
 
     const splitDomains = (text) => String(text || '').split(/[\n,]+/).map((v) => v.trim()).filter((v) => v !== '');
-    const lines = (text) => String(text || '').split(/\r\n|\r|\n/).map((v) => v.trim()).filter((v) => v !== '');
+    const lines = pf.lines;
     const strs = (a) => (Array.isArray(a) ? a.map(String) : []);
-    const intOr = (v) => (/^\d+$/.test(String(v ?? '').trim()) ? parseInt(String(v).trim(), 10) : String(v ?? '').trim());
-    const sameSet = (a, b) => Array.isArray(b) && a.every((x) => b.includes(x)) && b.every((x) => a.includes(x));
     const dayLabel = (day) => day.slice(8, 10) + '.' + day.slice(5, 7) + '.';
 
     /** Host → Formular (Texte für die Felder), wie Hosts::toForm. */
@@ -95,24 +87,6 @@ document.addEventListener('alpine:init', () => {
         };
     }
 
-    /** Die sechs Einstellungen, die ein Host zentral erben kann, als Formular (Waf::tuningForm). */
-    function tuningForm(w, defaults) {
-        w = Object.assign({}, WAF_DEFAULTS, w || {});
-        defaults = defaults || {};
-        const limits = w.limits || {};
-        const list = (k) => strs(limits[k] ?? defaults[k] ?? []);
-        const form = {
-            paranoia: String(w.paranoia), anomaly_threshold: String(w.anomaly_threshold), body_limit_kb: String(w.body_limit_kb),
-            detection_paranoia: String(w.detection_paranoia ?? w.paranoia), disabled_groups: strs(w.disabled_groups),
-            limits: {
-                allowed_methods: list('allowed_methods'),
-                allowed_content_types: list('allowed_content_types').join('\n'),
-                restricted_extensions: list('restricted_extensions').join('\n'),
-            },
-        };
-        LIMIT_NUMBERS.forEach(([k]) => { form.limits[k] = limits[k] !== null && limits[k] !== undefined ? String(limits[k]) : ''; });
-        return form;
-    }
 
     function wafToForm(w) {
         w = Object.assign({}, WAF_DEFAULTS, w || {});
@@ -123,32 +97,7 @@ document.addEventListener('alpine:init', () => {
         }, tuningForm(w, w.defaults || {}));
     }
 
-    function limitsPayload(l, defaults) {
-        const methods = METHODS.filter((m) => (l.allowed_methods || []).map((x) => String(x).toUpperCase()).includes(m));
-        const types = [...new Set(lines(l.allowed_content_types).map((t) => t.split(';')[0].trim().toLowerCase()))];
-        const ext = [...new Set(lines(String(l.restricted_extensions || '').replace(/[, ]/g, '\n')).map((e) => '.' + e.toLowerCase().replace(/^\.+/, '')))];
-        const out = {
-            // Der CRS-Standard bleibt Standard (null), so folgt der Host späteren Änderungen daran.
-            allowed_methods: sameSet(methods, defaults.allowed_methods) ? null : methods,
-            allowed_content_types: !types.length || sameSet(types, defaults.allowed_content_types) ? null : types,
-            restricted_extensions: sameSet(ext, defaults.restricted_extensions) ? null : ext,
-        };
-        LIMIT_NUMBERS.forEach(([k]) => {
-            const v = String(l[k] ?? '').trim();
-            out[k] = v === '' ? null : (/^\d+$/.test(v) ? parseInt(v, 10) : v);
-        });
-        return out;
-    }
 
-    function tuningPayload(f, defaults) {
-        const body = {
-            paranoia: intOr(f.paranoia), detection_paranoia: intOr(f.detection_paranoia ?? f.paranoia),
-            anomaly_threshold: intOr(f.anomaly_threshold), body_limit_kb: intOr(f.body_limit_kb),
-            disabled_groups: strs(f.disabled_groups),
-        };
-        if (defaults) body.limits = limitsPayload(f.limits || {}, defaults);
-        return body;
-    }
 
     /** Körper für PUT /api/hosts/{id}/waf (Teil-Update, nie exceptions), wie Waf::payload mit v19. */
     function wafPayload(f, defaults, inherit) {
@@ -156,20 +105,6 @@ document.addEventListener('alpine:init', () => {
         return inherit ? body : Object.assign(body, tuningPayload(f, defaults));
     }
 
-    /** 422-Felder → Formularschlüssel ("bypass_cidrs.2" → bypass_cidrs, „Zeile 3: …“). */
-    function fieldErrors(fields) {
-        const out = {};
-        Object.entries(fields || {}).forEach(([field, message]) => {
-            let key = field;
-            const m = /^(.+)\.(\d+)$/.exec(field);
-            if (m) {
-                key = m[1];
-                message = 'Zeile ' + (parseInt(m[2], 10) + 1) + ': ' + message;
-            }
-            out[key] = out[key] ? out[key] + ' ' + message : String(message);
-        });
-        return out;
-    }
 
     Alpine.data('hosts', () => ({
         kinds: KINDS,

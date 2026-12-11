@@ -15,7 +15,6 @@ document.addEventListener('alpine:init', () => {
         custom: 'Verbindungen von anderswo werden sofort getrennt.',
     };
     const FIELDS = ['name', 'protocol', 'listen_port', 'target_host', 'target_port', 'access_mode', 'ip_allow', 'enabled', 'notes'];
-    const lines = (text) => String(text || '').split(/[\n,]+/).map((v) => v.trim()).filter((v) => v !== '');
 
     Alpine.data('streams', () => ({
         protos: PROTOS,
@@ -89,7 +88,7 @@ document.addEventListener('alpine:init', () => {
             const body = {
                 name: String(f.name), protocol: String(f.protocol), listen_port: parseInt(f.listen_port, 10) || 0,
                 target_host: String(f.target_host).trim(), target_port: parseInt(f.target_port, 10) || 0,
-                access_mode: String(f.access_mode), ip_allow: f.access_mode === 'custom' ? lines(f.ip_allow) : [],
+                access_mode: String(f.access_mode), ip_allow: f.access_mode === 'custom' ? pf.lines(String(f.ip_allow).replace(/,/g, '\n')) : [],
                 enabled: !!f.enabled, notes: String(f.notes),
             };
             this.busy = true;

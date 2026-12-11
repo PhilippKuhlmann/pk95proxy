@@ -145,8 +145,92 @@
         window.pk95.notice('error', (err && err.message) || 'Unbekannter Fehler');
     }
 
+    /** Zeilen eines Textfelds ohne Leerzeilen. */
+    const lines = (text) => String(text || '').split(/\r\n|\r|\n/).map((v) => v.trim()).filter((v) => v !== '');
+
+    /** 422-Felder der API → Formularschlüssel; ein Index wird zu „Zeile N: …“ ("bypass_cidrs.2"). */
+    function fieldErrors(fields) {
+        const out = {};
+        for (const [field, message] of Object.entries(fields || {})) {
+            let key = String(field);
+            let msg = String(message);
+            const m = key.match(/^(.+)\.(\d+)$/);
+            if (m) {
+                key = m[1];
+                msg = 'Zeile ' + (Number(m[2]) + 1) + ': ' + msg;
+            }
+            out[key] = out[key] ? out[key] + ' ' + msg : msg;
+        }
+        return out;
+    }
+
+    /**
+     * Web-Firewall: die sechs Einstellungen, die ein Host zentral erben kann (Core: Waf::tuningForm,
+     * Waf::payload). Gebraucht im Host-Dialog und in den zentralen Einstellungen der Web-Firewall.
+     */
+    const WAF_METHODS = ['GET', 'HEAD', 'POST', 'OPTIONS', 'PUT', 'PATCH', 'DELETE',
+        'PROPFIND', 'PROPPATCH', 'MKCOL', 'COPY', 'MOVE', 'LOCK', 'UNLOCK', 'REPORT', 'SEARCH', 'MKCALENDAR', 'ACL'];
+    const WAF_LIMIT_NUMBERS = [
+        ['max_args', 'Parameter je Anfrage', 'Anzahl'],
+        ['arg_name_length', 'Länge eines Parameternamens', 'Zeichen'],
+        ['arg_length', 'Länge eines Parameterwerts', 'Zeichen'],
+        ['total_arg_length', 'Länge aller Parameter zusammen', 'Zeichen'],
+        ['max_file_size_kb', 'Größe einer hochgeladenen Datei', 'KB'],
+        ['combined_file_sizes_kb', 'Größe aller Dateien einer Anfrage', 'KB'],
+    ];
+    const WAF_TUNING_DEFAULTS = { paranoia: 1, anomaly_threshold: 5, body_limit_kb: 1024 };
+    const strs = (a) => (Array.isArray(a) ? a.map(String) : []);
+    const intOr = (v) => (/^\d+$/.test(String(v ?? '').trim()) ? parseInt(String(v).trim(), 10) : String(v ?? '').trim());
+    const sameSet = (a, b) => Array.isArray(b) && a.every((x) => b.includes(x)) && b.every((x) => a.includes(x));
+
+    function tuningForm(w, defaults) {
+        w = Object.assign({}, WAF_TUNING_DEFAULTS, w || {});
+        defaults = defaults || {};
+        const limits = w.limits || {};
+        const list = (k) => strs(limits[k] ?? defaults[k] ?? []);
+        const form = {
+            paranoia: String(w.paranoia), anomaly_threshold: String(w.anomaly_threshold), body_limit_kb: String(w.body_limit_kb),
+            detection_paranoia: String(w.detection_paranoia ?? w.paranoia), disabled_groups: strs(w.disabled_groups),
+            limits: {
+                allowed_methods: list('allowed_methods'),
+                allowed_content_types: list('allowed_content_types').join('\n'),
+                restricted_extensions: list('restricted_extensions').join('\n'),
+            },
+        };
+        WAF_LIMIT_NUMBERS.forEach(([k]) => { form.limits[k] = limits[k] !== null && limits[k] !== undefined ? String(limits[k]) : ''; });
+        return form;
+    }
+
+    /** Grenzwerte → API: Was dem CRS-Standard entspricht, bleibt null, so folgt der Host späteren Änderungen. */
+    function limitsPayload(l, defaults) {
+        const methods = WAF_METHODS.filter((m) => (l.allowed_methods || []).map((x) => String(x).toUpperCase()).includes(m));
+        const types = [...new Set(lines(l.allowed_content_types).map((t) => t.split(';')[0].trim().toLowerCase()))];
+        const ext = [...new Set(lines(String(l.restricted_extensions || '').replace(/[, ]/g, '\n')).map((e) => '.' + e.toLowerCase().replace(/^\.+/, '')))];
+        const out = {
+            allowed_methods: sameSet(methods, defaults.allowed_methods) ? null : methods,
+            allowed_content_types: !types.length || sameSet(types, defaults.allowed_content_types) ? null : types,
+            restricted_extensions: sameSet(ext, defaults.restricted_extensions) ? null : ext,
+        };
+        WAF_LIMIT_NUMBERS.forEach(([k]) => {
+            const v = String(l[k] ?? '').trim();
+            out[k] = v === '' ? null : (/^\d+$/.test(v) ? parseInt(v, 10) : v);
+        });
+        return out;
+    }
+
+    function tuningPayload(f, defaults) {
+        const body = {
+            paranoia: intOr(f.paranoia), detection_paranoia: intOr(f.detection_paranoia ?? f.paranoia),
+            anomaly_threshold: intOr(f.anomaly_threshold), body_limit_kb: intOr(f.body_limit_kb),
+            disabled_groups: strs(f.disabled_groups),
+        };
+        if (defaults) body.limits = limitsPayload(f.limits || {}, defaults);
+        return body;
+    }
+
     window.pf = {
         num, dec, compact, bytes, ms, pct, uptime, duration, stamp, date, dateTime, time, plural,
-        country, flag, label, statusTone, dot, query, switchClass, knobClass, segment, chip, tab, fail,
+        country, flag, label, statusTone, dot, query, switchClass, knobClass, segment, chip, tab, fail, lines, fieldErrors,
+        waf: { METHODS: WAF_METHODS, LIMIT_NUMBERS: WAF_LIMIT_NUMBERS, tuningForm, limitsPayload, tuningPayload },
     };
 })();
