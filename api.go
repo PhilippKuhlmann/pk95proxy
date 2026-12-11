@@ -11,7 +11,6 @@ import (
 	"errors"
 	"io/fs"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -73,9 +72,8 @@ func (a *App) routes() http.Handler {
 		// Core-Modus: Anmeldung nur noch über den Token von Core, keine eigene Oberfläche.
 		a.coreRoutes(mux)
 		mux.HandleFunc("POST /api/login", coreWebOff)
-	} else {
-		mux.HandleFunc("POST /api/login", a.handleLogin)
 	}
+	// Ohne Core meldet man sich über das Formular unter /login an (ui.go).
 	mux.Handle("POST /api/logout", a.auth(a.handleLogout))
 	mux.Handle("GET /api/me", a.auth(a.handleMe))
 	mux.Handle("POST /api/password", a.auth(a.handlePassword))
@@ -150,16 +148,15 @@ func (a *App) routes() http.Handler {
 	if a.core.Enabled {
 		mux.HandleFunc("/", coreWebOff)
 	} else {
-		mux.Handle("GET /", cacheAssets(http.FileServerFS(sub)))
+		a.uiRoutes(mux, sub)
 	}
 	return securityHeaders(sameOrigin(mux))
 }
 
-// cacheAssets lässt große, unveränderliche Dateien im Browser liegen. Die Flaggen werden
-// sonst bei jeder neuen Zeile im Live-Log erneut angefragt.
+// cacheAssets lässt große, unveränderliche Dateien im Browser liegen: die Karte und die Schriften.
 func cacheAssets(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/flags/") || r.URL.Path == "/world.json" {
+		if strings.HasPrefix(r.URL.Path, "/ui/fonts/") || r.URL.Path == "/world.json" {
 			w.Header().Set("Cache-Control", "public, max-age=604800")
 		}
 		next.ServeHTTP(w, r)
@@ -188,7 +185,7 @@ func sameOrigin(next http.Handler) http.Handler {
 					return
 				}
 			}
-			if ct := r.Header.Get("Content-Type"); r.ContentLength != 0 && !strings.HasPrefix(ct, "application/json") {
+			if ct := r.Header.Get("Content-Type"); r.ContentLength != 0 && !strings.HasPrefix(ct, "application/json") && !formPath(r) {
 				writeError(w, http.StatusUnsupportedMediaType, "Es wird JSON erwartet")
 				return
 			}
@@ -295,53 +292,6 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
-	ip, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		ip = r.RemoteAddr
-	}
-	if a.limiter.blocked(ip) {
-		writeError(w, http.StatusTooManyRequests, "Zu viele Fehlversuche, bitte in 15 Minuten erneut versuchen")
-		return
-	}
-	var in struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-	if !readJSON(w, r, &in) {
-		return
-	}
-	var hash string
-	err = a.db.sql.QueryRow(`SELECT pw_hash FROM users WHERE username=?`, in.Username).Scan(&hash)
-	found := err == nil
-	if !found {
-		hash = string(dummyHash)
-	}
-	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil || !found {
-		a.limiter.fail(ip)
-		writeError(w, http.StatusUnauthorized, "Benutzername oder Passwort falsch")
-		return
-	}
-	a.limiter.reset(ip)
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		writeErr(w, err)
-		return
-	}
-	token := base64.RawURLEncoding.EncodeToString(raw)
-	expires := time.Now().Add(sessionLifetime)
-	if _, err := a.db.sql.Exec(`INSERT INTO sessions(token_hash,username,expires) VALUES(?,?,?)`, hashToken(token), in.Username, expires.Unix()); err != nil {
-		writeErr(w, err)
-		return
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookie, Value: token, Path: "/", Expires: expires,
-		HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
-	})
-	writeJSON(w, http.StatusOK, map[string]string{"username": in.Username})
-}
-
 type authedHandler func(w http.ResponseWriter, r *http.Request, user string)
 
 func (a *App) auth(next authedHandler) http.Handler {
@@ -354,16 +304,17 @@ func (a *App) auth(next authedHandler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "Ungültiger Token")
 			return
 		}
-		c, err := r.Cookie(sessionCookie)
-		if err == nil {
-			var user string
-			err = a.db.sql.QueryRow(`SELECT username FROM sessions WHERE token_hash=? AND expires>?`, hashToken(c.Value), time.Now().Unix()).Scan(&user)
-			if err == nil {
-				next(w, r, user)
-				return
-			}
+		user, token, ok := a.session(r)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "Bitte anmelden")
+			return
 		}
-		writeError(w, http.StatusUnauthorized, "Bitte anmelden")
+		// Jede schreibende Anfrage der Oberfläche trägt das CSRF-Token der Sitzung (pk95.api).
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !tokenEqual(csrfFor(token), requestCSRF(r)) {
+			writeError(w, http.StatusForbidden, "Ungültiges CSRF-Token, bitte die Seite neu laden")
+			return
+		}
+		next(w, r, user)
 	})
 }
 

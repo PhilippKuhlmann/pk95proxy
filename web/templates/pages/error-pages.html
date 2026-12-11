@@ -1,0 +1,53 @@
+{{define "content"}}
+{{/* Wie Core: resources/views/modules/proxy/error-pages.blade.php */}}
+<div x-data="errorPages">
+    {{template "page-header" "Fehlerseiten"}}
+
+    {{template "load-error"}}
+
+    <div class="{{cls "panel" "p-normal"}} m-3">
+        <p class="max-w-3xl text-sm {{cls "muted"}}">Das sehen Besucher im Browser, wenn Caddy selbst einen Fehler meldet, etwa bei einem ausgefallenen Dienst. Fehlerseiten, die eine Anwendung selbst sendet, bleiben unverändert. Apps und Schnittstellen bekommen weiterhin nur den Status.</p>
+        <form x-on:submit.prevent="save()" class="mt-3" novalidate>
+            <label class="mt-1 inline-flex items-start gap-2">
+                <input type="checkbox" x-model="enabled" class="{{cls "checkbox"}}">
+                <span class="text-sm text-gray-700 dark:text-gray-300">Eigene Fehlerseiten anzeigen</span>
+            </label>
+
+            <div x-show="enabled" class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <template x-for="[key, label, hint] in groups" :key="key">
+                    <fieldset class="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+                        <legend class="px-1 text-sm font-DINPro-bold text-gray-900 dark:text-gray-100" x-text="label"></legend>
+                        <span class="{{cls "hilfe"}}" x-text="hint"></span>
+                        <div class="{{cls "field"}} mt-3">
+                            <label class="{{cls "label"}}" :for="'ep-' + key + '-t'">Titel</label>
+                            <input :id="'ep-' + key + '-t'" type="text" maxlength="120" x-model="pages[key].title" class="{{cls "input"}}">
+                        </div>
+                        <div class="{{cls "field"}} mt-3">
+                            <label class="{{cls "label"}}" :for="'ep-' + key + '-x'">Text</label>
+                            <textarea :id="'ep-' + key + '-x'" rows="2" maxlength="1000" spellcheck="false" x-model="pages[key].text"
+                                class="mt-1 w-full min-w-0 resize-y rounded-lg font-sans text-sm leading-relaxed shadow-xs border-gray-300 focus:border-cerulean-500 focus:ring-cerulean-500 dark:border-gray-700 dark:bg-gray-700 dark:text-gray-100"></textarea>
+                        </div>
+                        <details class="mt-3" :open="openHtml[key]" x-on:toggle="openHtml[key] = $el.open">
+                            <summary class="cursor-pointer text-sm text-cerulean-700 dark:text-cerulean-300">Eigene HTML-Seite</summary>
+                            <div class="{{cls "field"}} mt-2">
+                                <label class="{{cls "label"}}" :for="'ep-' + key + '-h'">HTML, ersetzt Titel und Text</label>
+                                <textarea :id="'ep-' + key + '-h'" rows="5" spellcheck="false" x-model="pages[key].html" placeholder="<!doctype html> …" class="{{cls "textarea"}}"></textarea>
+                                <span class="{{cls "hilfe"}}" x-text="htmlHint"></span>
+                            </div>
+                        </details>
+                        <div class="mt-3 flex gap-2">
+                            <a :href="'/api/error-pages/preview/' + key" target="_blank" rel="noopener" class="{{cls "btn" "sm" "gray"}}">Vorschau</a>
+                            <button type="button" x-on:click="resetGroup(key)" class="{{cls "btn" "sm" "gray"}}">Zurücksetzen</button>
+                        </div>
+                    </fieldset>
+                </template>
+            </div>
+
+            <div class="mt-4 flex flex-wrap items-center gap-3">
+                <button type="submit" :disabled="busy || !loaded" class="{{cls "btn" "md" "blue"}}">Speichern</button>
+                <span class="text-xs text-gray-500">Die Vorschau zeigt den zuletzt gespeicherten Stand.</span>
+            </div>
+        </form>
+    </div>
+</div>
+{{end}}

@@ -130,6 +130,11 @@ Dann `http://192.0.2.10:8090` öffnen (Adresse des Servers), Benutzer `admin`, d
 nicht ins Internet freigeben, von außen per SSH-Tunnel (`ssh -L 8090:127.0.0.1:8090 root@server`). Die Länder-Datenbank
 lädt der Container beim ersten Start und dann monatlich selbst.
 
+Die Oberfläche sieht aus wie unter Core (hell und dunkel, ab 375 px Breite) und hat dieselben Seiten. Die Anmeldung
+setzt ein Sitzungs-Cookie (`HttpOnly`, `SameSite=Strict`, hinter HTTPS zusätzlich `Secure`), jede Änderung prüft ein
+CSRF-Token, und nach 8 Fehlversuchen ist die Anmeldung für die Adresse 15 Minuten gesperrt. Nur ohne Core gibt es
+zusätzlich Benachrichtigungen per Telegram und E-Mail, das eigene Passwort und die Updates unter *Wartung*.
+
 **Daten:**
 
 | Volume | Pfad im Container | Inhalt |
@@ -225,8 +230,20 @@ docker build --build-arg VERSION=dev -t pk95-proxy:dev .
 ```
 
 Die CI führt bei jedem Pull Request und Push auf `main` die Tests, den WAF-Test gegen den echten Caddy und die
-Statistik-Messung aus. Ein Image mit `latest` entsteht nur aus einem Release-Tag `vX.Y.Z`. Demo-Daten für die
-Screenshots liefert der Demo-Modus von PK95 Core. Aufbau und Dateien: [docs/development.md](docs/development.md).
+Statistik-Messung aus. Ein Image mit `latest` entsteht nur aus einem Release-Tag `vX.Y.Z`.
+
+Die Oberfläche mit Beispieldaten, ohne Caddy und ohne Netz (Anmeldung `admin` / `demo-passwort`), und daraus die
+Screenshots oben:
+
+```bash
+go run . demo -listen 127.0.0.1:8095
+```
+
+```bash
+node tools/screenshots.mjs http://127.0.0.1:8095 docs/screenshots
+```
+
+Aufbau und Dateien: [docs/development.md](docs/development.md).
 
 ## Fremde Daten
 
@@ -235,5 +252,5 @@ Alle Dateien liegen im Panel selbst, die Oberfläche lädt nichts von außen.
 | Daten | Quelle | Lizenz |
 |---|---|---|
 | Karte (`web/world.json`, erzeugt mit `tools/gen_world.py`) | [Natural Earth](https://www.naturalearthdata.com) über `world-atlas` 2.0.2 | gemeinfrei, ISC |
-| Flaggen (`web/flags/`) | [`flag-icons`](https://github.com/lipis/flag-icons) 7.2.3 | MIT, siehe `web/flags/LICENSE` |
+| UI-Kit (`web/ui/`) aus PK95 Core v1.35.0: Alpine.js, Tailwind CSS, Heroicons, Schrift Space Grotesk | PK95 Core | MIT; Space Grotesk: SIL OFL 1.1 |
 | Länder-Erkennung (`geoip.mmdb`) | [DB-IP Country Lite](https://db-ip.com) | CC BY 4.0 |

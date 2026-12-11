@@ -1,0 +1,302 @@
+{{define "content"}}
+{{/* Wie Core: resources/views/modules/proxy/views.blade.php und partials/visitors-dialog.blade.php (Views.php, Daily.php, Visitors.php) */}}
+<div x-data="views">
+    <div class="{{cls "header"}}">
+        <div class="flex min-w-0 flex-col">
+            <h1 class="{{cls "h1"}}">Aufrufe</h1>
+            <div class="mt-0.5 text-sm text-gray-500 dark:text-gray-400" x-text="'Echte Seitenaufrufe pro Host und Tag' + (data.computed_at ? ' · Stand ' + pf.time(data.computed_at) : '')">Echte Seitenaufrufe pro Host und Tag</div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+            <div class="flex rounded-lg border border-gray-200 bg-white p-0.5 dark:border-gray-700 dark:bg-gray-800" role="group" aria-label="Zeitraum" data-segments="joined" :aria-busy="busy && pending === 'days' ? 'true' : null">
+                <template x-for="[k, label] in rangeOptions" :key="k">
+                    <button type="button" x-on:click="setDays(k)" :aria-pressed="String(days === k)" :data-loading="busy && pending === 'days' && days === k ? '' : null"
+                        class="rounded-md px-3 py-1 text-sm" :class="pf.segment(days === k)" x-text="label"></button>
+                </template>
+            </div>
+        </div>
+    </div>
+
+    <div class="mx-3 mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+        {{template "combobox" (dict "class" "w-full sm:w-72" "search" true "id" "cb-views-host" "label" "Host" "model" "host" "options" "hostOptions" "placeholder" "Alle Hosts" "reset" "Alle Hosts")}}
+        <div class="flex rounded-lg border border-gray-200 bg-white p-0.5 dark:border-gray-700 dark:bg-gray-800 max-w-full overflow-x-auto" role="group" aria-label="Kennzahl" data-segments="joined" :aria-busy="busy && pending === 'metric' ? 'true' : null">
+            <template x-for="[k, label] in Object.entries(metrics)" :key="k">
+                <button type="button" x-on:click="setMetric(k)" :aria-pressed="String(metric === k)" :data-loading="busy && pending === 'metric' && metric === k ? '' : null"
+                    class="rounded-md px-3 py-1 text-sm whitespace-nowrap" :class="pf.segment(metric === k)" x-text="label"></button>
+            </template>
+        </div>
+    </div>
+
+    {{/* was fehlt, damit die Zahlen nicht für alle Zugriffe gehalten werden */}}
+    <p class="mx-3 mt-2 text-xs text-gray-500 dark:text-gray-400" data-left-out>
+        <template x-if="hidden.length">
+            <span>
+                <span x-text="'Ohne Bots und ohne ' + (hidden.length === 1 ? 'den ausgeblendeten Client' : hidden.length + ' ausgeblendete Clients')"></span>
+                <span class="text-gray-700 dark:text-gray-300" x-text="hidden.join(', ')"></span>
+                (<a href="/log" class="text-cerulean-700 hover:underline dark:text-cerulean-300">ändern unter Zugriffe</a>).
+            </span>
+        </template>
+        <template x-if="!hidden.length"><span>Ohne Bots.</span></template>
+        <template x-if="data.since">
+            <span>Seitenaufrufe werden seit <span x-text="dateLong(data.since)"></span> gezählt, frühere Tage sind geschätzt (<i>kursiv</i>).</span>
+        </template>
+    </p>
+
+    {{/* dunkelt ab, solange Zeitraum, Kennzahl, Host oder Reihenfolge laden (nicht beim Abfragen im Hintergrund) */}}
+    <div class="loading-area" :aria-busy="busy ? 'true' : null" data-loading-area>
+        <template x-if="!loaded && !error">
+            <div class="{{cls "panel"}} m-3 h-72 animate-pulse" aria-hidden="true"></div>
+        </template>
+        <template x-if="error">
+            <div class="{{cls "callout"}} m-3">
+                <div class="min-w-0 flex-1">
+                    <div class="{{cls "calloutH"}}">Aufrufe konnten nicht geladen werden</div>
+                    <div class="{{cls "calloutT"}}" x-text="error"></div>
+                </div>
+            </div>
+        </template>
+        <template x-if="loaded && !error && !rows.length">
+            <div class="{{cls "panel" "p-normal"}} m-3">
+                <p class="text-center text-sm text-gray-500 dark:text-gray-400" x-text="host !== '' ? 'Für ' + host + ' gibt es in diesem Zeitraum keine Aufrufe.' : 'In diesem Zeitraum gibt es keine Aufrufe.'"></p>
+            </div>
+        </template>
+        <template x-if="loaded && !error && rows.length">
+            <div>
+                <div class="{{cls "panel"}} relative m-3 overflow-x-auto">
+                    <table class="w-full border-separate border-spacing-0 text-right text-sm tabular-nums" data-views-table>
+                        <caption class="sr-only" x-text="metrics[metric] + ' pro Host und Tag, letzte ' + days + ' Tage'"></caption>
+                        <thead class="text-xs text-gray-500 dark:text-gray-400">
+                            <tr>
+                                <th scope="col" :aria-sort="ariaSort('host')" class="sticky left-0 z-10 bg-white dark:bg-gray-800 border-b border-gray-200 px-3 py-2 text-left font-medium dark:border-gray-700">
+                                    <button type="button" x-on:click="sortBy('host')" class="inline-flex items-center gap-1 rounded hover:text-gray-900 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-cerulean-500 dark:hover:text-white">Host <span aria-hidden="true" x-text="arrow('host')"></span></button>
+                                </th>
+                                <template x-for="day in data.days" :key="day">
+                                    <th scope="col" :aria-sort="ariaSort(day)" class="border-b border-gray-200 px-2 py-2 font-medium dark:border-gray-700" :class="estimated[day] ? 'italic' : ''"
+                                        :data-tip="estimated[day] ? estimatedText : null">
+                                        <button type="button" x-on:click="sortBy(day)" class="inline-flex flex-col items-end rounded leading-tight hover:text-gray-900 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-cerulean-500 dark:hover:text-white">
+                                            <span x-text="weekday(day)"></span><span class="whitespace-nowrap"><span x-text="label(day)"></span><span aria-hidden="true" x-text="arrow(day)"></span></span>
+                                            <span x-show="estimated[day]" class="sr-only">, geschätzt, vor Einführung der Seitenzählung</span>
+                                        </button>
+                                    </th>
+                                </template>
+                                <th scope="col" :aria-sort="ariaSort('total')" class="border-b border-gray-200 px-3 py-2 font-medium dark:border-gray-700">
+                                    <button type="button" x-on:click="sortBy('total')" class="inline-flex items-center gap-1 rounded hover:text-gray-900 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-cerulean-500 dark:hover:text-white">Summe <span aria-hidden="true" x-text="arrow('total')"></span></button>
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template x-for="r in rows.filter((x) => x.type === 'configured')" :key="'c' + r.host">
+                                {{template "views-row"}}
+                            </template>
+                        </tbody>
+                        <tbody x-show="rows.some((x) => x.type !== 'configured')">
+                            {{/* ohne eigenen Host: direkt auf die IP, ohne Host-Header, Namen ohne Host */}}
+                            <tr>
+                                <th scope="colgroup" :colspan="data.days.length + 2" class="border-b border-gray-200 bg-gray-50 px-3 pb-1.5 pt-3 text-left text-xs font-medium text-gray-500 dark:border-gray-700 dark:bg-gray-900/40 dark:text-gray-400" data-other-hosts>
+                                    <span class="sticky left-3 inline-block max-w-[min(48rem,calc(100vw-3.5rem))] whitespace-normal">Ohne eingerichteten Host: direkt auf die IP, ohne Host-Header oder ein Name, für den kein Host eingerichtet ist</span>
+                                </th>
+                            </tr>
+                            <template x-for="r in rows.filter((x) => x.type !== 'configured')" :key="'o' + r.host">
+                                {{template "views-row"}}
+                            </template>
+                        </tbody>
+                        <tfoot class="font-semibold text-gray-900 dark:text-gray-100">
+                            <tr>
+                                <th scope="row" class="sticky left-0 z-10 bg-white dark:bg-gray-800 px-3 py-2 text-left">Summe</th>
+                                <template x-for="day in data.days" :key="day">
+                                    <td class="px-2 py-2" :class="estimated[day] ? 'italic' : ''" x-text="pf.num(dayTotals[day])"></td>
+                                </template>
+                                <td class="px-3 py-2" x-text="pf.num(total)"></td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+                <div class="mx-3 mb-4 flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400" aria-hidden="true">
+                    wenig
+                    <template x-for="i in 5" :key="i"><span class="h-3 w-5 rounded-sm border border-gray-200 dark:border-gray-700" :class="heatClass(i)"></span></template>
+                    <span x-text="'viel ' + metrics[metric] + ' pro Tag'"></span>
+                </div>
+            </div>
+        </template>
+    </div>
+
+    {{/* Wer an einem Tag zugegriffen hat (ein Klick auf eine Zahl); ein Dialog zum Ansehen, ohne Formular */}}
+    <div x-on:pk95-close="closeVisitors()">
+        <template x-if="visitHost !== null">
+            <div class="fixed inset-0 z-[55] flex items-stretch justify-center sm:items-center sm:p-4"
+                x-data="modal({close: 'closeVisitors'})" x-on:keydown.escape.prevent.stop="requestClose()" x-on:keydown.tab="trap($event)" data-modal>
+                <div class="absolute inset-0 bg-gray-900/60 transition-opacity duration-150 dark:bg-black/70" :class="shown ? 'opacity-100' : 'opacity-0'"
+                    x-on:click="requestClose()" aria-hidden="true"></div>
+                <div x-ref="panel" role="dialog" aria-modal="true" aria-labelledby="visitors-dialog-title"
+                    class="relative flex h-dvh w-full flex-col bg-white shadow-xl transition-opacity duration-150 sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:rounded-xl sm:border sm:border-gray-200 dark:bg-gray-800 sm:dark:border-gray-700 sm:max-w-4xl"
+                    :class="shown ? 'opacity-100' : 'opacity-0'">
+                    <div class="flex shrink-0 items-start justify-between gap-3 border-b border-gray-200 px-5 py-4 dark:border-gray-700">
+                        <h2 id="visitors-dialog-title" class="min-w-0 text-lg font-CoconPro text-gray-900 dark:text-gray-100" x-text="hostLabel(visitHost) + ' · ' + weekday(visitDate) + ' ' + label(visitDate)"></h2>
+                        <button type="button" x-on:click="requestClose()" aria-label="Schließen" data-tip="Schließen"
+                            class="-m-1.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-cerulean-500 max-sm:h-11 max-sm:w-11 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-white">
+                            {{icon "x" "h-5 w-5"}}
+                        </button>
+                    </div>
+                    <div class="flex min-h-0 flex-1 flex-col">
+                        <div x-ref="body" class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 [&>*:first-child]:mt-0">
+                            {{template "visitors-body"}}
+                        </div>
+                        <div class="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-gray-200 px-5 py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-gray-700">
+                            <button type="button" x-on:click="requestClose()" class="{{cls "btn" "md" "gray" "modalFoot"}}">Schließen</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </template>
+    </div>
+</div>
+{{end}}
+
+{{/* Eine Zeile der Tabelle (r aus rows) */}}
+{{define "views-row"}}
+<tr>
+    <th scope="row" class="sticky left-0 z-10 bg-white dark:bg-gray-800 max-w-40 truncate border-b border-gray-100 px-3 py-1.5 text-left font-medium sm:max-w-64 dark:border-gray-700/60">
+        <template x-if="r.host === ''">
+            <span class="italic text-gray-600 dark:text-gray-300" x-text="hostLabel('')"></span>
+        </template>
+        <template x-if="r.host !== ''">
+            <a :href="'/log' + pf.query({host: r.host})" :data-tip="r.host + ': Zugriffe ansehen'" class="text-cerulean-700 hover:underline dark:text-cerulean-300" x-text="r.host"></a>
+        </template>
+        <template x-if="r.host !== '' && typeLabels[r.type]">
+            <span class="ml-1 rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-normal text-gray-600 max-sm:ml-0 max-sm:mt-0.5 max-sm:block max-sm:w-fit dark:bg-gray-700 dark:text-gray-300" :data-host-type="r.type" x-text="typeLabels[r.type]"></span>
+        </template>
+    </th>
+    <template x-for="day in data.days" :key="day">
+        <td class="border-b border-gray-100 p-0 dark:border-gray-700/60" :class="cellClass(r, day)" :data-tip="r.series[day] ? null : label(day) + ': keine Aufrufe'">
+            <template x-if="r.series[day]">
+                <button type="button" x-on:click="showVisitors(r.host, day)" data-visitors-cell
+                    :data-tip="tip(day, r.series[day]) + '\nBesucher anzeigen'"
+                    :aria-label="hostLabel(r.host) + ', ' + label(day) + ': ' + pf.num(r.values[day]) + ' ' + metrics[metric] + '. Besucher anzeigen'"
+                    class="block w-full cursor-pointer px-2 py-1.5 text-right tabular-nums hover:underline focus:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cerulean-500">
+                    <span x-show="r.values[day] > 0" x-text="pf.num(r.values[day])"></span><span x-show="r.values[day] <= 0" class="text-gray-400 dark:text-gray-500">–</span>
+                </button>
+            </template>
+            <template x-if="!r.series[day]">
+                <span class="block px-2 py-1.5 text-gray-300 dark:text-gray-600">–</span>
+            </template>
+        </td>
+    </template>
+    <td class="border-b border-gray-100 px-3 py-1.5 font-semibold text-gray-900 dark:border-gray-700/60 dark:text-gray-100" x-text="pf.num(r.total)"></td>
+</tr>
+{{end}}
+
+{{/* Inhalt des Besucher-Dialogs (visitors-dialog.blade.php) */}}
+{{define "visitors-body"}}
+<template x-if="typeLabels[visit.host_type]">
+    <p class="mb-3 text-xs text-gray-500 dark:text-gray-400" data-visit-host-type>
+        <span class="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-600 dark:bg-gray-700 dark:text-gray-300" x-text="typeLabels[visit.host_type]"></span>
+        Kein eingerichteter Host.
+    </p>
+</template>
+
+<div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex rounded-lg border border-gray-200 bg-white p-0.5 dark:border-gray-700 dark:bg-gray-800" role="group" aria-label="Was gezählt wird" data-segments="joined" :aria-busy="visitBusy ? 'true' : null">
+        <button type="button" x-on:click="setVisitAll(false)" :aria-pressed="String(!visitAll)" :data-loading="visitBusy && !visitAll ? '' : null" class="rounded-md px-3 py-1 text-sm whitespace-nowrap max-sm:py-2" :class="pf.segment(!visitAll)">Nur Seitenaufrufe</button>
+        <button type="button" x-on:click="setVisitAll(true)" :aria-pressed="String(visitAll)" :data-loading="visitBusy && visitAll ? '' : null" class="rounded-md px-3 py-1 text-sm whitespace-nowrap max-sm:py-2" :class="pf.segment(visitAll)">Alle Zugriffe</button>
+    </div>
+    <template x-if="visit.loaded && visit.error === null">
+        <p class="text-sm text-gray-600 dark:text-gray-300" data-visitors-summary x-text="visitSummary()"></p>
+    </template>
+</div>
+
+{{/* dunkelt ab, solange die Zählweise wechselt oder ein Client ausgeblendet wird */}}
+<div class="loading-area" :aria-busy="visitBusy ? 'true' : null">
+    <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+        <span x-text="hidden.length ? 'Ohne Bots und ohne ' + (hidden.length === 1 ? 'den ausgeblendeten Client ' : hidden.length + ' ausgeblendete Clients: ') + hidden.join(', ') + '.' : 'Ohne Bots.'"></span>
+        Die Hinweise an einem Besucher sind Beobachtungen, keine Bewertung.
+    </p>
+    <template x-if="visit.estimated">
+        <div class="{{cls "info"}} mt-3" data-visitors-estimated>
+            <div class="min-w-0 flex-1">
+                <div class="{{cls "infoH"}}">Seitenaufrufe an diesem Tag geschätzt</div>
+                <div class="{{cls "infoT"}}">
+                    Die Seitenzählung lief an diesem Tag noch nicht vollständig. Seitenaufrufe sind geschätzt, Zugriffe und Pfade sind genau.
+                    <span x-show="!visitAll">„Nur Seitenaufrufe“ listet hier nur Besucher mit geschätzten Seitenaufrufen. Die Besucherzahl in der Tabelle zählt alle Zugriffe, die Liste kann deshalb kürzer sein.</span>
+                </div>
+            </div>
+        </div>
+    </template>
+
+    <template x-if="visit.error !== null">
+        <div class="{{cls "callout"}} mt-3">
+            <div class="min-w-0 flex-1">
+                <div class="{{cls "calloutH"}}">Besucher konnten nicht geladen werden</div>
+                <div class="{{cls "calloutT"}}" x-text="visit.error"></div>
+            </div>
+        </div>
+    </template>
+    <template x-if="visit.error === null && visit.visitors_truncated">
+        <p class="mt-3 text-xs text-amber-700 dark:text-amber-300" data-visitors-truncated x-text="'Gezeigt werden die ' + pf.num(visit.visitors.length) + ' Besucher mit den meisten Aufrufen, insgesamt waren es ' + pf.num(visit.total_visitors || visit.visitors.length) + '.'"></p>
+    </template>
+
+    <template x-if="!visit.loaded && visit.error === null">
+        <div class="mt-3 h-40 animate-pulse rounded-lg border border-gray-200 dark:border-gray-700" aria-hidden="true"></div>
+    </template>
+    <template x-if="visit.loaded && visit.error === null && !visit.visitors.length">
+        <p class="mt-4 text-sm text-gray-500 dark:text-gray-400" x-text="'An diesem Tag gab es keine Besucher' + (visitAll ? '' : ' mit Seitenaufrufen') + '.'"></p>
+    </template>
+    <template x-if="visit.loaded && visit.error === null && visit.visitors.length">
+        <ul class="mt-3 divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-700 dark:border-gray-700" data-visitors>
+            <template x-for="(v, i) in visit.visitors" :key="v.ip">
+                <li x-data="{ open: false }">
+                    <button type="button" x-on:click="open = ! open" :aria-expanded="open.toString()" :aria-controls="'visitor-' + i + '-paths'"
+                        class="flex w-full items-start gap-3 px-3 py-3 text-left hover:bg-gray-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cerulean-500 dark:hover:bg-gray-700/40">
+                        <svg class="mt-1 h-4 w-4 shrink-0 text-gray-400 transition-transform" :class="open && 'rotate-180'" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" /></svg>
+                        <span class="min-w-0 flex-1">
+                            <span class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span class="break-all font-mono text-sm font-semibold text-gray-900 dark:text-gray-100" x-text="v.ip"></span>
+                                <template x-if="isLan(v)">
+                                    <span class="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200">Lokales Netz</span>
+                                </template>
+                                <template x-if="!isLan(v) && v.country !== ''">
+                                    <span class="text-xs text-gray-600 dark:text-gray-300"><span aria-hidden="true" x-text="pf.flag(v.country)"></span> <span x-text="pf.country(v.country)"></span></span>
+                                </template>
+                                <template x-for="hint in hints(v)" :key="hint">
+                                    <span class="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-200 dark:bg-amber-900/30 dark:text-amber-200 dark:ring-amber-800" data-visitor-hint x-text="hint"></span>
+                                </template>
+                            </span>
+                            <span class="mt-1 block text-xs text-gray-500 dark:text-gray-400" x-text="(v.clients.length ? v.clients.join(', ') : 'Client unbekannt') + ' · ' + clock(v.first) + '–' + clock(v.last) + ' Uhr'"></span>
+                        </span>
+                        <span class="shrink-0 text-right text-xs tabular-nums text-gray-500 dark:text-gray-400">
+                            <span class="block"><span class="text-sm font-semibold text-gray-900 dark:text-gray-100" x-text="pf.num(v.pages)"></span> Seiten</span>
+                            <span class="block" x-text="pf.num(v.requests) + ' Zugriffe'"></span>
+                        </span>
+                    </button>
+                    <div :id="'visitor-' + i + '-paths'" x-show="open" x-cloak class="border-t border-gray-100 bg-gray-50/70 px-3 py-3 dark:border-gray-700 dark:bg-gray-900/30">
+                        <template x-if="v.paths.length">
+                            <ol class="space-y-1 text-xs" :aria-label="'Aufrufe von ' + v.ip">
+                                <template x-for="(p, j) in v.paths" :key="j">
+                                    <li class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                        <span class="font-mono tabular-nums text-gray-500 dark:text-gray-400" x-text="clock(p.ts)"></span>
+                                        <span class="w-11 font-mono text-gray-600 dark:text-gray-300" x-text="p.method"></span>
+                                        <span class="w-8 font-mono font-semibold" :class="pf.statusTone(p.status)" x-text="p.status || '–'"></span>
+                                        <span class="min-w-0 flex-1 break-all font-mono text-gray-900 dark:text-gray-100" x-text="p.path"></span>
+                                        <span x-show="p.client !== ''" class="text-gray-500 dark:text-gray-400" x-text="p.client"></span>
+                                    </li>
+                                </template>
+                            </ol>
+                        </template>
+                        <template x-if="!v.paths.length">
+                            <p class="text-xs text-gray-500 dark:text-gray-400">Keine Pfade übermittelt.</p>
+                        </template>
+                        <template x-if="v.paths_truncated">
+                            <p class="mt-2 text-xs text-amber-700 dark:text-amber-300" data-paths-truncated>Gekürzt: Nicht alle Aufrufe dieses Besuchers sind aufgeführt. Alle zeigt „In Zugriffe öffnen“.</p>
+                        </template>
+                        <div class="mt-3 flex flex-wrap gap-2">
+                            <a :href="'/log' + pf.query({host: visitHost, ip: v.ip, day: visitDate})" class="{{cls "btn" "sm" "gray" "modalFoot"}}">In Zugriffe öffnen</a>
+                            <template x-for="c in v.clients" :key="c">
+                                <button type="button" x-on:click="hideClient(c)" class="{{cls "btn" "sm" "gray" "modalFoot"}}" x-text="'Client „' + c + '“ ausblenden'"></button>
+                            </template>
+                        </div>
+                    </div>
+                </li>
+            </template>
+        </ul>
+    </template>
+</div>
+{{end}}
+

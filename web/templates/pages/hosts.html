@@ -1,0 +1,606 @@
+{{define "content"}}
+{{/* Wie Core: resources/views/modules/proxy/hosts.blade.php (mit partials/waf-tuning und partials/daily-cell) */}}
+<div x-data="hosts">
+    <div class="{{cls "header"}}">
+        <div class="flex min-w-0 flex-col">
+            <h1 class="{{cls "h1"}}">Hosts</h1>
+            <div x-show="loaded" class="mt-0.5 text-sm {{cls "muted"}}" x-text="hosts.length + ' Hosts · ' + hosts.filter((h) => h.enabled).length + ' aktiv'"></div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+            <button type="button" x-show="!open" x-on:click="create()" class="{{cls "btn" "md" "blue"}}">{{icon "plus" "h-4 w-4"}}Host hinzufügen</button>
+        </div>
+    </div>
+
+    {{template "load-error"}}
+
+    <div x-on:pk95-close="open = false" x-on:submit.prevent="save()">
+        <template x-if="open">
+            {{template "modal-open" (dict "id" "host-form" "title" "editing === 'new' ? 'Host hinzufügen' : 'Host bearbeiten'" "size" "sm:max-w-3xl")}}
+                <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+                    <div class="{{cls "field"}}">
+                        <label class="{{cls "label"}}" for="h-kind">Art</label>
+                        <select id="h-kind" x-model="form.kind" class="{{cls "select"}}">
+                            <template x-for="[k, label] in Object.entries(kinds)" :key="k"><option :value="k" x-text="label" :selected="form.kind === k"></option></template>
+                        </select>
+                        <span class="{{cls "hilfe"}}" x-text="kindHints[form.kind]"></span>
+                    </div>
+                    <div class="{{cls "field"}} md:col-span-2">
+                        <label class="{{cls "label"}}" for="h-domains">Domains</label>
+                        <textarea id="h-domains" rows="2" spellcheck="false" x-model="form.domains" placeholder="app.example.com" class="{{cls "textarea"}}"></textarea>
+                        <span class="{{cls "hilfe"}}">Eine pro Zeile. Der Name muss per DNS auf diesen Server zeigen.</span>
+                    </div>
+                </div>
+
+                <template x-if="form.kind === 'proxy'">
+                    <div>
+                        <div class="{{cls "section"}}"><span class="{{cls "sectionT"}}">Ziel</span></div>
+                        <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-6">
+                            <div class="{{cls "field"}}">
+                                <label class="{{cls "label"}}" for="h-scheme">Protokoll</label>
+                                <select id="h-scheme" x-model="form.scheme" class="{{cls "select"}}">
+                                    <option value="http" :selected="form.scheme === 'http'">http</option>
+                                    <option value="https" :selected="form.scheme === 'https'">https</option>
+                                </select>
+                            </div>
+                            <div class="{{cls "field"}} md:col-span-3">
+                                <label class="{{cls "label"}}" for="h-host">Ziel-Host</label>
+                                <input id="h-host" type="text" spellcheck="false" x-model="form.upstream_host" placeholder="192.0.2.20" class="{{cls "input"}} font-mono">
+                            </div>
+                            <div class="{{cls "field"}} md:col-span-2">
+                                <label class="{{cls "label"}}" for="h-port">Port</label>
+                                <input id="h-port" type="number" min="1" max="65535" x-model="form.upstream_port" placeholder="8080" class="{{cls "input"}}">
+                            </div>
+                        </div>
+                        <template x-if="form.scheme === 'https'">
+                            <label class="mt-1 inline-flex items-start gap-2">
+                                <input type="checkbox" x-model="form.skip_verify" class="{{cls "checkbox"}}">
+                                <span class="text-sm text-gray-700 dark:text-gray-300">Zertifikat des Ziels nicht prüfen (für selbstsignierte Zertifikate)</span>
+                            </label>
+                        </template>
+                    </div>
+                </template>
+
+                <template x-if="form.kind === 'redirect'">
+                    <div>
+                        <div class="{{cls "section"}}"><span class="{{cls "sectionT"}}">Weiterleitung</span></div>
+                        <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-3">
+                            <div class="{{cls "field"}} md:col-span-2">
+                                <label class="{{cls "label"}}" for="h-rurl">Ziel-Adresse</label>
+                                <input id="h-rurl" type="text" spellcheck="false" x-model="form.redirect_url" placeholder="https://neue-domain.example.com" class="{{cls "input"}} font-mono">
+                            </div>
+                            <div class="{{cls "field"}}">
+                                <label class="{{cls "label"}}" for="h-rcode">Status</label>
+                                <select id="h-rcode" x-model="form.redirect_code" class="{{cls "select"}}">
+                                    <template x-for="[k, label] in redirectCodes" :key="k"><option :value="k" x-text="label" :selected="form.redirect_code === k"></option></template>
+                                </select>
+                                <span class="{{cls "hilfe"}}">Browser merken sich 301 und 308 sehr lange. Nimm 302, solange du nicht ganz sicher bist.</span>
+                            </div>
+                        </div>
+                        <label class="mt-1 inline-flex items-start gap-2">
+                            <input type="checkbox" x-model="form.redirect_keep_path" class="{{cls "checkbox"}}">
+                            <span class="text-sm text-gray-700 dark:text-gray-300">Pfad und Abfrage an die Ziel-Adresse anhängen</span>
+                        </label>
+                    </div>
+                </template>
+
+                <template x-if="form.kind === 'status'">
+                    <div>
+                        <div class="{{cls "section"}}"><span class="{{cls "sectionT"}}">Statusseite</span></div>
+                        <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-3">
+                            <div class="{{cls "field"}}">
+                                <label class="{{cls "label"}}" for="h-stitle">Titel der Seite</label>
+                                <input id="h-stitle" type="text" maxlength="80" x-model="form.status_title" placeholder="Status" class="{{cls "input"}}">
+                            </div>
+                            <div class="{{cls "field"}} md:col-span-2">
+                                <span class="{{cls "label"}}">Angezeigte Dienste</span>
+                                <template x-if="proxies().length">
+                                    <div class="mt-1 grid max-h-56 grid-cols-1 gap-x-4 overflow-y-auto rounded-lg border border-gray-200 p-2 sm:grid-cols-2 dark:border-gray-700">
+                                        <template x-for="p in proxies()" :key="p.id">
+                                            <label class="mt-1 inline-flex items-start gap-2">
+                                                <input type="checkbox" :value="String(p.id)" x-model="form.status_hosts" class="{{cls "checkbox"}}">
+                                                <span class="text-sm text-gray-700 dark:text-gray-300" x-text="p.domains[0] + (p.enabled ? '' : ' (deaktiviert)')"></span>
+                                            </label>
+                                        </template>
+                                    </div>
+                                </template>
+                                <template x-if="!proxies().length">
+                                    <p class="mt-1 text-sm text-gray-500">Es gibt noch keinen Reverse Proxy.</p>
+                                </template>
+                                <span class="{{cls "hilfe"}}">Besucher sehen die Domain und den Zustand, nie das Ziel oder interne Adressen.</span>
+                            </div>
+                        </div>
+                    </div>
+                </template>
+
+                <div class="mt-4">
+                    <label class="mt-1 inline-flex items-start gap-2">
+                        <input type="checkbox" x-model="form.enabled" class="{{cls "checkbox"}}">
+                        <span class="text-sm text-gray-700 dark:text-gray-300">Aktiv (Caddy holt dann sofort das Zertifikat)</span>
+                    </label>
+                </div>
+
+                <template x-if="form.kind === 'proxy'">
+                    <div>
+                        <div class="{{cls "section"}}"><span class="{{cls "sectionT"}}">Wartung</span></div>
+                        <label class="mt-1 inline-flex items-start gap-2">
+                            <input type="checkbox" x-model="form.maintenance" class="{{cls "checkbox"}}">
+                            <span class="text-sm text-gray-700 dark:text-gray-300">Wartungsseite statt des Dienstes anzeigen
+                                <span class="block text-xs {{cls "muted"}}">Während der Wartung gibt es keine Prüfung und keine Ausfallmeldungen.</span></span>
+                        </label>
+                        <template x-if="form.maintenance">
+                            <div class="mt-2 grid grid-cols-1 gap-3 pl-6">
+                                <label class="mt-1 inline-flex items-start gap-2">
+                                    <input type="checkbox" x-model="form.maintenance_bypass" class="{{cls "checkbox"}}">
+                                    <span class="text-sm text-gray-700 dark:text-gray-300">Aus internen Netzen weiter normal erreichbar</span>
+                                </label>
+                                <div class="{{cls "field"}}">
+                                    <label class="{{cls "label"}}" for="h-mtext">Text für diesen Host</label>
+                                    <textarea id="h-mtext" rows="2" maxlength="1000" x-model="form.maintenance_text" placeholder="Zum Beispiel: Wir sind gegen 18 Uhr wieder da." class="{{cls "textarea"}} font-sans text-sm"></textarea>
+                                    <span class="{{cls "hilfe"}}">Leer lassen für den Text von der Seite Fehlerseiten.</span>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+
+                <div class="{{cls "section"}}"><span class="{{cls "sectionT"}}">Zugriff</span></div>
+                <template x-if="form.kind !== 'redirect' && form.kind !== 'dead'">
+                    <div>
+                        <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
+                            <div class="{{cls "field"}}">
+                                <label class="{{cls "label"}}" for="h-al">Zugriffsliste</label>
+                                <select id="h-al" x-model="form.access_list_id" class="{{cls "select"}}">
+                                    <option value="0" :selected="form.access_list_id === '0'">Keine: öffentlich erreichbar</option>
+                                    <template x-for="l in lists" :key="l.id"><option :value="String(l.id)" x-text="l.name" :selected="form.access_list_id === String(l.id)"></option></template>
+                                </select>
+                                <span class="{{cls "hilfe"}}">Ohne Liste kann jeder mit dem Link den Dienst aufrufen. Listen, auch „Intern“ mit deinen internen Netzen, bearbeitest du unter Zugriffslisten.</span>
+                            </div>
+                        </div>
+                        <template x-if="listHasUsers(form.access_list_id)">
+                            <div class="{{cls "info"}} mt-3">
+                                <div class="min-w-0 flex-1">
+                                    <div class="{{cls "infoH"}}">Hinweis</div>
+                                    <div class="{{cls "infoT"}}">Apps und Schnittstellen können sich auf der Login-Seite nicht anmelden. Sie brauchen eine erlaubte IP-Adresse mit „Eine Bedingung genügt“.</div>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+                <template x-if="form.kind === 'proxy'">
+                    <div class="mt-2">
+                        <label class="mt-1 inline-flex items-start gap-2">
+                            <input type="checkbox" x-model="form.block_exploits" class="{{cls "checkbox"}}">
+                            <span class="text-sm text-gray-700 dark:text-gray-300">Häufige Angriffe blockieren (Block Common Exploits)
+                                <span class="block text-xs {{cls "muted"}}">Antwortet mit 403 auf typische SQL- und Datei-Injection, bekannte Angriffs- und Spam-Muster und einige Werkzeuge, Regeln wie in Nginx Proxy Manager. Dazu auf .git, .env und wp-config.php. Das kann selten auch echte Anfragen treffen, etwa eine unkodierte Adresse wie ?redirect=http://…</span></span>
+                        </label>
+                    </div>
+                </template>
+
+                <template x-if="form.kind === 'proxy' && wafOn">
+                    <div>
+                        <div class="{{cls "section"}}"><span class="{{cls "sectionT"}}">Web-Firewall</span></div>
+                        <p class="mt-1 text-xs {{cls "muted"}}">Prüft Anfragen mit den OWASP-Regeln (Coraza). Jeder Treffer erhöht die Punktzahl der Anfrage; ab der Schwelle gilt sie als Angriff.</p>
+                        <template x-if="wafError">
+                            <div class="{{cls "callout"}} mt-2">
+                                <div class="min-w-0 flex-1">
+                                    <div class="{{cls "calloutH"}}">Regeln nicht geladen</div>
+                                    <div class="{{cls "calloutT"}}" x-text="'Der Host läuft gerade ohne Web-Firewall: ' + wafError"></div>
+                                </div>
+                            </div>
+                        </template>
+                        <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
+                            <div class="{{cls "field"}}">
+                                <label class="{{cls "label"}}" for="w-mode">Modus</label>
+                                <select id="w-mode" x-model="waf.mode" class="{{cls "select"}}">
+                                    <template x-for="[k, label] in Object.entries(wafModes)" :key="k"><option :value="k" x-text="label" :selected="waf.mode === k"></option></template>
+                                </select>
+                                <span class="{{cls "hilfe"}}" x-text="wafModeHints[waf.mode]"></span>
+                                <template x-if="wafErr('mode')"><p role="status" class="mt-1.5 text-xs text-red-600 dark:text-red-400" x-text="wafErr('mode')"></p></template>
+                            </div>
+                        </div>
+                        <template x-if="wafProfiles.length">
+                            <div class="{{cls "field"}} mt-3">
+                                <span class="{{cls "label"}}">Anwendungsprofile</span>
+                                <div class="mt-1 flex flex-col gap-1">
+                                    <template x-for="p in wafProfiles" :key="p.id">
+                                        <label class="inline-flex items-start gap-2 text-sm text-gray-700 dark:text-gray-300">
+                                            <input type="checkbox" :value="p.id" x-model="waf.profiles" class="{{cls "checkbox"}}">
+                                            <span><span x-text="p.label || p.id"></span><span x-show="p.description" class="block text-xs {{cls "muted"}}" x-text="p.description"></span></span>
+                                        </label>
+                                    </template>
+                                </div>
+                                <span class="{{cls "hilfe"}}">Nehmen Regeln zurück, die bei dieser Anwendung zu Fehlalarmen führen.</span>
+                                <template x-if="wafErr('profiles')"><p role="status" class="mt-1.5 text-xs text-red-600 dark:text-red-400" x-text="wafErr('profiles')"></p></template>
+                            </div>
+                        </template>
+
+                        <div class="mt-4">
+                            <label class="mt-1 inline-flex items-start gap-2">
+                                <input type="checkbox" x-model="wafInherit" class="{{cls "checkbox"}}">
+                                <span class="text-sm text-gray-700 dark:text-gray-300">Zentrale Einstellungen verwenden
+                                    <span class="block text-xs {{cls "muted"}}">Strenge, Grenzwerte und Regelgruppen kommen aus den zentralen Einstellungen der Seite Web-Firewall. Ausnahmen und eigene Netze bleiben pro Host.</span></span>
+                            </label>
+                        </div>
+                        <div class="mt-3">
+                            <template x-if="wafInherit">
+                                <p class="mb-2 text-xs {{cls "muted"}}">
+                                    Gilt wie zentral eingestellt.
+                                    <a href="/waf?tab=einstellungen" class="text-cerulean-700 underline hover:no-underline dark:text-cerulean-300">Zentral bearbeiten</a>
+                                </p>
+                            </template>
+                            {{/* partials/waf-tuning: ein Formular, gebunden an tune() = wafEffective (erbt, nur Anzeige) oder waf */}}
+                            <div :class="wafInherit ? 'opacity-70' : ''">
+                                <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+                                    <div class="{{cls "field"}}">
+                                        <label class="{{cls "label"}}" for="w-paranoia">Strenge beim Blockieren</label>
+                                        <select id="w-paranoia" x-model="tune().paranoia" x-on:change="raiseDetection()" :disabled="wafInherit" class="{{cls "select"}}">
+                                            <template x-for="[k, label] in paranoia" :key="k"><option :value="k" x-text="label" :selected="tune().paranoia === k"></option></template>
+                                        </select>
+                                        <span class="{{cls "hilfe"}}">Höhere Stufen finden mehr, melden aber auch öfter harmlose Anfragen. Ab Stufe 3 brauchen die meisten Anwendungen Ausnahmen.</span>
+                                        <template x-if="wafErr('paranoia')"><p role="status" class="mt-1.5 text-xs text-red-600 dark:text-red-400" x-text="wafErr('paranoia')"></p></template>
+                                    </div>
+                                </div>
+
+                                <div class="mt-3 rounded-lg border border-gray-200 dark:border-gray-700">
+                                    <button type="button" x-on:click="wafAdvanced = !wafAdvanced" :aria-expanded="String(wafAdvanced)" aria-controls="w-advanced"
+                                        class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm font-medium text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-700/40 max-md:min-h-11">
+                                        <span>Erweitert <span x-show="adjusted()" class="font-normal text-cerulean-700 dark:text-cerulean-300" x-text="'· ' + adjusted() + ' angepasst'"></span></span>
+                                        <span class="shrink-0 transition-transform" :class="wafAdvanced ? 'rotate-180' : ''">{{icon "chevron-down" "h-4 w-4"}}</span>
+                                    </button>
+                                    <div id="w-advanced" x-show="wafAdvanced" x-cloak class="space-y-5 border-t border-gray-200 px-3 py-3 dark:border-gray-700">
+                                        <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+                                            <div class="{{cls "field"}}">
+                                                <label class="{{cls "label"}}" for="w-detect">Zusätzlich nur erkennen bis</label>
+                                                <select id="w-detect" x-model="tune().detection_paranoia" :disabled="wafInherit" class="{{cls "select"}}">
+                                                    <template x-for="[k, label] in detectionLevels()" :key="k"><option :value="k" x-text="label" :selected="tune().detection_paranoia === k"></option></template>
+                                                </select>
+                                                <span class="{{cls "hilfe"}}">Regeln oberhalb der Blockstufe protokollieren nur. So siehst du, was eine strengere Stufe treffen würde.</span>
+                                                <template x-if="wafErr('detection_paranoia')"><p role="status" class="mt-1.5 text-xs text-red-600 dark:text-red-400" x-text="wafErr('detection_paranoia')"></p></template>
+                                            </div>
+                                            <div class="{{cls "field"}}">
+                                                <label class="{{cls "label"}}" for="w-threshold">Schwelle</label>
+                                                <input id="w-threshold" type="number" min="2" max="100" x-model="tune().anomaly_threshold" :disabled="wafInherit" class="{{cls "input"}} w-32">
+                                                <span class="{{cls "hilfe"}}">Punktzahl ab der eine Anfrage als Angriff gilt, 2 bis 100. Standard 5.</span>
+                                                <template x-if="wafErr('anomaly_threshold')"><p role="status" class="mt-1.5 text-xs text-red-600 dark:text-red-400" x-text="wafErr('anomaly_threshold')"></p></template>
+                                            </div>
+                                            <div class="{{cls "field"}}">
+                                                <label class="{{cls "label"}}" for="w-body">Body prüfen bis (KB)</label>
+                                                <input id="w-body" type="number" min="0" max="8192" x-model="tune().body_limit_kb" :disabled="wafInherit" class="{{cls "input"}} w-32">
+                                                <span class="{{cls "hilfe"}}">0 bis 8192, 0 = Body nicht prüfen. Standard 1024.</span>
+                                                <template x-if="wafErr('body_limit_kb')"><p role="status" class="mt-1.5 text-xs text-red-600 dark:text-red-400" x-text="wafErr('body_limit_kb')"></p></template>
+                                            </div>
+                                        </div>
+
+                                        <template x-if="wafGroups.length">
+                                            <div class="{{cls "field"}}">
+                                                <span class="{{cls "label"}}">Regelgruppen abschalten</span>
+                                                <div class="mt-1 grid grid-cols-1 gap-x-6 gap-y-3 md:grid-cols-2">
+                                                    <template x-for="[kindKey, kindLabel] in groupKinds" :key="kindKey">
+                                                        <div x-show="groupsOf(kindKey).length">
+                                                            <div class="{{cls "sectionT"}}" x-text="kindLabel"></div>
+                                                            <div class="mt-1 flex flex-col gap-1">
+                                                                <template x-for="g in groupsOf(kindKey)" :key="g.id">
+                                                                    <label class="inline-flex items-start gap-2 text-sm text-gray-700 dark:text-gray-300">
+                                                                        <input type="checkbox" :value="g.id" x-model="tune().disabled_groups" :disabled="wafInherit" class="{{cls "checkbox"}} disabled:opacity-60">
+                                                                        <span><span x-text="g.label || g.id"></span><span x-show="g.description" class="block text-xs {{cls "muted"}}" x-text="g.description"></span></span>
+                                                                    </label>
+                                                                </template>
+                                                            </div>
+                                                        </div>
+                                                    </template>
+                                                </div>
+                                                <span class="{{cls "hilfe"}}">Nur was es sicher nicht gibt, etwa Java bei PHP-Anwendungen. Eine Angriffsart abzuschalten schwächt den Schutz deutlich.</span>
+                                                <template x-if="wafErr('disabled_groups')"><p role="status" class="mt-1.5 text-xs text-red-600 dark:text-red-400" x-text="wafErr('disabled_groups')"></p></template>
+                                            </div>
+                                        </template>
+
+                                        <div>
+                                            <div class="text-sm font-medium text-gray-700 dark:text-gray-300">Grenzwerte und Erlaubtes</div>
+                                            <template x-if="tuneDefaults() === null">
+                                                <p class="mt-1 text-xs {{cls "muted"}}">Grenzwerte stellst du nach dem Anlegen des Hosts ein.</p>
+                                            </template>
+                                            <template x-if="tuneDefaults() !== null">
+                                                <div>
+                                                    <p class="mt-1 text-xs {{cls "muted"}}">Vorbelegt mit dem Standard der OWASP-Regeln. Was dem Standard entspricht, folgt auch künftigen Änderungen daran.</p>
+                                                    <div class="{{cls "field"}} mt-3">
+                                                        <span class="{{cls "label"}}">Erlaubte Methoden</span>
+                                                        <div class="mt-1 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4 md:grid-cols-6">
+                                                            <template x-for="m in methods" :key="m">
+                                                                <label class="inline-flex items-center gap-2 font-mono text-xs text-gray-700 dark:text-gray-300">
+                                                                    <input type="checkbox" :value="m" x-model="tune().limits.allowed_methods" :disabled="wafInherit"
+                                                                        class="rounded border-gray-300 text-cerulean-600 focus:ring-cerulean-500 disabled:opacity-60 dark:border-gray-600 dark:bg-gray-700"><span x-text="m"></span>
+                                                                </label>
+                                                            </template>
+                                                        </div>
+                                                        <template x-if="wafErr('limits.allowed_methods')"><p role="status" class="mt-1.5 text-xs text-red-600 dark:text-red-400" x-text="wafErr('limits.allowed_methods')"></p></template>
+                                                    </div>
+                                                    <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
+                                                        <div class="{{cls "field"}}">
+                                                            <label class="{{cls "label"}}" for="w-ctypes">Erlaubte Content-Types</label>
+                                                            <textarea id="w-ctypes" rows="4" spellcheck="false" x-model="tune().limits.allowed_content_types" :disabled="wafInherit" class="{{cls "textarea"}} disabled:opacity-60"></textarea>
+                                                            <span class="{{cls "hilfe"}}">Einer pro Zeile, ohne Parameter. Leer = Standard.</span>
+                                                            <template x-if="wafErr('limits.allowed_content_types')"><p role="status" class="mt-1.5 text-xs text-red-600 dark:text-red-400" x-text="wafErr('limits.allowed_content_types')"></p></template>
+                                                        </div>
+                                                        <div class="{{cls "field"}}">
+                                                            <label class="{{cls "label"}}" for="w-ext">Verbotene Dateiendungen</label>
+                                                            <textarea id="w-ext" rows="4" spellcheck="false" x-model="tune().limits.restricted_extensions" :disabled="wafInherit" class="{{cls "textarea"}} disabled:opacity-60"></textarea>
+                                                            <span class="{{cls "hilfe"}}">Eine pro Zeile, etwa .bak. Ganz leer = keine verboten.</span>
+                                                            <template x-if="wafErr('limits.restricted_extensions')"><p role="status" class="mt-1.5 text-xs text-red-600 dark:text-red-400" x-text="wafErr('limits.restricted_extensions')"></p></template>
+                                                        </div>
+                                                    </div>
+                                                    <div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
+                                                        <template x-for="[k, label, unit] in limitNumbers" :key="k">
+                                                            <div class="{{cls "field"}}">
+                                                                <label class="{{cls "label"}}" :for="'w-' + k" x-text="label"></label>
+                                                                <input :id="'w-' + k" type="number" min="1" x-model="tune().limits[k]" :disabled="wafInherit" placeholder="kein Limit" class="{{cls "input"}}">
+                                                                <span class="{{cls "hilfe"}}" x-text="limitHint(k, unit)"></span>
+                                                                <template x-if="wafErr('limits.' + k)"><p role="status" class="mt-1.5 text-xs text-red-600 dark:text-red-400" x-text="wafErr('limits.' + k)"></p></template>
+                                                            </div>
+                                                        </template>
+                                                    </div>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="{{cls "field"}} mt-3">
+                            <label class="{{cls "label"}}" for="w-bypass">Web-Firewall umgehen für</label>
+                            <textarea id="w-bypass" rows="2" spellcheck="false" x-model="waf.bypass_cidrs" placeholder="192.0.2.0/24" class="{{cls "textarea"}}"></textarea>
+                            <span class="{{cls "hilfe"}}">Netze oder Adressen, eine pro Zeile, höchstens 50. Anfragen von dort prüft die Web-Firewall nicht und protokolliert sie nicht. Dazu kommen die Netze aus den zentralen Einstellungen.</span>
+                            <template x-if="wafErr('bypass_cidrs')"><p role="status" class="mt-1.5 text-xs text-red-600 dark:text-red-400" x-text="wafErr('bypass_cidrs')"></p></template>
+                        </div>
+                        <template x-if="editing !== 'new'">
+                            <div class="mt-3">
+                                <div class="text-sm font-medium text-gray-700 dark:text-gray-300">Ausnahmen</div>
+                                <template x-if="!wafExceptions.length">
+                                    <p class="mt-1 text-xs {{cls "muted"}}">Keine. Ausnahmen legst du auf der Seite Web-Firewall direkt aus einem Treffer an.</p>
+                                </template>
+                                <template x-if="wafExceptions.length">
+                                    <ul class="mt-1 divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-700 dark:border-gray-700">
+                                        <template x-for="e in wafExceptions" :key="e.id">
+                                            <li class="flex items-start justify-between gap-2 px-3 py-2 text-sm">
+                                                <div class="min-w-0">
+                                                    <span class="font-mono" x-text="'Regel ' + e.rule_id"></span>
+                                                    <span class="{{cls "muted"}}" x-text="e.path_prefix ? 'unter ' + e.path_prefix : 'überall'"></span>
+                                                    <span x-show="e.target" class="font-mono text-xs {{cls "muted"}}" x-text="'· nur ' + e.target"></span>
+                                                    <span x-show="e.note" class="block text-xs {{cls "muted"}}" x-text="e.note"></span>
+                                                </div>
+                                                <button type="button" data-tip="Ausnahme löschen" aria-label="Ausnahme löschen" x-on:click="deleteException(e)"
+                                                    class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white shadow-xs transition-colors focus:outline-hidden focus:ring-2 focus:ring-offset-2 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:hover:bg-gray-700 dark:focus:ring-offset-gray-800 text-red-600 hover:border-red-300 hover:bg-red-50 focus:ring-red-500 dark:text-red-400">
+                                                    {{icon "trash" "h-4 w-4"}}
+                                                </button>
+                                            </li>
+                                        </template>
+                                    </ul>
+                                </template>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+
+                <div class="{{cls "section"}}"><span class="{{cls "sectionT"}}">Verschlüsselung</span></div>
+                <div class="mt-2 flex flex-col gap-1">
+                    <label class="mt-1 inline-flex items-start gap-2">
+                        <input type="checkbox" x-model="form.force_https" class="{{cls "checkbox"}}">
+                        <span class="text-sm text-gray-700 dark:text-gray-300">HTTPS erzwingen
+                            <span x-show="!form.force_https" class="block text-xs {{cls "muted"}}">Ohne HTTPS-Zwang ist der Dienst auch unverschlüsselt über Port 80 erreichbar. Nur für alte Geräte sinnvoll, die kein HTTPS können.</span></span>
+                    </label>
+                    <label class="mt-1 inline-flex items-start gap-2">
+                        <input type="checkbox" x-model="form.hsts" :disabled="!form.force_https" class="{{cls "checkbox"}} disabled:opacity-60">
+                        <span class="text-sm text-gray-700 dark:text-gray-300">HSTS senden (Browser erzwingen ein Jahr lang HTTPS)</span>
+                    </label>
+                </div>
+                <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div class="{{cls "field"}}">
+                        <label class="{{cls "label"}}" for="h-tls">TLS-Mindestversion</label>
+                        <select id="h-tls" x-model="form.tls_min" class="{{cls "select"}}">
+                            <option value="1.2" :selected="form.tls_min === '1.2'">TLS 1.2: passt für fast alle Geräte</option>
+                            <option value="1.3" :selected="form.tls_min === '1.3'">TLS 1.3: nur aktuelle Geräte</option>
+                        </select>
+                    </div>
+                </div>
+                <label class="mt-1 inline-flex items-start gap-2">
+                    <input type="checkbox" x-model="form.tls_bsi" class="{{cls "checkbox"}}">
+                    <span class="text-sm text-gray-700 dark:text-gray-300">An BSI TR-02102-2 (2026-01) ausrichten
+                        <span class="block text-xs {{cls "muted"}}">TLS 1.2 nur noch mit AES-GCM und Forward Secrecy, Schlüsseleinigung nur mit den Kurven P-256, P-384 und P-521. Dadurch entfällt die quantensichere Schlüsseleinigung, die Browser sonst nutzen, weil das BSI sie noch nicht empfiehlt. Volle Konformität ist nicht möglich: TLS 1.3 bietet weiter auch ChaCha20 an, das lässt sich in Caddy nicht abschalten.</span></span>
+                </label>
+
+                <div class="{{cls "section"}}"><span class="{{cls "sectionT"}}">Erweitert</span></div>
+                <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div class="{{cls "field"}}">
+                        <label class="{{cls "label"}}" for="h-sec">Sicherheits-Header</label>
+                        <select id="h-sec" x-model="form.security_headers" class="{{cls "select"}}">
+                            <template x-for="[k, label] in secHeaders" :key="k"><option :value="k" x-text="label" :selected="form.security_headers === k"></option></template>
+                        </select>
+                        <span class="{{cls "hilfe"}}">Header, die die Anwendung selbst sendet, bleiben unverändert. „Streng“ verhindert das Einbetten in andere Seiten, zum Beispiel in ein Home-Assistant-Dashboard.</span>
+                    </div>
+                    <div class="{{cls "field"}}">
+                        <label class="{{cls "label"}}" for="h-notes">Notiz</label>
+                        <input id="h-notes" type="text" maxlength="500" x-model="form.notes" class="{{cls "input"}}">
+                    </div>
+                </div>
+                <template x-if="form.kind === 'proxy'">
+                    <label class="mt-1 inline-flex items-start gap-2">
+                        <input type="checkbox" x-model="form.upstream_host_header" class="{{cls "checkbox"}}">
+                        <span class="text-sm text-gray-700 dark:text-gray-300">Host-Header auf das Ziel setzen (nötig bei manchen externen Diensten)</span>
+                    </label>
+                </template>
+            {{template "modal-close" (dict)}}
+        </template>
+    </div>
+
+    <div class="m-3 flex flex-wrap items-center justify-between gap-2">
+        {{/* Während der Suche zählen die Reiter die Treffer. */}}
+        <div class="flex flex-wrap gap-1" role="group" aria-label="Art" data-segments="chips">
+            <template x-for="[k, label] in kindTabs" :key="k">
+                <button type="button" x-on:click="filter(k)" :aria-pressed="String(kindFilter === k)"
+                    class="rounded-lg border px-3 py-1.5 text-sm transition-colors" :class="pf.chip(kindFilter === k)"
+                    x-text="label + ' (' + count(k) + ')'"></button>
+            </template>
+        </div>
+        <template x-if="hosts.length">
+            <label class="relative block w-full sm:w-72">
+                <span class="sr-only">Hosts durchsuchen …</span>
+                {{icon "search" "pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400"}}
+                <input type="search" autocomplete="off" spellcheck="false" placeholder="Hosts durchsuchen …" x-model.debounce.250ms="q"
+                    x-on:keydown.escape.prevent="if ($el.value !== '') { q = ''; $el.value = '' } else { $el.blur() }"
+                    class="w-full rounded-lg border border-gray-300 bg-white py-2 pl-8 pr-3 text-sm text-gray-900 placeholder:text-gray-400 focus:border-cerulean-500 focus:ring-cerulean-500 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100">
+            </label>
+        </template>
+    </div>
+
+    <template x-if="loaded && !shown().length && !loadError && searching()">
+        <div class="m-3 flex flex-col items-center gap-2 rounded-xl border border-dashed border-gray-300 px-4 py-8 text-center dark:border-gray-600">
+            {{icon "search" "h-6 w-6 text-gray-400"}}
+            <p class="text-sm text-gray-700 dark:text-gray-300">Keine Hosts für „<span class="font-medium break-all" x-text="q.trim()"></span>“ gefunden<span x-text="kindFilter ? ' (Art: ' + kinds[kindFilter] + ')' : ''"></span>.</p>
+            <button type="button" x-on:click="q = ''" class="text-sm font-medium text-cerulean-700 hover:underline dark:text-cerulean-300">Suche zurücksetzen</button>
+        </div>
+    </template>
+
+    <template x-if="loaded && !shown().length && !loadError && !searching()">
+        <div class="{{cls "panel" "p-normal"}} m-3">
+            <div class="text-center">
+                <div class="{{cls "h2"}}" x-text="empty[kindFilter][0]"></div>
+                <p class="mx-auto mt-2 max-w-xl text-sm {{cls "muted"}}" x-text="empty[kindFilter][1]"></p>
+                <button type="button" x-show="!open" x-on:click="create()" class="{{cls "btn" "md" "blue"}} mt-4">Host hinzufügen</button>
+            </div>
+        </div>
+    </template>
+
+    <template x-if="shown().length">
+        {{/* Ein Markup für beide Ansichten: unter md ist jede Zeile eine Karte (grid), ab md eine Tabellenzeile. */}}
+        <div class="{{cls "panel"}} relative m-3 overflow-x-auto">
+            <table class="block w-full text-left text-sm md:table">
+                <thead class="hidden border-b border-gray-200 text-xs uppercase tracking-wide text-gray-500 md:table-header-group dark:border-gray-700 dark:text-gray-400">
+                    <tr>
+                        <th class="px-3 py-3 xl:px-4">Aktiv</th><th class="px-3 py-3 xl:px-4">Domains</th><th class="px-3 py-3 xl:px-4">Ziel</th>
+                        <th class="px-3 py-3 xl:px-4">Zertifikat</th>
+                        <th class="px-3 py-3 xl:px-4"><span :data-tip="dailyNote">Aufrufe</span><span class="sr-only" x-text="' (' + dailyNote + ')'"></span></th>
+                        <th class="hidden px-3 py-3 xl:table-cell xl:px-4">Zugriff</th><th class="px-3 py-3 xl:px-4"></th>
+                    </tr>
+                </thead>
+                <tbody class="block divide-y divide-gray-100 md:table-row-group dark:divide-gray-700">
+                    <template x-for="x in shown()" :key="x.id">
+                        <tr class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-3 px-4 py-4 md:table-row md:p-0" :class="x.enabled ? '' : 'opacity-60'">
+                            <td class="align-top md:px-3 md:py-3 xl:px-4">{{template "switch" (dict "on" "x.enabled" "label" "x.domains[0] + ' aktiv'" "click" "toggle(x)")}}</td>
+                            <td class="min-w-0 align-top md:px-3 md:py-3 xl:px-4">
+                                <div class="flex flex-col break-all md:break-normal">
+                                    <template x-for="d in x.domains" :key="d">
+                                        <div class="flex items-center gap-1">
+                                            <a :href="'/log?host=' + encodeURIComponent(d)" data-tip="Zugriffe ansehen" class="min-w-0 font-medium text-cerulean-700 hover:underline dark:text-cerulean-300"><template x-for="(p, i) in highlight(d)" :key="i"><span :class="p.m ? 'rounded-sm bg-amber-200 px-0.5 text-inherit dark:bg-amber-500/40' : ''" x-text="p.t"></span></template></a>
+                                            <template x-if="openUrl(d)">
+                                                <a :href="openUrl(d)" target="_blank" rel="noopener noreferrer"
+                                                    :data-tip="x.enabled ? openUrl(d) + ' in neuem Tab öffnen' : 'Host ist deaktiviert'"
+                                                    :aria-label="openUrl(d) + ' in neuem Tab öffnen' + (x.enabled ? '' : ' (Host ist deaktiviert)')"
+                                                    class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-gray-100 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-cerulean-500 max-md:h-11 max-md:w-11 dark:hover:bg-gray-700"
+                                                    :class="x.enabled ? 'text-gray-500 hover:text-cerulean-700 dark:text-gray-400 dark:hover:text-cerulean-300' : 'text-gray-300 dark:text-gray-600'">
+                                                    {{icon "external" "h-4 w-4"}}
+                                                </a>
+                                            </template>
+                                        </div>
+                                    </template>
+                                </div>
+                                <div class="mt-1 flex flex-wrap gap-1">
+                                    <span x-show="x.kind !== 'proxy'" class="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-300" x-text="kinds[x.kind]"></span>
+                                    <span x-show="x.maintenance" class="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900 dark:bg-amber-900 dark:text-amber-100" x-text="x.maintenance_bypass ? 'Wartung, intern erreichbar' : 'Wartung'"></span>
+                                    {{/* Web-Firewall: Fehler beim Laden der Regeln, sonst der Modus */}}
+                                    <span x-show="wafErrors[x.id]" class="rounded bg-rose-100 px-1.5 py-0.5 text-xs text-rose-800 dark:bg-rose-900/60 dark:text-rose-100" :data-tip="wafErrors[x.id] || null">WAF-Fehler</span>
+                                    <span x-show="!wafErrors[x.id] && x.kind === 'proxy' && x.waf_mode === 'block'" class="rounded bg-green-100 px-1.5 py-0.5 text-xs text-green-800 dark:bg-green-900/60 dark:text-green-100">WAF blockiert</span>
+                                    <span x-show="!wafErrors[x.id] && x.kind === 'proxy' && x.waf_mode === 'detect'" class="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-300">WAF erkennt</span>
+                                    <span x-show="x.kind === 'proxy' && x.waf_inherit === false" class="rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-300">Eigene WAF-Einstellungen</span>
+                                </div>
+                                <div x-show="x.notes" class="mt-1 text-xs {{cls "muted"}}" x-text="x.notes"></div>
+                            </td>
+                            <td class="col-span-2 min-w-0 break-all align-top md:whitespace-nowrap md:break-normal md:px-3 md:py-3 xl:px-4">
+                                <div class="mb-1 text-[11px] uppercase tracking-wide text-gray-500 md:hidden dark:text-gray-400">Ziel</div>
+                                <template x-if="x.kind === 'redirect'">
+                                    <div>
+                                        <div class="font-mono text-xs" x-text="x.redirect_url"></div>
+                                        <div class="text-xs text-gray-500" x-text="'Status ' + x.redirect_code + (x.redirect_keep_path ? ', Pfad bleibt erhalten' : '')"></div>
+                                    </div>
+                                </template>
+                                <template x-if="x.kind === 'dead'"><span class="text-gray-500">Antwortet mit 404</span></template>
+                                <template x-if="x.kind === 'status'"><span x-text="(x.status_hosts || []).length + ' ' + ((x.status_hosts || []).length === 1 ? 'Dienst' : 'Dienste') + ' öffentlich sichtbar'"></span></template>
+                                <template x-if="x.kind === 'proxy'">
+                                    <div>
+                                        <div class="flex items-center gap-2 font-mono text-xs">
+                                            <span x-show="known(x)" class="h-2 w-2 rounded-full" :class="pf.dot(check(x).upstream_up ? 'good' : 'bad')"></span>
+                                            <span x-text="target(x)"></span>
+                                        </div>
+                                        <div x-show="known(x) && !check(x).upstream_up" class="mt-1 whitespace-normal text-xs text-rose-700 dark:text-rose-300" x-text="check(x).upstream_error || 'Ziel nicht erreichbar'"></div>
+                                    </div>
+                                </template>
+                            </td>
+                            <td class="col-span-2 align-top text-xs md:px-3 md:py-3 xl:px-4">
+                                <div class="mb-1 text-[11px] uppercase tracking-wide text-gray-500 md:hidden dark:text-gray-400">Zertifikat</div>
+                                <span x-show="!x.enabled" class="{{cls "muted"}}">Deaktiviert</span>
+                                <span x-show="x.enabled && !checks[x.id]" class="{{cls "muted"}}">Wird geprüft …</span>
+                                <template x-if="x.enabled && checks[x.id]">
+                                    <div>
+                                        <template x-for="d in checks[x.id].domains || []" :key="d.domain">
+                                            <div>
+                                                <template x-if="d.status === 'ok'">
+                                                    <div class="flex items-center gap-2" :data-tip="'Ausgestellt von ' + (d.issuer || '')">
+                                                        <span class="h-2 w-2 shrink-0 rounded-full" :class="pf.dot(daysLeft(d.not_after) < 14 ? 'warn' : 'good')"></span><span x-text="certPrefix(x, d) + 'gültig bis ' + pf.date(d.not_after * 1000)"></span><span class="sr-only" x-text="', ausgestellt von ' + (d.issuer || '')"></span>
+                                                    </div>
+                                                </template>
+                                                <template x-if="d.status !== 'ok'">
+                                                    <div class="flex items-center gap-2" data-tip="Caddy holt das Zertifikat noch. Der Hostname muss per DNS auf diesen Server zeigen und Port 80 muss aus dem Internet erreichbar sein.">
+                                                        <span class="h-2 w-2 shrink-0 rounded-full" :class="pf.dot('warn')"></span><span x-text="certPrefix(x, d) + 'Zertifikat ausstehend'"></span><span class="sr-only">. Caddy holt das Zertifikat noch. Der Hostname muss per DNS auf diesen Server zeigen und Port 80 muss aus dem Internet erreichbar sein.</span>
+                                                    </div>
+                                                </template>
+                                            </div>
+                                        </template>
+                                    </div>
+                                </template>
+                            </td>
+                            <td class="col-span-2 align-top text-xs md:px-3 md:py-3 xl:px-4">
+                                <div class="mb-1 text-[11px] uppercase tracking-wide text-gray-500 md:hidden dark:text-gray-400">Aufrufe</div>
+                                <template x-if="!cells[x.id]"><span class="{{cls "muted"}}">–</span></template>
+                                <template x-if="cells[x.id]">
+                                    {{/* partials/daily-cell: heute / 7 Tage und sieben kleine Balken */}}
+                                    <div class="flex items-center justify-between gap-3 md:block" x-data="{ get v() { return cells[x.id] } }">
+                                        <div class="whitespace-nowrap">
+                                            <span class="text-sm font-semibold tabular-nums text-gray-900 dark:text-gray-100" x-text="pf.num(v.today.pages)"></span> heute
+                                            <span class="text-gray-500 md:block dark:text-gray-400"><span class="md:hidden">/ </span><span class="tabular-nums" x-text="pf.num(v.total.pages)"></span> in 7 Tagen</span>
+                                        </div>
+                                        <div class="flex h-6 items-end gap-0.5 md:mt-1" role="img" :aria-label="'Seitenaufrufe pro Tag: ' + v.spoken">
+                                            <template x-for="b in v.bars" :key="b.day">
+                                                <span class="flex h-full w-2 items-end max-md:w-3" :data-tip="b.tip">
+                                                    <span class="w-full rounded-sm" :class="b.cls" :style="{ height: b.height }"></span>
+                                                </span>
+                                            </template>
+                                        </div>
+                                    </div>
+                                </template>
+                            </td>
+                            <td class="col-span-2 align-top text-xs md:hidden md:px-3 md:py-3 xl:px-4 xl:table-cell">
+                                <div class="mb-1 text-[11px] uppercase tracking-wide text-gray-500 md:hidden dark:text-gray-400">Zugriff</div>
+                                <span x-show="protect(x)" x-text="protect(x)"></span>
+                                <span x-show="!protect(x)" class="{{cls "muted"}}">Öffentlich</span>
+                            </td>
+                            <td class="col-span-2 align-top md:px-3 md:py-3 xl:px-4">
+                                {{/* Unter md: beschriftete 44-px-Knöpfe, Löschen rechts abgesetzt */}}
+                                <div class="flex flex-wrap gap-2 md:flex-nowrap md:justify-end md:gap-1">
+                                    <template x-if="x.kind === 'proxy'">
+                                        <button type="button" x-on:click="maintenance(x)" :aria-pressed="String(!!x.maintenance)" :data-tip="x.maintenance ? 'Wartung beenden' : 'Wartung starten'"
+                                            class="{{cls "btn" "sm"}} max-md:min-h-11 max-md:px-4 max-md:text-sm" :class="x.maintenance ? '{{cls "blue"}}' : '{{cls "gray"}}'">
+                                            {{icon "warn" "h-4 w-4"}}<span class="sr-only" x-text="x.domains[0] + ': '"></span><span class="md:sr-only" x-text="x.maintenance ? 'Wartung beenden' : 'Wartung starten'"></span>
+                                        </button>
+                                    </template>
+                                    <button type="button" x-on:click="edit(x)" class="{{cls "btn" "sm" "gray"}} max-md:min-h-11 max-md:px-4 max-md:text-sm">Bearbeiten</button>
+                                    <button type="button" :aria-label="x.domains[0] + ' löschen'" x-on:click="remove(x)" class="{{cls "btn" "sm" "gray"}} max-md:min-h-11 max-md:px-4 max-md:text-sm max-md:ml-auto">
+                                        {{icon "trash" "h-4 w-4"}}<span class="md:hidden">Löschen</span>
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </template>
+</div>
+{{end}}

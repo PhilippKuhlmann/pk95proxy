@@ -1,0 +1,532 @@
+{{/* Wie Core: resources/views/modules/proxy/waf.blade.php und partials/waf-tuning.blade.php (zentrale Einstellungen) */}}
+
+{{/* Fehlermeldung unter einem Feld wie x-input.fehler; . ist der Schlüssel in errors */}}
+{{define "waf-err"}}
+<template x-if="errors['{{.}}']">
+    <p role="status" aria-live="polite" class="mt-1.5 flex items-start gap-1.5 text-xs text-red-600 dark:text-red-400">
+        <svg class="mt-0.5 h-3.5 w-3.5 shrink-0" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M18 10A8 8 0 11 2 10a8 8 0 0116 0zm-9-4a1 1 0 012 0v5a1 1 0 01-2 0V6zm1 9a1.25 1.25 0 110-2.5 1.25 1.25 0 010 2.5z" clip-rule="evenodd" /></svg>
+        <span x-text="errors['{{.}}']"></span>
+    </p>
+</template>
+{{end}}
+
+{{define "content"}}
+<div x-data="waf">
+    <div class="{{cls "header"}}">
+        <div class="flex min-w-0 flex-col">
+            <h1 class="{{cls "h1"}}">Web-Firewall</h1>
+            <template x-if="status">
+                <div class="mt-0.5 text-sm {{cls "muted"}}" x-text="subtitle()"></div>
+            </template>
+        </div>
+    </div>
+
+    {{template "load-error"}}
+
+    <template x-if="unavailable">
+        <div class="{{cls "callout"}} m-3" data-waf-unavailable>
+            <div class="min-w-0 flex-1">
+                <div class="{{cls "calloutH"}}">Keine Web-Firewall</div>
+                <div class="{{cls "calloutT"}}">Diese Installation von PK95 Proxy hat keine Web-Firewall (vor Version 1.8.0 oder Caddy ohne WAF-Modul).</div>
+            </div>
+        </div>
+    </template>
+
+    <template x-if="status">
+        <div>
+            <template x-if="!status.rules_loaded">
+                <div class="m-3 rounded-xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-100" data-waf-rules-error>
+                    <span class="font-DINPro-bold">Die Regeln sind nicht geladen, kein Host ist geschützt:</span> <span x-text="status.error || 'unbekannter Fehler'"></span>
+                </div>
+            </template>
+            <template x-for="h in hostErrors()" :key="h.host_id">
+                <div class="m-3 rounded-xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-100" data-waf-host-error>
+                    <span class="font-DINPro-bold" x-text="h.domain + ' läuft ohne Web-Firewall:'"></span> <span x-text="h.error"></span>
+                </div>
+            </template>
+
+            {{/* Ausnahme aus einem Treffer */}}
+            <div x-on:pk95-close="exOpen = false" x-on:submit.prevent="saveException()">
+                <template x-if="exOpen">
+                    {{template "modal-open" (dict "id" "waf-exception" "title" "'Ausnahme für ' + exception.domain")}}
+                        <p class="mt-2 text-sm text-gray-600 dark:text-gray-300">Die Regel prüft auf diesem Host unter dem Pfad nicht mehr. Lege Ausnahmen nur für Treffer an, die sicher harmlos sind.</p>
+                        <div class="mt-3 grid grid-cols-1 gap-4">
+                            <div class="{{cls "field"}}">
+                                <label class="{{cls "label"}}" for="ex-rule">Regel<span class="ml-0.5 text-red-500" aria-hidden="true">*</span></label>
+                                <input id="ex-rule" type="text" inputmode="numeric" x-model="exception.rule_id" class="{{cls "input"}} w-40 font-mono">
+                                {{template "waf-err" "exception.rule_id"}}
+                            </div>
+                            <div class="{{cls "field"}}">
+                                <label class="{{cls "label"}}" for="ex-path">Pfad beginnt mit</label>
+                                <input id="ex-path" type="text" x-model="exception.path_prefix" class="{{cls "input"}} font-mono">
+                                <span class="{{cls "hilfe"}}">Leer = für den ganzen Host.</span>
+                                {{template "waf-err" "exception.path_prefix"}}
+                            </div>
+                            <template x-if="exception.target">
+                                <div data-exception-target>
+                                    <label class="mt-1 inline-flex items-start gap-2">
+                                        <input type="checkbox" x-model="exception.use_target" class="{{cls "checkbox"}}">
+                                        <span class="text-sm text-gray-700 dark:text-gray-300">
+                                            <span x-text="'Nur für den Parameter ' + exception.target"></span>
+                                            <span class="block text-xs {{cls "muted"}}">Enger und sicherer: Die Regel prüft alle anderen Parameter weiter.</span>
+                                        </span>
+                                    </label>
+                                    {{template "waf-err" "exception.target"}}
+                                </div>
+                            </template>
+                            <template x-if="!exception.target && exception.target_hint">
+                                <p class="text-xs {{cls "muted"}}" data-exception-target-hint x-text="'Die Regel hat ' + exception.target_hint + ' getroffen. Dafür gibt es keine Ausnahme je Parameter, sie gilt für die ganze Regel.'"></p>
+                            </template>
+                            <template x-if="hasCentral">
+                                <fieldset data-exception-scope>
+                                    <legend class="text-sm font-medium text-gray-700 dark:text-gray-300">Gilt für</legend>
+                                    <div class="mt-1 flex flex-wrap gap-x-6 gap-y-1 text-sm text-gray-700 dark:text-gray-300">
+                                        <label class="inline-flex items-center gap-2"><input type="radio" value="host" x-model="exception.scope" class="border-gray-300 text-cerulean-600 focus:ring-cerulean-500 dark:border-gray-600 dark:bg-gray-700"><span x-text="'Nur für ' + exception.domain"></span></label>
+                                        <label class="inline-flex items-center gap-2"><input type="radio" value="all" x-model="exception.scope" class="border-gray-300 text-cerulean-600 focus:ring-cerulean-500 dark:border-gray-600 dark:bg-gray-700">Für alle Hosts</label>
+                                    </div>
+                                </fieldset>
+                            </template>
+                            <div class="{{cls "field"}}">
+                                <label class="{{cls "label"}}" for="ex-note">Notiz</label>
+                                <input id="ex-note" type="text" maxlength="200" x-model="exception.note" placeholder="Zum Beispiel: Editor sendet HTML" class="{{cls "input"}}">
+                                {{template "waf-err" "exception.note"}}
+                            </div>
+                        </div>
+                    {{template "modal-close" (dict "save" "Ausnahme anlegen")}}
+                </template>
+            </div>
+
+            <div class="mx-3 mt-2 max-w-full overflow-x-auto" data-waf-tabs>
+                <div role="tablist" aria-label="Bereiche der Web-Firewall" class="inline-flex min-w-full gap-1 rounded-lg bg-gray-100 p-1 sm:min-w-0 dark:bg-gray-900/60">
+                    <template x-for="[k, label] in Object.entries(tabs)" :key="k">
+                        <button type="button" role="tab" :aria-selected="String(tab === k)" :data-tab="k" x-on:click="show(k)" x-text="label"
+                            class="flex min-h-9 flex-1 items-center justify-center whitespace-nowrap rounded-md px-3 py-1.5 text-sm transition-colors focus:outline-hidden focus-visible:ring-2 focus-visible:ring-cerulean-500 max-sm:min-h-11 sm:flex-none sm:px-4"
+                            :class="pf.tab(tab === k)"></button>
+                    </template>
+                </div>
+            </div>
+
+            {{/* Reiter wechseln oder einer Zahl ins Protokoll folgen: der Bereich dimmt, solange er lädt (nicht beim Neuladen alle 15 s) */}}
+            <div class="loading-area" :aria-busy="String(dim)" :data-tab-panel="tab">
+
+                {{/* ---------------- Übersicht ---------------- */}}
+                <template x-if="tab === 'uebersicht'">
+                    <div>
+                        <div class="mx-3 mt-3 flex flex-wrap items-center justify-between gap-2">
+                            <div class="{{cls "h2"}}" x-text="filter.host !== '' ? 'Übersicht: ' + hostName(filter.host) : 'Übersicht'"></div>
+                            <div class="inline-flex rounded-lg border border-gray-200 bg-white p-0.5 dark:border-gray-700 dark:bg-gray-800" role="group" aria-label="Zeitraum" data-segments="joined">
+                                <template x-for="[k, label] in Object.entries(periods)" :key="k">
+                                    <button type="button" :aria-pressed="String(days === k)" x-on:click="setPeriod(k)" x-text="label"
+                                        class="rounded-md px-2.5 py-1 text-xs max-sm:min-h-9" :class="pf.segment(days === k)"></button>
+                                </template>
+                            </div>
+                        </div>
+                        <template x-if="statsError">
+                            <div class="{{cls "callout"}} m-3">
+                                <div class="min-w-0 flex-1">
+                                    <div class="{{cls "calloutH"}}">Zahlen nicht verfügbar</div>
+                                    <div class="{{cls "calloutT"}}" x-text="statsError"></div>
+                                </div>
+                            </div>
+                        </template>
+                        <template x-if="!statsError && stats">
+                            <div>
+                                <div class="m-3 grid grid-cols-2 gap-3 lg:grid-cols-4" data-waf-summary>
+                                    <div class="{{cls "panel" "p-eng"}}">
+                                        <div class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Treffer</div>
+                                        <div class="text-2xl font-DINPro-bold tabular-nums text-gray-900 dark:text-gray-100" data-waf-hits x-text="pf.num(stats.hits)"></div>
+                                    </div>
+                                    <div class="{{cls "panel" "p-eng"}}">
+                                        <div class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Blockiert</div>
+                                        <div class="text-2xl font-DINPro-bold tabular-nums text-gray-900 dark:text-gray-100" data-waf-blocks x-text="pf.num(stats.blocks)"></div>
+                                    </div>
+                                    <template x-if="byLevel().length">
+                                        <div class="{{cls "panel" "p-eng"}}" data-waf-levels>
+                                            <div class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Treffer nach Stufe</div>
+                                            <div class="mt-1 flex flex-wrap gap-x-3 text-sm tabular-nums text-gray-700 dark:text-gray-300">
+                                                <template x-for="[lvl, n] in byLevel()" :key="lvl">
+                                                    <span x-text="(lvl === '0' ? 'vor 1.9' : 'Stufe ' + lvl) + ': ' + pf.num(n)"></span>
+                                                </template>
+                                            </div>
+                                        </div>
+                                    </template>
+                                    <template x-if="status.v19">
+                                        <div class="{{cls "panel" "p-eng"}}" data-waf-bypassed>
+                                            <div class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Heute umgangen</div>
+                                            <div class="text-2xl font-DINPro-bold tabular-nums text-gray-900 dark:text-gray-100" x-text="pf.num(status.bypassed_today)"></div>
+                                            <div class="text-xs {{cls "muted"}}">aus eigenen Netzen</div>
+                                        </div>
+                                    </template>
+                                </div>
+                                <div class="m-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+                                    <div class="{{cls "panel" "p-eng"}} min-w-0">
+                                        <div class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Häufigste Regeln</div>
+                                        <p x-show="!(stats.top_rules || []).length" class="mt-1 text-sm {{cls "muted"}}">Keine Treffer.</p>
+                                        <ul x-show="(stats.top_rules || []).length" class="mt-1 space-y-1 text-sm" data-waf-top="rules">
+                                            <template x-for="r in (stats.top_rules || []).slice(0, 8)" :key="r.rule_id">
+                                                <li class="flex items-baseline justify-between gap-2">
+                                                    <button type="button" x-on:click="filterBy('rule', String(r.rule_id))" data-tip="Im Protokoll zeigen"
+                                                        class="min-w-0 truncate text-left text-cerulean-700 hover:underline max-sm:min-h-9 dark:text-cerulean-300">
+                                                        <span class="font-mono" x-text="r.rule_id"></span> <span class="text-gray-600 dark:text-gray-300" x-text="r.msg"></span>
+                                                    </button>
+                                                    <span class="shrink-0 text-xs tabular-nums {{cls "muted"}}" x-text="pf.num(r.count)"></span>
+                                                </li>
+                                            </template>
+                                        </ul>
+                                    </div>
+                                    <div class="{{cls "panel" "p-eng"}} min-w-0">
+                                        <div class="text-[11px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Häufigste Hosts</div>
+                                        <p x-show="!(stats.top_hosts || []).length" class="mt-1 text-sm {{cls "muted"}}">Keine Treffer.</p>
+                                        <ul x-show="(stats.top_hosts || []).length" class="mt-1 space-y-1 text-sm" data-waf-top="hosts">
+                                            <template x-for="r in (stats.top_hosts || []).slice(0, 8)" :key="r.host_id">
+                                                <li class="flex items-baseline justify-between gap-2">
+                                                    <button type="button" x-on:click="filterBy('host', String(r.host_id))" data-tip="Im Protokoll zeigen"
+                                                        class="min-w-0 truncate text-left text-cerulean-700 hover:underline max-sm:min-h-9 dark:text-cerulean-300" x-text="r.domain || '?'"></button>
+                                                    <span class="shrink-0 text-xs tabular-nums {{cls "muted"}}" x-text="pf.num(r.count)"></span>
+                                                </li>
+                                            </template>
+                                        </ul>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+
+                {{/* ---------------- Protokoll ---------------- */}}
+                <template x-if="tab === 'protokoll'">
+                    <div>
+                        <div class="mx-3 mt-3 flex flex-wrap items-center gap-2">
+                            <select aria-label="Host" x-model="filter.host" x-on:change="changed()" class="rounded-lg border-gray-300 bg-white py-2 text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 w-full sm:w-56">
+                                <option value="">Alle Hosts</option>
+                                <template x-for="[id, domain] in hostNames" :key="id"><option :value="id" x-text="domain" :selected="filter.host === id"></option></template>
+                            </select>
+                            <select aria-label="Aktion" x-model="filter.action" x-on:change="changed()" class="rounded-lg border-gray-300 bg-white py-2 text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 w-full sm:w-52">
+                                <option value="">Erkannt und blockiert</option>
+                                <template x-for="[k, label] in Object.entries(actions)" :key="k"><option :value="k" x-text="label" :selected="filter.action === k"></option></template>
+                            </select>
+                            <input type="search" x-model="filter.rule" x-on:input.debounce.300ms="changed()" placeholder="Regel-ID" aria-label="Regel-ID" inputmode="numeric" class="rounded-lg border-gray-300 bg-white py-2 text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 w-28">
+                            <input type="search" x-model="filter.ip" x-on:input.debounce.300ms="changed()" placeholder="IP-Adresse" aria-label="IP-Adresse" class="rounded-lg border-gray-300 bg-white py-2 text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 w-40">
+                            <input type="search" x-model="filter.q" x-on:input.debounce.300ms="changed()" placeholder="Pfad enthält …" aria-label="Pfad" class="rounded-lg border-gray-300 bg-white py-2 text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 w-48">
+                            <template x-if="filter.country">
+                                <button type="button" x-on:click="filterBy('country', '')" data-tip="Filter entfernen" x-text="pf.flag(filter.country) + ' Land: ' + pf.country(filter.country) + ' ×'"
+                                    class="rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs text-gray-700 hover:border-rose-300 hover:bg-rose-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:border-rose-800 dark:hover:bg-rose-950"></button>
+                            </template>
+                            <template x-if="filtered()">
+                                <button type="button" x-on:click="clearFilters()" class="text-xs text-cerulean-700 underline hover:no-underline dark:text-cerulean-300">Filter zurücksetzen</button>
+                            </template>
+                        </div>
+
+                        <template x-if="logError">
+                            <div class="{{cls "callout"}} m-3">
+                                <div class="min-w-0 flex-1">
+                                    <div class="{{cls "calloutH"}}">Treffer konnten nicht geladen werden</div>
+                                    <div class="{{cls "calloutT"}}" x-text="logError"></div>
+                                </div>
+                            </div>
+                        </template>
+                        <template x-if="!logError && rowsLoaded && !rows.length">
+                            <div class="{{cls "panel" "p-weit"}} m-3">
+                                <div class="text-center">
+                                    <div class="{{cls "h2"}}" x-text="filtered() ? 'Keine passenden Treffer' : 'Noch keine Treffer'"></div>
+                                    <p class="mt-2 text-sm text-gray-500">Hier erscheinen Anfragen, bei denen eine Regel angeschlagen hat.</p>
+                                </div>
+                            </div>
+                        </template>
+                        <template x-if="!logError && rows.length">
+                            <div>
+                                <div class="{{cls "panel"}} m-3">
+                                    <ul class="divide-y divide-gray-100 dark:divide-gray-700" data-waf-events>
+                                        <template x-for="(hit, i) in rows" :key="hit.id || i">
+                                            <li class="px-4 py-3" :data-waf-hit="hit.id">
+                                                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                                                    <span class="rounded px-1.5 py-0.5 text-xs font-medium" :class="badge(hit.action)" x-text="actions[hit.action] || hit.action"></span>
+                                                    <span class="tabular-nums {{cls "muted"}}" :data-tip="pf.dateTime(hit.ts || 0)" x-text="pf.stamp(hit.ts || 0)"></span>
+                                                    <button type="button" x-on:click="filterBy('host', String(hit.host_id || ''))" class="font-medium text-cerulean-700 hover:underline dark:text-cerulean-300" x-text="hit.domain || '?'"></button>
+                                                    <button type="button" x-on:click="filterBy('ip', hit.ip || '')" class="font-mono text-xs text-gray-600 hover:underline dark:text-gray-300" x-text="(pf.flag(hit.country) + ' ' + (hit.ip || '')).trim()"></button>
+                                                    <span class="text-xs {{cls "muted"}}" x-text="(hit.anomaly_score || 0) + ' Punkte'"></span>
+                                                </div>
+                                                <div class="mt-1 break-all font-mono text-xs text-gray-700 dark:text-gray-300" x-text="(hit.method || '') + ' ' + (hit.path || '')"></div>
+                                                <ul class="mt-2 space-y-1">
+                                                    <template x-for="(r, j) in (hit.rules || [])" :key="j">
+                                                        <li class="flex flex-wrap items-start justify-between gap-2 rounded-lg bg-gray-50 px-3 py-1.5 text-xs dark:bg-gray-900/40" :data-waf-rule="r.id">
+                                                            <div class="min-w-0 flex-1">
+                                                                <button type="button" x-on:click="filterBy('rule', String(r.id))" class="font-mono text-cerulean-700 hover:underline dark:text-cerulean-300" x-text="r.id || '?'"></button>
+                                                                <span class="text-gray-700 dark:text-gray-200" x-text="r.msg || ''"></span>
+                                                                <template x-if="r.paranoia > 0">
+                                                                    <span class="ml-1 rounded px-1 py-0.5 text-[11px]" :data-waf-rule-level="r.paranoia"
+                                                                        :class="onlyDetected(hit, r) ? 'bg-sky-100 text-sky-800 dark:bg-sky-900/60 dark:text-sky-100' : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'"
+                                                                        x-text="'Stufe ' + r.paranoia + (onlyDetected(hit, r) ? ' · nur erkannt' : '')"></span>
+                                                                </template>
+                                                                <template x-if="r.target">
+                                                                    <span class="block break-all {{cls "muted"}}"><span x-text="'in ' + r.target + (r.data ? ': ' : '')"></span><span x-show="r.data" class="font-mono" x-text="r.data"></span></span>
+                                                                </template>
+                                                            </div>
+                                                            <template x-if="hit.host_id && excludable(r.id)">
+                                                                <button type="button" data-waf-except x-on:click="newException(hit, r)"
+                                                                    class="shrink-0 rounded-md border border-gray-200 bg-white px-2 py-1 text-gray-700 hover:bg-gray-100 max-md:min-h-11 max-md:px-3 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">Ausnahme anlegen</button>
+                                                            </template>
+                                                        </li>
+                                                    </template>
+                                                </ul>
+                                            </li>
+                                        </template>
+                                    </ul>
+                                </div>
+                                <template x-if="rows.length >= limit && limit < 500">
+                                    <div class="m-3 text-center">
+                                        <button type="button" x-on:click="older()" class="{{cls "btn" "md" "gray"}}">Ältere laden</button>
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+
+                {{/* ---------------- Ausnahmen ---------------- */}}
+                <template x-if="tab === 'ausnahmen'">
+                    <div>
+                        <template x-if="hasCentral">
+                            <div class="{{cls "panel" "p-normal"}} m-3" data-waf-central-exceptions>
+                                <div class="{{cls "h2"}}">Für alle Hosts</div>
+                                <p x-show="!centralExceptions.length" class="mt-1 text-sm {{cls "muted"}}">Keine. Du legst sie im Protokoll mit „Ausnahme anlegen“ → „Für alle Hosts“ an.</p>
+                                <ul x-show="centralExceptions.length" class="mt-2 divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-700 dark:border-gray-700">
+                                    <template x-for="e in centralExceptions" :key="e.id">
+                                        <li class="flex items-start justify-between gap-2 px-3 py-2 text-sm">
+                                            <div class="min-w-0">
+                                                <span class="font-mono" x-text="'Regel ' + e.rule_id"></span>
+                                                <span class="{{cls "muted"}}" x-text="where(e)"></span>
+                                                <span x-show="e.target" class="font-mono text-xs {{cls "muted"}}" x-text="'· nur ' + e.target"></span>
+                                                <span x-show="e.note" class="block text-xs {{cls "muted"}}" x-text="e.note"></span>
+                                            </div>
+                                            <button type="button" data-tip="Ausnahme löschen" aria-label="Ausnahme löschen" x-on:click="deleteCentralException(e)"
+                                                class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white shadow-xs transition-colors focus:outline-hidden focus:ring-2 focus:ring-offset-2 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:hover:bg-gray-700 dark:focus:ring-offset-gray-800 text-red-600 hover:border-red-300 hover:bg-red-50 focus:ring-red-500 dark:text-red-400">
+                                                {{icon "trash" "h-4 w-4"}}
+                                            </button>
+                                        </li>
+                                    </template>
+                                </ul>
+                            </div>
+                        </template>
+
+                        <div class="{{cls "panel" "p-normal"}} m-3" data-waf-host-exceptions>
+                            <div class="{{cls "h2"}}">Pro Host</div>
+                            <template x-if="hostExceptions === null">
+                                <div>
+                                    <p class="mt-1 text-sm {{cls "muted"}}">Zu viele Hosts, um alle auf einmal zu laden. Die Ausnahmen stehen im Dialog des jeweiligen Hosts:</p>
+                                    <ul class="mt-2 flex flex-wrap gap-2 text-sm">
+                                        <template x-for="h in wafHosts" :key="h.id">
+                                            <li><a :href="hostLink(domainOf(h))" class="text-cerulean-700 hover:underline dark:text-cerulean-300" x-text="domainOf(h)"></a></li>
+                                        </template>
+                                    </ul>
+                                </div>
+                            </template>
+                            <template x-if="hostExceptions !== null && hostExceptionsLoaded && !hostExceptions.length">
+                                <p class="mt-1 text-sm {{cls "muted"}}">Kein Host hat eigene Ausnahmen.</p>
+                            </template>
+                            <template x-if="hostExceptions !== null && hostExceptions.length">
+                                <div class="mt-2 overflow-x-auto">
+                                    <table class="w-full text-left text-sm" data-waf-host-exception-rows>
+                                        <thead class="{{cls "thead"}}">
+                                            <tr><th class="py-2 pr-3">Host</th><th class="py-2 pr-3">Regel</th><th class="py-2 pr-3">Pfad</th><th class="hidden py-2 pr-3 sm:table-cell">Parameter</th><th class="hidden py-2 pr-3 md:table-cell">Notiz</th><th class="py-2"><span class="sr-only">Löschen</span></th></tr>
+                                        </thead>
+                                        <tbody class="{{cls "tbody"}}">
+                                            <template x-for="e in hostExceptions" :key="e.host_id + '-' + e.id">
+                                                <tr>
+                                                    <td class="py-2 pr-3 align-top"><a :href="hostLink(e.domain)" class="text-cerulean-700 hover:underline dark:text-cerulean-300" x-text="e.domain"></a></td>
+                                                    <td class="py-2 pr-3 align-top font-mono" x-text="e.rule_id"></td>
+                                                    <td class="break-all py-2 pr-3 align-top font-mono text-xs" x-text="e.path_prefix || 'überall'"></td>
+                                                    <td class="hidden py-2 pr-3 align-top font-mono text-xs sm:table-cell" x-text="e.target || '–'"></td>
+                                                    <td class="hidden py-2 pr-3 align-top text-xs {{cls "muted"}} md:table-cell" x-text="e.note || ''"></td>
+                                                    <td class="py-2 text-right align-top">
+                                                        <button type="button" data-tip="Ausnahme löschen" aria-label="Ausnahme löschen" x-on:click="deleteHostException(e)"
+                                                            class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200 bg-white shadow-xs transition-colors focus:outline-hidden focus:ring-2 focus:ring-offset-2 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:hover:bg-gray-700 dark:focus:ring-offset-gray-800 text-red-600 hover:border-red-300 hover:bg-red-50 focus:ring-red-500 dark:text-red-400">
+                                                            {{icon "trash" "h-4 w-4"}}
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+                </template>
+
+                {{/* ---------------- Einstellungen ---------------- */}}
+                <template x-if="tab === 'einstellungen'">
+                    <div>
+                        <template x-if="!status.v19">
+                            <div class="{{cls "callout"}} m-3">
+                                <div class="min-w-0 flex-1">
+                                    <div class="{{cls "calloutH"}}">Keine zentralen Einstellungen</div>
+                                    <div class="{{cls "calloutT"}}">Zentrale Einstellungen gibt es ab PK95 Proxy 1.9.0. Die Web-Firewall stellst du pro Host unter Hosts ein.</div>
+                                </div>
+                            </div>
+                        </template>
+                        <template x-if="status.v19 && settingsError">
+                            <div class="{{cls "callout"}} m-3">
+                                <div class="min-w-0 flex-1">
+                                    <div class="{{cls "calloutH"}}">Einstellungen konnten nicht geladen werden</div>
+                                    <div class="{{cls "calloutT"}}" x-text="settingsError"></div>
+                                </div>
+                            </div>
+                        </template>
+                        <template x-if="status.v19 && settingsLoaded">
+                            <div class="{{cls "panel" "p-normal"}} m-3" data-waf-settings>
+                                <div class="{{cls "h2"}}" x-text="hasCentral ? 'Zentrale Einstellungen' : 'Einstellungen'"></div>
+                                <p x-show="hasCentral" class="mt-1 max-w-3xl text-sm {{cls "muted"}}">Gelten für jeden Host mit „Zentrale Einstellungen verwenden“. Modus, Profile, Ausnahmen und eigene Netze stellst du weiter pro Host ein.</p>
+                                <form x-on:submit.prevent="saveSettings()" class="mt-3 space-y-4" novalidate>
+                                    <template x-if="hasCentral">
+                                        <div class="space-y-4">
+                                            <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+                                                <div class="{{cls "field"}}">
+                                                    <label class="{{cls "label"}}" for="ws-newmode">Modus für neue Hosts</label>
+                                                    <select id="ws-newmode" x-model="settings.new_host_mode" class="{{cls "select"}}">
+                                                        <template x-for="[k, label] in Object.entries(modes)" :key="k"><option :value="k" x-text="label" :selected="settings.new_host_mode === k"></option></template>
+                                                    </select>
+                                                    <span class="{{cls "hilfe"}}">Damit startet jeder neu angelegte Reverse Proxy.</span>
+                                                    {{template "waf-err" "settings.new_host_mode"}}
+                                                </div>
+                                            </div>
+
+                                            {{/* partials/waf-tuning: Strenge und „Erweitert“ */}}
+                                            <div data-waf-tuning="central">
+                                                <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+                                                    <div class="{{cls "field"}}">
+                                                        <label class="{{cls "label"}}" for="wc-paranoia">Strenge beim Blockieren</label>
+                                                        <select id="wc-paranoia" x-model="central.paranoia" x-on:change="paranoiaChanged()" class="{{cls "select"}}">
+                                                            <template x-for="[k, label] in Object.entries(paranoia)" :key="k"><option :value="k" x-text="label" :selected="central.paranoia === k"></option></template>
+                                                        </select>
+                                                        <span class="{{cls "hilfe"}}">Höhere Stufen finden mehr, melden aber auch öfter harmlose Anfragen. Ab Stufe 3 brauchen die meisten Anwendungen Ausnahmen.</span>
+                                                        {{template "waf-err" "central.paranoia"}}
+                                                    </div>
+                                                </div>
+
+                                                <div class="mt-3 rounded-lg border border-gray-200 dark:border-gray-700" data-waf-advanced>
+                                                    <button type="button" x-on:click="advOpen = !advOpen" :aria-expanded="String(advOpen)" aria-controls="wc-advanced"
+                                                        class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm font-medium text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-700/40 max-md:min-h-11">
+                                                        <span>Erweitert <span x-show="adjusted()" class="font-normal text-cerulean-700 dark:text-cerulean-300" data-waf-adjusted x-text="'· ' + adjusted() + ' angepasst'"></span></span>
+                                                        <span class="inline-flex shrink-0 transition-transform" :class="advOpen && 'rotate-180'">{{icon "chevron-down" "h-4 w-4"}}</span>
+                                                    </button>
+                                                    <div id="wc-advanced" x-show="advOpen" x-cloak class="space-y-5 border-t border-gray-200 px-3 py-3 dark:border-gray-700">
+                                                        <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+                                                            <div class="{{cls "field"}}">
+                                                                <label class="{{cls "label"}}" for="wc-detect">Zusätzlich nur erkennen bis</label>
+                                                                <select id="wc-detect" x-model="central.detection_paranoia" class="{{cls "select"}}">
+                                                                    <template x-for="[k, label] in detectionLevels()" :key="k"><option :value="k" x-text="label" :selected="central.detection_paranoia === k"></option></template>
+                                                                </select>
+                                                                <span class="{{cls "hilfe"}}">Regeln oberhalb der Blockstufe protokollieren nur. So siehst du, was eine strengere Stufe treffen würde.</span>
+                                                                {{template "waf-err" "central.detection_paranoia"}}
+                                                            </div>
+                                                            <div class="{{cls "field"}}">
+                                                                <label class="{{cls "label"}}" for="wc-threshold">Schwelle</label>
+                                                                <input id="wc-threshold" type="number" min="2" max="100" x-model="central.anomaly_threshold" class="{{cls "input"}} w-32">
+                                                                <span class="{{cls "hilfe"}}">Punktzahl ab der eine Anfrage als Angriff gilt, 2 bis 100. Standard 5.</span>
+                                                                {{template "waf-err" "central.anomaly_threshold"}}
+                                                            </div>
+                                                            <div class="{{cls "field"}}">
+                                                                <label class="{{cls "label"}}" for="wc-body">Body prüfen bis (KB)</label>
+                                                                <input id="wc-body" type="number" min="0" max="8192" x-model="central.body_limit_kb" class="{{cls "input"}} w-32">
+                                                                <span class="{{cls "hilfe"}}">0 bis 8192, 0 = Body nicht prüfen. Standard 1024.</span>
+                                                                {{template "waf-err" "central.body_limit_kb"}}
+                                                            </div>
+                                                        </div>
+
+                                                        <template x-if="groups.length">
+                                                            <div class="{{cls "field"}}">
+                                                                <span class="{{cls "label"}}">Regelgruppen abschalten</span>
+                                                                <div class="mt-1 grid grid-cols-1 gap-x-6 gap-y-3 md:grid-cols-2" data-waf-groups>
+                                                                    <template x-for="[kind, kindLabel] in groupKinds()" :key="kind">
+                                                                        <div>
+                                                                            <div class="{{cls "sectionT"}}" x-text="kindLabel"></div>
+                                                                            <div class="mt-1 flex flex-col gap-1">
+                                                                                <template x-for="g in groups.filter((x) => x.kind === kind)" :key="g.id">
+                                                                                    <label class="inline-flex items-start gap-2 text-sm text-gray-700 dark:text-gray-300">
+                                                                                        <input type="checkbox" :value="g.id" x-model="central.disabled_groups" class="mt-1 rounded border-gray-300 text-cerulean-600 focus:ring-cerulean-500 disabled:opacity-60 dark:border-gray-600 dark:bg-gray-700">
+                                                                                        <span><span x-text="g.label || g.id"></span><span x-show="g.description" class="block text-xs {{cls "muted"}}" x-text="g.description"></span></span>
+                                                                                    </label>
+                                                                                </template>
+                                                                            </div>
+                                                                        </div>
+                                                                    </template>
+                                                                </div>
+                                                                <span class="{{cls "hilfe"}}">Nur was es sicher nicht gibt, etwa Java bei PHP-Anwendungen. Eine Angriffsart abzuschalten schwächt den Schutz deutlich.</span>
+                                                                {{template "waf-err" "central.disabled_groups"}}
+                                                            </div>
+                                                        </template>
+
+                                                        <div data-waf-limits>
+                                                            <div class="text-sm font-medium text-gray-700 dark:text-gray-300">Grenzwerte und Erlaubtes</div>
+                                                            <p class="mt-1 text-xs {{cls "muted"}}">Vorbelegt mit dem Standard der OWASP-Regeln. Was dem Standard entspricht, folgt auch künftigen Änderungen daran.</p>
+                                                            <div class="{{cls "field"}} mt-3">
+                                                                <span class="{{cls "label"}}">Erlaubte Methoden</span>
+                                                                <div class="mt-1 grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4 md:grid-cols-6" data-waf-methods>
+                                                                    <template x-for="m in methods" :key="m">
+                                                                        <label class="inline-flex items-center gap-2 font-mono text-xs text-gray-700 dark:text-gray-300">
+                                                                            <input type="checkbox" :value="m" x-model="central.limits.allowed_methods" class="rounded border-gray-300 text-cerulean-600 focus:ring-cerulean-500 disabled:opacity-60 dark:border-gray-600 dark:bg-gray-700"><span x-text="m"></span>
+                                                                        </label>
+                                                                    </template>
+                                                                </div>
+                                                                {{template "waf-err" "central.limits.allowed_methods"}}
+                                                            </div>
+                                                            <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
+                                                                <div class="{{cls "field"}}">
+                                                                    <label class="{{cls "label"}}" for="wc-ctypes">Erlaubte Content-Types</label>
+                                                                    <textarea id="wc-ctypes" rows="4" spellcheck="false" x-model="central.limits.allowed_content_types" class="{{cls "textarea"}}"></textarea>
+                                                                    <span class="{{cls "hilfe"}}">Einer pro Zeile, ohne Parameter. Leer = Standard.</span>
+                                                                    {{template "waf-err" "central.limits.allowed_content_types"}}
+                                                                </div>
+                                                                <div class="{{cls "field"}}">
+                                                                    <label class="{{cls "label"}}" for="wc-ext">Verbotene Dateiendungen</label>
+                                                                    <textarea id="wc-ext" rows="4" spellcheck="false" x-model="central.limits.restricted_extensions" class="{{cls "textarea"}}"></textarea>
+                                                                    <span class="{{cls "hilfe"}}">Eine pro Zeile, etwa .bak. Ganz leer = keine verboten.</span>
+                                                                    {{template "waf-err" "central.limits.restricted_extensions"}}
+                                                                </div>
+                                                            </div>
+                                                            <div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
+                                                                <template x-for="[k, label, unit] in limitNumbers" :key="k">
+                                                                    <div class="{{cls "field"}}">
+                                                                        <label class="{{cls "label"}}" :for="'wc-' + k" x-text="label"></label>
+                                                                        <input :id="'wc-' + k" type="number" min="1" x-model="central.limits[k]" placeholder="kein Limit" class="{{cls "input"}}">
+                                                                        <span class="{{cls "hilfe"}}" x-text="limitHint(k, unit)"></span>
+                                                                        <template x-if="errors['central.limits.' + k]">
+                                                                            <p role="status" aria-live="polite" class="mt-1.5 text-xs text-red-600 dark:text-red-400" x-text="errors['central.limits.' + k]"></p>
+                                                                        </template>
+                                                                    </div>
+                                                                </template>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </template>
+
+                                    <label class="mt-1 inline-flex items-start gap-2">
+                                        <input type="checkbox" x-model="settings.use_internal_networks" class="{{cls "checkbox"}}">
+                                        <span class="text-sm text-gray-700 dark:text-gray-300">
+                                            Interne Netze (Zugriffsliste „Intern“) nicht prüfen
+                                            <span class="block text-xs {{cls "muted"}}">Anfragen aus diesen Netzen prüft die Web-Firewall auf keinem Host. Ändern sich die Netze der Liste, gilt das sofort.</span>
+                                        </span>
+                                    </label>
+                                    <div class="{{cls "field"}}">
+                                        <label class="{{cls "label"}}" for="ws-bypass">Weitere Netze nicht prüfen</label>
+                                        <textarea id="ws-bypass" rows="3" spellcheck="false" x-model="settings.bypass_cidrs" placeholder="192.0.2.0/24" class="{{cls "textarea"}}"></textarea>
+                                        <span class="{{cls "hilfe"}}">Eines pro Zeile, für alle Hosts. Pro Host gibt es zusätzlich eigene Netze im Host-Dialog. „Nie sperren“ der IP-Sperre ist davon unabhängig.</span>
+                                        {{template "waf-err" "settings.bypass_cidrs"}}
+                                    </div>
+                                    <div class="flex justify-end">
+                                        <button type="submit" :disabled="busy" class="{{cls "btn" "md" "blue"}}">Speichern</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </template>
+                    </div>
+                </template>
+            </div>
+        </div>
+    </template>
+</div>
+{{end}}
