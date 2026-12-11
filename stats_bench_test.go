@@ -8,6 +8,12 @@ package main
 //
 // Gemessen wird kalt (ohne Cache) roh und verdichtet; die Ziele sind 7d/30d unter 1 s und 24h
 // unter 0,5 s, auch mit Host-Filter und hide_bots.
+//
+// Die Laufzeiten hängen stark vom Runner ab: derselbe Commit brauchte für "verdichtet 30d" einmal
+// 0,76 s und einmal 1,35 s, die Rohabfrage im selben Lauf 56 s und 86 s. Deshalb scheitert der Test
+// nicht an den absoluten Zielen (sie erscheinen als Warnung), sondern wenn die Verdichtung im
+// Vergleich zur Rohabfrage auf demselben Rechner zu wenig bringt (minSpeedup). In 14 CI-Läufen lag
+// der Faktor bei 7d zwischen 42 und 59, bei 30d zwischen 59 und 84.
 
 import (
 	"context"
@@ -57,6 +63,21 @@ func benchRows(r *rand.Rand, zipfIP, zipfPath *rand.Zipf, from, span int64, n in
 	return rows
 }
 
+// minSpeedup: so viel schneller als roh muss verdichtet ohne Filter bei 2 Mio. Zeilen mindestens
+// sein, gut ein Drittel des kleinsten gemessenen Faktors. Fällt die Verdichtung auf Rohdaten
+// zurück, liegt er nahe 1.
+const minSpeedup = 15
+
+// warn meldet ein verfehltes Ziel als Warnung im CI-Lauf (GitHub-Annotation), ohne zu scheitern.
+func warn(t *testing.T, format string, args ...any) {
+	t.Helper()
+	msg := fmt.Sprintf(format, args...)
+	t.Log("Warnung: " + msg)
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		fmt.Println("::warning title=stats-bench::" + msg)
+	}
+}
+
 func TestStatsBench(t *testing.T) {
 	total := 2_000_000
 	if v, err := strconv.Atoi(os.Getenv("STATS_BENCH_ROWS")); err == nil && v > 0 {
@@ -78,7 +99,10 @@ func TestStatsBench(t *testing.T) {
 	t.Logf("%d Zeilen eingefügt in %s", total, time.Since(start).Round(time.Millisecond))
 
 	filters := []StatsFilter{{}, {Host: "b.example.de"}, {HideBots: true}, {Host: "a.example.de", HideBots: true}}
+	// Laufzeit je Zeitraum ohne Filter, für den Vergleich roh gegen verdichtet.
+	unfiltered := map[string]map[string]time.Duration{}
 	measure := func(label string, fs []StatsFilter, fn func(StatsFilter) (*Stats, error), limits map[string]time.Duration) {
+		unfiltered[label] = map[string]time.Duration{}
 		for _, rg := range []string{"24h", "7d", "30d"} {
 			for _, f := range fs {
 				f.Range = rg
@@ -89,8 +113,11 @@ func TestStatsBench(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Logf("%-10s %-4s host=%-14q hide_bots=%-5v %8s  (%d Zugriffe, %d Besucher)", label, rg, f.Host, f.HideBots, d.Round(time.Millisecond), s.Requests, s.Visitors)
+				if f.Host == "" && !f.HideBots {
+					unfiltered[label][rg] = d
+				}
 				if lim, ok := limits[rg]; ok && d > lim {
-					t.Errorf("%s %s %+v: %s über dem Ziel %s", label, rg, f, d.Round(time.Millisecond), lim)
+					warn(t, "%s %s host=%q hide_bots=%v: %s über dem Ziel %s", label, rg, f.Host, f.HideBots, d.Round(time.Millisecond), lim)
 				}
 			}
 		}
@@ -146,6 +173,15 @@ func TestStatsBench(t *testing.T) {
 		return s, err
 	}, targets)
 	measureDaily("verdichtet", filters)
+	for _, rg := range []string{"7d", "30d"} {
+		raw, rolled := unfiltered["roh"][rg], unfiltered["verdichtet"][rg]
+		f := float64(raw) / float64(rolled)
+		t.Logf("Faktor roh/verdichtet %-3s: %.0f (mindestens %d)", rg, f, minSpeedup)
+		// Der Faktor ist für 2 Mio. Zeilen bestimmt; mit weniger Zeilen wiegen feste Kosten mehr.
+		if total == 2_000_000 && f < minSpeedup {
+			t.Errorf("verdichtet %s nur %.0f-mal schneller als roh (%s gegen %s), mindestens %d", rg, f, rolled.Round(time.Millisecond), raw.Round(time.Millisecond), minSpeedup)
+		}
+	}
 
 	// Besucher über 30 Tage mit Host-Filter: COUNT DISTINCT nur über Stunden- gegen Tageszeilen.
 	bounds, _ := statsBounds(now, ranges["30d"], time.Local)

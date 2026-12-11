@@ -217,6 +217,13 @@ Stunden zusammen mit den Rohdaten.
 | `/api/hosts/daily` 7 Tage | 2,4 s | 70–179 ms |
 | `/api/hosts/daily` 30 Tage | 11,4 s | 336–970 ms |
 
+**Was der CI-Job prüft:** Die Zeiten schwanken je nach Runner stark. Derselbe Commit brauchte für
+`/api/stats` 30d verdichtet einmal 0,76 s und einmal 1,35 s, die Rohabfrage im selben Lauf 56 s und 86 s.
+- **Scheitern:** wenn verdichtet ohne Filter bei 7d oder 30d weniger als 15-mal schneller ist als roh auf
+  demselben Runner. Gemessen waren 42–59 (7d) und 59–84 (30d); fällt die Verdichtung aus, liegt der Faktor
+  nahe 1.
+- **Nur Warnung:** die Ziele 24h unter 0,5 s und 7d/30d unter 1 s. Sie erscheinen als Annotation im Lauf.
+
 **Platzbedarf und Rechenzeit:**
 - Die Verdichtung braucht rund 60 % des Platzes der Rohdaten: 8,7 MB je Tag, 260 MB bei 30 Tagen, neben
   439 MB Rohdaten.
