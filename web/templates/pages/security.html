@@ -1,7 +1,269 @@
 {{define "content"}}
-<div class="flex flex-wrap w-full items-center justify-between gap-3 px-3 pt-4 pb-1">
-    <div class="flex min-w-0 flex-col">
-        <h1 class="flex flex-wrap items-center gap-3 text-2xl font-CoconPro text-gray-900 dark:text-gray-100">{{.Page.Label}}</h1>
+{{/* Wie Core: resources/views/modules/proxy/security.blade.php */}}
+<div x-data="security">
+    {{template "page-header" "Sicherheit"}}
+
+    {{template "load-error"}}
+
+    {{/* Länder */}}
+    <div class="{{cls "panel" "p-normal"}} m-3">
+        <div class="{{cls "h2"}}">Länder</div>
+        <div class="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-sm text-gray-700 dark:text-gray-300" role="radiogroup" aria-label="Art der Regel">
+            <label class="inline-flex items-center gap-2"><input type="radio" name="geo-mode" value="block" x-model="mode" class="border-gray-300 text-cerulean-600 focus:ring-cerulean-500 dark:border-gray-600 dark:bg-gray-700">Gewählte Länder sperren</label>
+            <label class="inline-flex items-center gap-2"><input type="radio" name="geo-mode" value="allow" x-model="mode" class="border-gray-300 text-cerulean-600 focus:ring-cerulean-500 dark:border-gray-600 dark:bg-gray-700">Nur gewählte Länder freigeben</label>
+        </div>
+        <p class="mt-1 max-w-3xl text-sm {{cls "muted"}}" x-show="mode === 'allow'">Nur Verbindungen aus den gewählten Ländern erreichen Port 443. Adressen, die keinem Land zugeordnet sind, gehören nicht dazu. Port 80 bleibt offen, weil Let's Encrypt von dort Zertifikate prüft; deine Dienste sind darüber nicht erreichbar. Lokale Netze sind immer frei.</p>
+        <p class="mt-1 max-w-3xl text-sm {{cls "muted"}}" x-show="mode !== 'allow'">Verbindungen aus gesperrten Ländern werden auf Port 443 verworfen, bevor sie Caddy erreichen. Das gilt für alle Hosts. Port 80 bleibt offen, weil Let's Encrypt von dort Zertifikate prüft; deine Dienste sind darüber nicht erreichbar. Lokale Netze können nie gesperrt werden.</p>
+
+        <template x-if="sec">
+            <div class="mt-3 text-sm">
+                <template x-if="busy()">
+                    <span class="flex items-center gap-2"><span class="h-2 w-2 animate-pulse rounded-full" :class="pf.dot('warn')"></span>Wird geladen …</span>
+                </template>
+                <template x-if="!busy() && fw() && fw().error">
+                    <span class="text-rose-700 dark:text-rose-300" x-text="fw().error"></span>
+                </template>
+                <template x-if="!busy() && fw() && !fw().error && (fw().countries || []).length">
+                    <div>
+                        <span class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot('good')"></span><span x-text="firewallText()"></span></span>
+                        <div class="text-xs text-gray-500" x-text="'Bisher ' + pf.num(fw().dropped || 0) + ' Pakete verworfen (Stand der letzten Prüfung). Verworfene Verbindungen erscheinen nicht in den Zugriffen.'"></div>
+                    </div>
+                </template>
+                <template x-if="!busy() && !(fw() && (fw().error || (fw().countries || []).length))">
+                    <span class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot('none')"></span>Keine Länderregel aktiv</span>
+                </template>
+            </div>
+        </template>
+
+        <div class="mt-4 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400" x-text="mode === 'allow' ? 'Freigegebene Länder' : 'Gesperrte Länder'"></div>
+        <div class="mt-2 flex flex-wrap gap-1.5">
+            <template x-for="c in sortedCurrent()" :key="mode + c">
+                <button type="button" x-on:click="unselect(c)" :data-tip="mode === 'allow' ? 'Nicht mehr freigeben' : 'Entsperren'"
+                    class="group inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-gray-50 py-1 pl-2.5 pr-2 text-xs text-gray-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-800 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:border-rose-800 dark:hover:bg-rose-950 dark:hover:text-rose-200">
+                    <span aria-hidden="true" x-text="pf.flag(c)"></span><span x-text="pf.country(c)"></span>
+                    <span class="text-gray-400 group-hover:text-rose-600 dark:text-gray-500 dark:group-hover:text-rose-300" aria-hidden="true">×</span>
+                </button>
+            </template>
+            <span x-show="!current().length" class="text-sm text-gray-500" x-text="mode === 'allow' ? 'Noch keine. Wähle mindestens ein Land aus.' : 'Keine. Alle Länder dürfen zugreifen.'"></span>
+        </div>
+
+        {{/* Auswahl: Suche oben, darunter schmale Spalten, so viele passen. Gewählte Länder sind hinterlegt. */}}
+        <div class="mt-4 overflow-hidden rounded-lg border border-gray-200 dark:border-gray-700">
+            <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-900/40">
+                <input type="search" x-model="q" placeholder="Land suchen …" aria-label="Land suchen"
+                    class="w-full rounded-lg border-gray-300 bg-white py-1.5 text-sm sm:w-72 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:placeholder-gray-500">
+                <span class="text-xs text-gray-500 dark:text-gray-400" x-text="rows.length + ' Länder' + (hasTraffic ? ' · Zahl rechts: Zugriffe in 7 Tagen' : '')"></span>
+            </div>
+            <div class="grid max-h-80 grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-x-1 overflow-y-auto p-1.5" role="group" aria-label="Länder">
+                <template x-for="r in rows" :key="r.c">
+                    <label x-show="match(r)" :data-tip="r.n"
+                        class="flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm text-gray-700 hover:bg-gray-100 has-checked:bg-cerulean-50 has-checked:text-cerulean-900 dark:text-gray-300 dark:hover:bg-gray-700/60 dark:has-checked:bg-cerulean-950/60 dark:has-checked:text-cerulean-100">
+                        <input type="checkbox" :value="r.c" :checked="selected(r.c)" x-on:change="pick(r.c, $event.target.checked)"
+                            class="rounded border-gray-300 text-cerulean-600 focus:ring-cerulean-500 dark:border-gray-600 dark:bg-gray-700">
+                        <span class="shrink-0" aria-hidden="true" x-text="r.f"></span>
+                        <span class="min-w-0 flex-1 truncate" x-text="r.n"></span>
+                        <span x-show="r.t" class="shrink-0 text-xs tabular-nums text-gray-500 dark:text-gray-400" :data-tip="r.t + ' Zugriffe in 7 Tagen'"><span x-text="r.t"></span><span class="sr-only"> Zugriffe in 7 Tagen</span></span>
+                    </label>
+                </template>
+            </div>
+        </div>
+
+        <div class="mt-4 flex items-center gap-3">
+            <button type="button" :disabled="same() || busy() || (mode === 'allow' && !current().length)" x-on:click="askCountries()" class="{{cls "btn" "md" "blue"}}">Übernehmen</button>
+            <span x-show="!same()" class="text-xs text-gray-500">Noch nicht übernommen</span>
+        </div>
+    </div>
+
+    {{/* Blocklisten */}}
+    <div class="{{cls "panel" "p-normal"}} m-3">
+        <div class="{{cls "h2"}}">Blocklisten</div>
+        <p class="mt-1 max-w-3xl text-sm {{cls "muted"}}">Adressen aus eingeschalteten Listen werden abgewiesen, noch bevor eine TLS-Verbindung zustande kommt. Das Panel aktualisiert die Listen alle 6 Stunden selbst. Interne Netze und die Einträge unter „Nie sperren“ bleiben immer offen. Das gilt für Port 443, nicht für Port 80 und nicht für Streams.</p>
+        <div class="mt-3 text-sm">
+            <template x-if="blProblem()">
+                <span class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot('bad')"></span><span x-text="blProblem()"></span></span>
+            </template>
+            <template x-if="!blProblem() && blStatus().networks">
+                <span class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot('good')"></span><span x-text="pf.num(blStatus().networks) + ' Netze gesperrt, ' + pf.num(blStatus().dropped || 0) + ' Pakete abgewiesen'"></span></span>
+            </template>
+            <template x-if="!blProblem() && !blStatus().networks && blAnyOn()">
+                <span class="flex items-center gap-2"><span class="h-2 w-2 animate-pulse rounded-full" :class="pf.dot('warn')"></span>Wird eingerichtet …</span>
+            </template>
+            <template x-if="!blProblem() && !blStatus().networks && !blAnyOn() && blLoaded">
+                <span class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot('none')"></span>Keine Liste aktiv</span>
+            </template>
+        </div>
+        <div class="mt-3 divide-y divide-gray-100 dark:divide-gray-700">
+            <template x-for="l in lists" :key="l.id">
+                <div class="flex items-start justify-between gap-4 py-3">
+                    <div class="min-w-0 text-sm">
+                        <div class="font-medium text-gray-900 dark:text-gray-100"><span x-text="l.name"></span>
+                            <span x-show="l.recommended" class="ml-1 rounded bg-cerulean-100 px-1.5 py-0.5 text-xs text-cerulean-800 dark:bg-cerulean-900 dark:text-cerulean-100">Empfohlen</span>
+                        </div>
+                        <div x-show="l.description" class="text-xs text-gray-500" x-text="l.description"></div>
+                        <code x-show="l.custom" class="block truncate text-xs text-gray-500" x-text="(l.urls || [])[0] || ''"></code>
+                        <div x-show="l.warning" class="text-xs text-amber-700 dark:text-amber-300" x-text="l.warning"></div>
+                        <div x-show="l.included_by" class="text-xs text-gray-500" x-text="'Über die ' + l.included_by + ' aktiv'"></div>
+                        <template x-if="blOn(l) && blLine(l)">
+                            <div class="text-xs" :class="l.error ? 'text-rose-700 dark:text-rose-300' : 'text-gray-500'" x-text="blLine(l)"></div>
+                        </template>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-2">
+                        <template x-if="l.custom">
+                            <button type="button" :aria-label="l.name + ' löschen'" x-on:click="removeBlocklist(l)" class="{{cls "btn" "sm" "gray"}}">{{icon "trash" "h-4 w-4"}}</button>
+                        </template>
+                        <template x-if="l.included_by">
+                            <button type="button" role="switch" aria-checked="true" :aria-label="l.name" disabled class="{{cls "switch"}} bg-cerulean-600 opacity-50">
+                                <span class="{{cls "knob"}} translate-x-5"></span>
+                            </button>
+                        </template>
+                        <template x-if="!l.included_by">
+                            {{template "switch" (dict "on" "blOn(l)" "label" "l.name" "click" "toggleBlocklist(l)")}}
+                        </template>
+                    </div>
+                </div>
+            </template>
+        </div>
+        <div class="mt-4 text-sm font-medium text-gray-900 dark:text-gray-100">Eigene Liste hinzufügen</div>
+        <span class="{{cls "hilfe"}}">Dafür braucht es kein Update: Jede über HTTPS erreichbare Liste mit IP-Adressen oder CIDR-Netzen funktioniert, auch als JSON oder CSV.</span>
+        <form x-on:submit.prevent="addBlocklist()" class="mt-2 grid grid-cols-1 items-end gap-3 md:grid-cols-[1fr_2fr_auto]">
+            <div class="{{cls "field"}}">
+                <label class="{{cls "label"}}" for="bl-name">Name</label>
+                <input id="bl-name" type="text" maxlength="60" required x-model="blName" placeholder="Meine Liste" class="{{cls "input"}}">
+            </div>
+            <div class="{{cls "field"}}">
+                <label class="{{cls "label"}}" for="bl-url">Adresse der Liste</label>
+                <input id="bl-url" type="text" inputmode="url" required autocomplete="off" spellcheck="false" x-model="blUrl" placeholder="https://example.de/liste.txt" class="{{cls "input"}} font-mono">
+            </div>
+            <button type="submit" :disabled="busyAction" class="{{cls "btn" "blue"}} inline-flex shrink-0 whitespace-nowrap px-3 py-2 text-sm leading-6 border border-transparent">Liste hinzufügen</button>
+        </form>
+    </div>
+
+    {{/* Automatische IP-Sperre */}}
+    <div class="{{cls "panel" "p-normal"}} m-3 overflow-x-auto">
+        <div class="{{cls "h2"}}">Automatische IP-Sperre</div>
+        <p class="mt-1 max-w-3xl text-sm {{cls "muted"}}">Das Panel wertet die Zugriffe laufend aus und sperrt Adressen, die nach Schwachstellen suchen oder Passwörter durchprobieren, auf Port 80 und 443. Wer wiederkommt, bleibt länger draußen: siebenfache, dann dreißigfache Dauer. Interne Netze werden nie gesperrt. Anwendungen, die ein falsches Passwort mit Status 200 beantworten, lassen sich an Anmeldefehlern nicht erkennen.</p>
+        <template x-if="sec">
+            <div>
+                <div class="mt-3 text-sm">
+                    <div x-show="banStatus().error" class="text-rose-700 dark:text-rose-300" x-text="banStatus().error"></div>
+                    <span class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot(sec.guard.enabled ? 'good' : 'none')"></span><span x-text="guardText()"></span></span>
+                    <div x-show="sec.ban_status && !banStatus().error && banStatus().applied_at" class="text-xs text-gray-500"
+                        x-text="'Bisher ' + pf.num(banStatus().dropped || 0) + ' Pakete verworfen (Stand ' + pf.stamp(banStatus().applied_at) + ').'"></div>
+                </div>
+
+                <template x-if="(sec.bans || []).length">
+                    <div>
+                        <table class="mt-3 w-full text-left text-xs">
+                            <thead class="text-gray-500"><tr><th class="py-1 pr-3">Adresse</th><th class="py-1 pr-3">Grund</th><th class="py-1 pr-3">Details</th><th class="py-1 pr-3">Seit</th><th class="py-1 pr-3">Bis</th><th class="py-1"></th></tr></thead>
+                            <tbody class="{{cls "tbody"}}">
+                                <template x-for="b in sec.bans" :key="b.ip">
+                                    <tr>
+                                        <td class="whitespace-nowrap py-1.5 pr-3 font-mono"><span :data-tip="pf.country(b.country)" x-text="pf.flag(b.country)"></span> <span x-text="b.ip"></span></td>
+                                        <td class="py-1.5 pr-3" x-text="reasonText(b.reason) + ((b.strikes || 1) > 1 ? ' (' + b.strikes + '.)' : '')"></td>
+                                        <td class="max-w-xs truncate py-1.5 pr-3" :data-tip="b.host || null" x-text="b.detail || ''"></td>
+                                        <td class="whitespace-nowrap py-1.5 pr-3" x-text="pf.stamp(b.created_at)"></td>
+                                        <td class="whitespace-nowrap py-1.5 pr-3" x-text="b.expires_at ? pf.stamp(b.expires_at) : 'Dauerhaft'"></td>
+                                        <td class="whitespace-nowrap py-1.5 text-right">
+                                            <button type="button" x-on:click="askUnban(b, false)" class="{{cls "btn" "sm" "gray"}}">Aufheben</button>
+                                            <button type="button" x-on:click="askUnban(b, true)" class="{{cls "btn" "sm" "gray"}}">Nie sperren</button>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                        <p x-show="sec.bans_total > sec.bans.length" class="mt-1 text-xs text-gray-500" x-text="'Die neuesten ' + sec.bans.length + ' von ' + pf.num(sec.bans_total) + '.'"></p>
+                    </div>
+                </template>
+            </div>
+        </template>
+
+        <form x-on:submit.prevent="addBan()" class="mt-4 grid grid-cols-1 items-end gap-3 md:grid-cols-[2fr_1fr_auto]">
+            <div class="{{cls "field"}}">
+                <label class="{{cls "label"}}" for="ban-ip">IP von Hand sperren</label>
+                <input id="ban-ip" type="text" x-model="banIp" spellcheck="false" autocomplete="off" placeholder="203.0.113.7 oder 203.0.113.0/24" class="{{cls "input"}} font-mono">
+            </div>
+            <div class="{{cls "field"}}">
+                <label class="{{cls "label"}}" for="ban-h">Dauer</label>
+                <select id="ban-h" x-model="banHours" class="{{cls "select"}}">
+                    <option value="24">24 Stunden</option><option value="168">7 Tage</option><option value="720">30 Tage</option><option value="0">Dauerhaft</option>
+                </select>
+            </div>
+            <button type="submit" :disabled="busyAction" class="{{cls "btn" "blue"}} inline-flex shrink-0 whitespace-nowrap px-3 py-2 text-sm leading-6 border border-transparent">Sperren</button>
+        </form>
+
+        <details class="mt-4" :open="scanMatches !== null">
+            <summary class="cursor-pointer text-sm text-cerulean-700 dark:text-cerulean-300">Regeln und Ausnahmen</summary>
+            <template x-if="guard">
+                <div class="mt-3">
+                    <label class="mt-1 inline-flex items-start gap-2">
+                        <input type="checkbox" x-model="guard.enabled" class="{{cls "checkbox"}}">
+                        <span class="text-sm text-gray-700 dark:text-gray-300">Automatisch sperren</span>
+                    </label>
+                    <div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        <template x-for="t in thresholds" :key="t.key">
+                            <div class="{{cls "field"}}">
+                                <label class="{{cls "label"}}" :for="'g-' + t.key" x-text="t.label"></label>
+                                <input :id="'g-' + t.key" type="number" :min="t.min" :max="t.max" x-model="guard[t.key]"
+                                    class="rounded-lg shadow-xs dark:bg-gray-700 dark:text-gray-100 disabled:opacity-60 border-gray-300 dark:border-gray-700 focus:border-cerulean-500 focus:ring-cerulean-500 mt-1 w-32">
+                                <span class="{{cls "hilfe"}}" x-text="t.hint"></span>
+                            </div>
+                        </template>
+                    </div>
+                    <span class="{{cls "hilfe"}}">0 schaltet eine Regel ab.</span>
+                    <div class="{{cls "field"}} mt-3 max-w-xl">
+                        <label class="{{cls "label"}}" for="g-exempt">Nie sperren</label>
+                        <textarea id="g-exempt" rows="2" spellcheck="false" x-model="guard.exempt" placeholder="203.0.113.7" class="{{cls "textarea"}}"></textarea>
+                        <span class="{{cls "hilfe"}}">Eine IP oder ein CIDR-Bereich pro Zeile, etwa dein Büro oder ein externer Monitoring-Dienst.</span>
+                    </div>
+                    <label class="mt-1 inline-flex items-start gap-2">
+                        <input type="checkbox" x-model="guard.notify" class="{{cls "checkbox"}}">
+                        <span class="text-sm text-gray-700 dark:text-gray-300">Benachrichtigen, höchstens einmal pro Stunde als Sammelnachricht</span>
+                    </label>
+                    <div class="mt-3 flex flex-wrap gap-2">
+                        <button type="button" :disabled="busyAction" x-on:click="saveGuard()" class="{{cls "btn" "md" "blue"}}">Speichern</button>
+                        <button type="button" :disabled="scanning" x-on:click="scan(false)" class="{{cls "btn" "md" "gray"}}">Letzte 24 Stunden prüfen</button>
+                    </div>
+                </div>
+            </template>
+        </details>
+
+        <template x-if="scanMatches !== null && !scanMatches.length">
+            <p class="mt-3 text-sm text-gray-500">In den letzten 24 Stunden hätte keine weitere Adresse eine Regel ausgelöst.</p>
+        </template>
+        <template x-if="scanMatches !== null && scanMatches.length">
+            <div>
+                <div class="mt-4 text-sm font-medium" x-text="pf.plural(scanMatches.length, 'Adresse', 'Adressen') + ' der letzten 24 Stunden'"></div>
+                <table class="mt-2 w-full text-left text-xs">
+                    <thead class="text-gray-500"><tr><th class="py-1 pr-3">Adresse</th><th class="py-1 pr-3">Grund</th><th class="py-1 pr-3">Details</th><th class="py-1">Host</th></tr></thead>
+                    <tbody class="{{cls "tbody"}}">
+                        <template x-for="(m, i) in scanMatches" :key="i">
+                            <tr>
+                                <td class="whitespace-nowrap py-1.5 pr-3 font-mono" x-text="(pf.flag(m.country) + ' ' + m.ip).trim()"></td>
+                                <td class="py-1.5 pr-3" x-text="reasonText(m.reason)"></td>
+                                <td class="max-w-xs truncate py-1.5 pr-3" x-text="m.detail || ''"></td>
+                                <td class="py-1.5" x-text="m.host || ''"></td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+                <div class="mt-3 flex gap-2">
+                    <button type="button" :disabled="scanning" x-on:click="scan(true)" class="{{cls "btn" "md" "blue"}}">Alle sperren</button>
+                    <button type="button" x-on:click="scanMatches = null" class="{{cls "btn" "md" "gray"}}">Verwerfen</button>
+                </div>
+            </div>
+        </template>
+    </div>
+
+    {{/* Server-Kennung */}}
+    <div class="{{cls "panel" "p-normal"}} m-3">
+        <div class="{{cls "h2"}}">Server-Kennung</div>
+        <div class="mt-2">
+            <label class="mt-1 inline-flex items-start gap-2">
+                <input type="checkbox" x-model="hideServer" x-on:change="saveHideServer()" :disabled="!sec" class="{{cls "checkbox"}}">
+                <span class="text-sm text-gray-700 dark:text-gray-300">Eingesetzte Software in Antworten ausblenden</span>
+            </label>
+        </div>
+        <span class="{{cls "hilfe"}}">Entfernt Server, Via, X-Powered-By und ähnliche Angaben für alle Hosts. Sicherheits-Header stellst du pro Host unter Hosts → Bearbeiten → Erweitert ein.</span>
     </div>
 </div>
 {{end}}
