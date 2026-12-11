@@ -43,9 +43,27 @@ func seedDemoUpdates(s *demoSeed) error {
 			{ID: 1, Started: at(98 * time.Hour), Finished: at(98*time.Hour - time.Minute), Action: actionGeoIP, Trigger: triggerAuto, OK: true, Changes: []Upgrade{}},
 		},
 	}
+	// Felder anderer Seeder (etwa "firewall" aus demo_security.go) bleiben erhalten.
+	path := filepath.Join(s.app.cfg.AgentDir, "status.json")
+	merged := map[string]json.RawMessage{}
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(raw, &merged)
+	}
 	raw, err := json.Marshal(status)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(s.app.cfg.AgentDir, "status.json"), raw, 0o640)
+	own := map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &own); err != nil {
+		return err
+	}
+	for k, v := range own {
+		if _, set := merged[k]; !set || string(v) != "null" {
+			merged[k] = v
+		}
+	}
+	if raw, err = json.Marshal(merged); err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0o640)
 }
