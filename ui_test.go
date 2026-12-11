@@ -213,8 +213,9 @@ func TestUIPagesRender(t *testing.T) {
 	if !strings.Contains(get(h, "/", token).Body.String(), "/settings#passwort") {
 		t.Error("Hinweis auf das Startpasswort fehlt")
 	}
-	if strings.Contains(get(h, "/settings", token).Body.String(), "Startpasswort ändern</div>") {
-		t.Error("Hinweis auf der Einstellungsseite selbst")
+	// Die Einstellungsseite zeigt den Hinweis selbst beim Passwortfeld, ohne Link des Rahmens.
+	if settings := get(h, "/settings", token).Body.String(); strings.Contains(settings, `href="/settings#passwort"`) || !strings.Contains(settings, `id="passwort"`) {
+		t.Error("Hinweis auf der Einstellungsseite")
 	}
 }
 
