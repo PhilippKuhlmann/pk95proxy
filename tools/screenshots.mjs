@@ -1,0 +1,106 @@
+// Screenshots der Oberfläche für das README, hell und dunkel, 1440 × 900.
+//
+//   go run . demo -listen 127.0.0.1:8095 &
+//   node tools/screenshots.mjs [http://127.0.0.1:8095] [docs/screenshots]
+//
+// Meldet sich mit den Demo-Zugangsdaten an und steuert ein Headless-Chrome über das
+// DevTools-Protokoll. Braucht nur Node (ab 22) und Chrome, keine Pakete.
+import { spawn } from 'node:child_process';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const base = (process.argv[2] || 'http://127.0.0.1:8095').replace(/\/$/, '');
+const out = process.argv[3] || 'docs/screenshots';
+const pages = { overview: '/', hosts: '/hosts', waf: '/waf', security: '/security' };
+const chrome = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const port = 9333;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function cookie(res, name) {
+    for (const c of res.headers.getSetCookie()) {
+        const [pair] = c.split(';');
+        const i = pair.indexOf('=');
+        if (pair.slice(0, i) === name) return pair.slice(i + 1);
+    }
+    return '';
+}
+
+async function login() {
+    const page = await fetch(base + '/login');
+    const csrf = (await page.text()).match(/name="csrf_token" value="([^"]+)"/)[1];
+    const res = await fetch(base + '/login', {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Cookie: 'proxypanel_login=' + cookie(page, 'proxypanel_login'),
+            Origin: base,
+        },
+        body: new URLSearchParams({ username: 'admin', password: 'demo-passwort', csrf_token: csrf }),
+    });
+    const session = cookie(res, 'proxypanel_session');
+    if (!session) throw new Error('Anmeldung fehlgeschlagen: ' + res.status);
+    return session;
+}
+
+async function cdp() {
+    for (let i = 0; i < 50; i++) {
+        try {
+            const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+            const target = list.find((t) => t.type === 'page');
+            if (target) return target.webSocketDebuggerUrl;
+        } catch { /* Chrome startet noch */ }
+        await sleep(200);
+    }
+    throw new Error('Chrome antwortet nicht');
+}
+
+const session = await login();
+const profile = mkdtempSync(join(tmpdir(), 'pk95-shots-'));
+const browser = spawn(chrome, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
+    '--hide-scrollbars', '--no-first-run', '--window-size=1440,900', 'about:blank'], { stdio: 'ignore' });
+try {
+    const ws = new WebSocket(await cdp());
+    await new Promise((r, e) => { ws.onopen = r; ws.onerror = e; });
+    let id = 0;
+    const waiting = new Map();
+    ws.onmessage = (m) => {
+        const msg = JSON.parse(m.data);
+        if (msg.id && waiting.has(msg.id)) {
+            const [ok, fail] = waiting.get(msg.id);
+            waiting.delete(msg.id);
+            msg.error ? fail(new Error(msg.error.message)) : ok(msg.result);
+        }
+    };
+    const send = (method, params = {}) => new Promise((ok, fail) => {
+        waiting.set(++id, [ok, fail]);
+        ws.send(JSON.stringify({ id, method, params }));
+    });
+    const open = async (url) => {
+        await send('Page.navigate', { url });
+        await sleep(3000); // Daten laden, Diagramme und Karte zeichnen
+    };
+
+    await send('Page.enable');
+    await send('Network.enable');
+    await send('Network.setCookie', { name: 'proxypanel_session', value: session, url: base, httpOnly: true, sameSite: 'Strict' });
+    await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    for (const theme of ['dark', 'light']) {
+        await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
+        await open(base + '/');
+        await send('Runtime.evaluate', { expression: `localStorage.setItem('color-theme', '${theme}')` });
+        for (const [name, path] of Object.entries(pages)) {
+            await open(base + path);
+            const shot = await send('Page.captureScreenshot', { format: 'png' });
+            const file = join(out, `${name}-${theme}.png`);
+            writeFileSync(file, Buffer.from(shot.data, 'base64'));
+            console.log(file);
+        }
+    }
+    ws.close();
+} finally {
+    browser.kill();
+    await sleep(300);
+    rmSync(profile, { recursive: true, force: true });
+}

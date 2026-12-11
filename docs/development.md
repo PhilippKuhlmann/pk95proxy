@@ -42,7 +42,7 @@ Internet → Caddy (:80, :443) → Dienste im Netz
 | `web/templates/`, `web/js/` | Seitenrahmen, Anmeldung und eine Vorlage plus ein Skript pro Seite |
 | `demo.go` | `proxypanel demo`: Panel mit Beispieldaten für Entwicklung und Screenshots |
 | `deploy/` | systemd-Dienste und `install.sh` |
-| `tools/` | Erzeugung der Kartendaten |
+| `tools/` | Erzeugung der Kartendaten, Screenshots für das README |
 | `core.go`, `container.go` | Core-Modus und Container-Betrieb unter PK95 Core |
 | `migrate.go` | Umzug einer bestehenden Installation in den Container (`export`, `import`) |
 
@@ -60,6 +60,7 @@ go run . demo -listen 127.0.0.1:8095
 ```
 
 Anmeldung `admin` / `demo-passwort`. Die Beispieldaten nutzen nur `example.com` und Dokumentationsadressen.
+Die Screenshots im README entstehen daraus mit `node tools/screenshots.mjs` (Headless-Chrome, hell und dunkel).
 
 ## Hinweise für Tests
 
