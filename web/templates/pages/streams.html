@@ -1,0 +1,165 @@
+{{define "content"}}
+{{/* Wie Core: resources/views/modules/proxy/streams.blade.php */}}
+<div x-data="streams">
+    <div class="{{cls "header"}}">
+        <div class="flex min-w-0 flex-col"><h1 class="{{cls "h1"}}">Streams</h1></div>
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+            <button type="button" x-show="!open" x-on:click="create()" class="{{cls "btn" "md" "blue"}}">{{icon "plus" "h-4 w-4"}}Stream hinzufügen</button>
+        </div>
+    </div>
+
+    {{template "load-error"}}
+    <template x-if="!loadError && !serviceOk && streams.length">
+        <div class="{{cls "callout"}} m-3">
+            <div class="min-w-0 flex-1">
+                <div class="{{cls "calloutH"}}">Stream-Dienst läuft nicht</div>
+                <div class="{{cls "calloutT"}}">Der Stream-Dienst läuft nicht, die Weiterleitungen sind gerade nicht aktiv.</div>
+            </div>
+        </div>
+    </template>
+
+    <div x-on:pk95-close="open = false" x-on:submit.prevent="save()">
+        <template x-if="open">
+            {{template "modal-open" (dict "id" "stream-form" "title" "editing === 'new' ? 'Stream hinzufügen' : 'Stream bearbeiten'" "size" "sm:max-w-2xl")}}
+                <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-4">
+                    <div class="{{cls "field"}} md:col-span-2">
+                        <label class="{{cls "label"}}" for="s-name">Name</label>
+                        <input id="s-name" type="text" maxlength="60" x-model="form.name" placeholder="Minecraft" class="{{cls "input"}}">
+                    </div>
+                    <div class="{{cls "field"}}">
+                        <label class="{{cls "label"}}" for="s-port">Port auf diesem Server</label>
+                        <input id="s-port" type="number" min="1" max="65535" x-model="form.listen_port" placeholder="25565" class="{{cls "input"}}">
+                    </div>
+                    <div class="{{cls "field"}}">
+                        <label class="{{cls "label"}}" for="s-proto">Protokoll</label>
+                        <select id="s-proto" x-model="form.protocol" class="{{cls "select"}}">
+                            <template x-for="[k, label] in Object.entries(protos)" :key="k"><option :value="k" x-text="label" :selected="form.protocol === k"></option></template>
+                        </select>
+                    </div>
+                    <div class="{{cls "field"}} md:col-span-3">
+                        <label class="{{cls "label"}}" for="s-target">Ziel</label>
+                        <input id="s-target" type="text" x-model="form.target_host" placeholder="192.0.2.50" class="{{cls "input"}} font-mono">
+                    </div>
+                    <div class="{{cls "field"}}">
+                        <label class="{{cls "label"}}" for="s-tport">Ziel-Port</label>
+                        <input id="s-tport" type="number" min="1" max="65535" x-model="form.target_port" placeholder="25565" class="{{cls "input"}}">
+                    </div>
+                </div>
+
+                <div class="{{cls "section"}}"><span class="{{cls "sectionT"}}">Zugriff</span></div>
+                <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div class="{{cls "field"}}">
+                        <label class="{{cls "label"}}" for="s-access">Erreichbarkeit</label>
+                        <select id="s-access" x-model="form.access_mode" class="{{cls "select"}}">
+                            <template x-for="[k, label] in Object.entries(access)" :key="k"><option :value="k" x-text="label" :selected="form.access_mode === k"></option></template>
+                        </select>
+                        <span class="{{cls "hilfe"}}" x-text="accessHints[form.access_mode]"></span>
+                    </div>
+                    <template x-if="form.access_mode === 'custom'">
+                        <div class="{{cls "field"}}">
+                            <label class="{{cls "label"}}" for="s-allow">Erlaubte IP-Adressen und Bereiche</label>
+                            <textarea id="s-allow" rows="2" spellcheck="false" x-model="form.ip_allow" placeholder="203.0.113.7" class="{{cls "textarea"}}"></textarea>
+                        </div>
+                    </template>
+                </div>
+
+                <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div class="{{cls "field"}}">
+                        <label class="{{cls "label"}}" for="s-notes">Notiz</label>
+                        <input id="s-notes" type="text" maxlength="500" x-model="form.notes" class="{{cls "input"}}">
+                    </div>
+                </div>
+                <label class="mt-4 inline-flex items-start gap-2">
+                    <input type="checkbox" x-model="form.enabled" class="{{cls "checkbox"}}">
+                    <span class="text-sm text-gray-700 dark:text-gray-300">Aktiv</span>
+                </label>
+            {{template "modal-close" (dict)}}
+        </template>
+    </div>
+
+    <template x-if="loaded && !streams.length && !loadError">
+        <div class="{{cls "panel" "p-weit"}} m-3">
+            <div class="text-center">
+                <div class="{{cls "h2"}}">Noch keine Streams</div>
+                <p class="mx-auto mt-2 max-w-xl text-sm {{cls "muted"}}">Ein Stream leitet einen TCP- oder UDP-Port an einen anderen Rechner weiter, zum Beispiel für einen Spieleserver oder SSH. Anders als ein Host funktioniert das ohne Domain und ohne Zertifikat.</p>
+                <button type="button" x-show="!open" x-on:click="create()" class="{{cls "btn" "md" "blue"}} mt-4">Stream hinzufügen</button>
+            </div>
+        </div>
+    </template>
+
+    <template x-if="streams.length">
+        <div>
+            <div class="{{cls "panel"}} m-3 overflow-x-auto">
+                <table class="w-full text-left text-sm">
+                    <thead class="{{cls "thead"}}">
+                        <tr>
+                            <th class="px-4 py-3">Aktiv</th><th class="px-4 py-3">Name</th><th class="px-4 py-3">Port</th><th class="px-4 py-3">Ziel</th>
+                            <th class="px-4 py-3">Zugriff</th><th class="px-4 py-3">Status</th><th class="px-4 py-3">Verbindungen</th><th class="px-4 py-3 text-right">Daten</th><th class="px-4 py-3"></th>
+                        </tr>
+                    </thead>
+                    <tbody class="{{cls "tbody"}}">
+                        <template x-for="x in streams" :key="x.id">
+                            <tr :class="x.enabled ? '' : 'opacity-60'">
+                                <td class="px-4 py-3 align-top">{{template "switch" (dict "on" "x.enabled" "label" "x.name + ' aktiv'" "click" "toggle(x)")}}</td>
+                                <td class="px-4 py-3 align-top">
+                                    <div class="font-medium text-gray-900 dark:text-gray-100" x-text="x.name"></div>
+                                    <div x-show="x.notes" class="text-xs text-gray-500" x-text="x.notes"></div>
+                                </td>
+                                <td class="whitespace-nowrap px-4 py-3 align-top" x-text="x.listen_port + ' ' + (protos[x.protocol] || x.protocol)"></td>
+                                <td class="whitespace-nowrap px-4 py-3 align-top font-mono text-xs" x-text="target(x)"></td>
+                                <td class="px-4 py-3 align-top text-xs" x-text="accessText(x)"></td>
+                                <td class="px-4 py-3 align-top">
+                                    <span x-show="!x.enabled" class="{{cls "muted"}}">Deaktiviert</span>
+                                    <span x-show="x.enabled && !x.status" class="flex items-center gap-2"><span class="h-2 w-2 animate-pulse rounded-full" :class="pf.dot('warn')"></span>Wird gestartet</span>
+                                    <span x-show="x.enabled && x.status && statusError(x)" class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot('bad')"></span><span x-text="statusError(x)"></span></span>
+                                    <span x-show="x.enabled && x.status && !statusError(x)" class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot('good')"></span>Läuft</span>
+                                </td>
+                                <td class="whitespace-nowrap px-4 py-3 align-top text-xs">
+                                    <div x-text="pf.num(st(x).active || 0) + ' offen, ' + pf.num(st(x).total || 0) + ' gesamt'"></div>
+                                    <div class="text-gray-500" x-text="pf.num(st(x).denied || 0) + ' abgewiesen'"></div>
+                                </td>
+                                <td class="whitespace-nowrap px-4 py-3 text-right align-top text-xs tabular-nums" data-tip="Vom Besucher zum Ziel und zurück, seit dem letzten Start des Dienstes">
+                                    <div x-text="'↑ ' + pf.bytes(st(x).bytes_in || 0)"></div><div x-text="'↓ ' + pf.bytes(st(x).bytes_out || 0)"></div>
+                                </td>
+                                <td class="px-4 py-3 align-top">
+                                    <div class="flex justify-end gap-1">
+                                        <button type="button" x-on:click="edit(x)" class="{{cls "btn" "sm" "gray"}}">Bearbeiten</button>
+                                        <button type="button" :aria-label="x.name + ' löschen'" x-on:click="remove(x)" class="{{cls "btn" "sm" "gray"}}">{{icon "trash" "h-4 w-4"}}</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+                <p class="border-t border-gray-100 px-4 py-3 text-xs {{cls "muted"}} dark:border-gray-700">
+                    Damit ein Stream aus dem Internet erreichbar ist, muss dein Router den Port an <span x-text="location.hostname"></span> weiterleiten. Die Zähler beginnen nach jedem Neustart des Dienstes bei null. IP-Sperren und Länderregeln gelten auch hier.
+                </p>
+            </div>
+
+            <template x-if="recent.length">
+                <div class="{{cls "panel" "p-normal"}} m-3 overflow-x-auto">
+                    <div class="{{cls "h2"}}">Letzte Verbindungen</div>
+                    <table class="mt-3 w-full text-left text-xs">
+                        <thead class="text-gray-500"><tr><th class="py-1 pr-3">Ende</th><th class="py-1 pr-3">Stream</th><th class="py-1 pr-3">Adresse</th><th class="py-1 pr-3">Ergebnis</th><th class="py-1 pr-3 text-right">Dauer</th><th class="py-1 text-right">Daten</th></tr></thead>
+                        <tbody class="{{cls "tbody"}}">
+                            <template x-for="(e, i) in recent" :key="i">
+                                <tr>
+                                    <td class="whitespace-nowrap py-1.5 pr-3 tabular-nums" x-text="pf.stamp(e.ts)"></td>
+                                    <td class="py-1.5 pr-3" x-text="e.name + ' (' + String(e.protocol).toUpperCase() + ')'"></td>
+                                    <td class="whitespace-nowrap py-1.5 pr-3 font-mono"><span :data-tip="pf.country(e.country)" x-text="pf.flag(e.country)"></span> <span x-text="e.ip"></span></td>
+                                    <td class="py-1.5 pr-3">
+                                        <span x-show="e.denied" class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot('bad')"></span><span x-text="'Abgewiesen: ' + e.denied"></span></span>
+                                        <span x-show="!e.denied">Verbunden</span>
+                                    </td>
+                                    <td class="py-1.5 pr-3 text-right tabular-nums" x-text="e.denied ? '–' : pf.num(e.seconds) + ' s'"></td>
+                                    <td class="whitespace-nowrap py-1.5 text-right tabular-nums" x-text="e.denied ? '–' : '↑ ' + pf.bytes(e.bytes_in) + ' ↓ ' + pf.bytes(e.bytes_out)"></td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </template>
+        </div>
+    </template>
+</div>
+{{end}}

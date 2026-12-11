@@ -92,6 +92,10 @@ func main() {
 		runImport(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "demo" {
+		runDemo(os.Args[2:])
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "streams" {
 		runStreams(os.Args[2:])
 		return
@@ -111,43 +115,8 @@ func main() {
 		cfg.CaddyConfig = filepath.Join(cfg.DataDir, "caddy", "caddy.json")
 	}
 
-	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
-		log.Fatalf("Datenverzeichnis: %v", err)
-	}
-	db, err := OpenDB(filepath.Join(cfg.DataDir, "proxypanel.db"))
-	if err != nil {
-		log.Fatalf("Datenbank: %v", err)
-	}
-	defer db.Close()
-	if err := migrateHostAccess(db.sql); err != nil {
-		log.Fatalf("Datenbank: %v", err)
-	}
-	if err := migrateHostPasswords(db.sql); err != nil {
-		log.Fatalf("Datenbank: %v", err)
-	}
-	if err := migrateInternalNetworks(db.sql); err != nil {
-		log.Fatalf("Datenbank: %v", err)
-	}
-
-	app := &App{
-		cfg:           cfg,
-		core:          coreFromEnv(),
-		db:            db,
-		caddy:         NewCaddyClient(cfg.CaddyAdmin),
-		geo:           OpenGeo(filepath.Join(cfg.DataDir, "geoip.mmdb")),
-		limiter:       newLoginLimiter(),
-		cache:         newStatsCache(),
-		healthKick:    make(chan struct{}, 1),
-		statusKick:    make(chan struct{}, 1),
-		blocklistKick: make(chan struct{}, 1),
-		telegramAPI:   strings.TrimRight(cfg.TelegramAPI, "/"),
-		osvAPI:        "https://api.osv.dev",
-	}
-	app.checks = newHostChecker(cfg.TLSProbe)
-
-	if err := app.ensureAdmin(); err != nil {
-		log.Fatalf("Admin-Konto: %v", err)
-	}
+	app := newApp(cfg)
+	defer app.db.Close()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -186,6 +155,48 @@ func main() {
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+}
+
+// newApp öffnet Datenbank und Länder-Datenbank, führt die Migrationen aus und legt beim ersten
+// Start das Admin-Konto an (auch für den Demo-Modus).
+func newApp(cfg Config) *App {
+	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
+		log.Fatalf("Datenverzeichnis: %v", err)
+	}
+	db, err := OpenDB(filepath.Join(cfg.DataDir, "proxypanel.db"))
+	if err != nil {
+		log.Fatalf("Datenbank: %v", err)
+	}
+	if err := migrateHostAccess(db.sql); err != nil {
+		log.Fatalf("Datenbank: %v", err)
+	}
+	if err := migrateHostPasswords(db.sql); err != nil {
+		log.Fatalf("Datenbank: %v", err)
+	}
+	if err := migrateInternalNetworks(db.sql); err != nil {
+		log.Fatalf("Datenbank: %v", err)
+	}
+
+	app := &App{
+		cfg:           cfg,
+		core:          coreFromEnv(),
+		db:            db,
+		caddy:         NewCaddyClient(cfg.CaddyAdmin),
+		geo:           OpenGeo(filepath.Join(cfg.DataDir, "geoip.mmdb")),
+		limiter:       newLoginLimiter(),
+		cache:         newStatsCache(),
+		healthKick:    make(chan struct{}, 1),
+		statusKick:    make(chan struct{}, 1),
+		blocklistKick: make(chan struct{}, 1),
+		telegramAPI:   strings.TrimRight(cfg.TelegramAPI, "/"),
+		osvAPI:        "https://api.osv.dev",
+	}
+	app.checks = newHostChecker(cfg.TLSProbe)
+
+	if err := app.ensureAdmin(); err != nil {
+		log.Fatalf("Admin-Konto: %v", err)
+	}
+	return app
 }
 
 // syncCaddyLoop überträgt die Konfiguration, sobald Caddy erreichbar ist, und

@@ -1,0 +1,67 @@
+{{/*
+  Gemeinsame Bausteine der Seiten, nachgebaut aus den Blade-Komponenten in Core.
+  modal-open / modal-close umschließen den Inhalt eines Formular-Dialogs (x-modal):
+    {{template "modal-open" (dict "id" "stream-form" "title" "editing === 'new' ? 'A' : 'B'" "size" "sm:max-w-2xl")}}
+    ... Felder ...
+    {{template "modal-close" (dict "save" "Speichern")}}
+  Der Aufrufer legt außen <div x-on:pk95-close="open = false" x-on:submit.prevent="save()"><template x-if="open">.
+*/}}
+
+{{define "modal-open"}}
+<div class="fixed inset-0 z-[55] flex items-stretch justify-center sm:items-center sm:p-4"
+    x-data="modal({close: 'cancel'})" x-on:keydown.escape.prevent.stop="requestClose()" x-on:keydown.tab="trap($event)" data-modal>
+    <div class="absolute inset-0 bg-gray-900/60 transition-opacity duration-150 dark:bg-black/70" :class="shown ? 'opacity-100' : 'opacity-0'"
+        x-on:click="requestClose()" aria-hidden="true"></div>
+    <div x-ref="panel" role="dialog" aria-modal="true" aria-labelledby="{{.id}}-title"
+        class="relative flex h-dvh w-full flex-col bg-white shadow-xl transition-opacity duration-150 sm:h-auto sm:max-h-[calc(100dvh-2rem)] sm:rounded-xl sm:border sm:border-gray-200 dark:bg-gray-800 sm:dark:border-gray-700 {{or .size "sm:max-w-lg"}}"
+        :class="shown ? 'opacity-100' : 'opacity-0'">
+        <div class="flex shrink-0 items-start justify-between gap-3 border-b border-gray-200 px-5 py-4 dark:border-gray-700">
+            <h2 id="{{.id}}-title" class="min-w-0 text-lg font-CoconPro text-gray-900 dark:text-gray-100" x-text="{{.title}}"></h2>
+            <button type="button" x-on:click="requestClose()" aria-label="Schließen" data-tip="Schließen"
+                class="-m-1.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-cerulean-500 max-sm:h-11 max-sm:w-11 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-white">
+                {{icon "x" "h-5 w-5"}}
+            </button>
+        </div>
+        <form class="flex min-h-0 flex-1 flex-col" novalidate>
+            <div x-ref="body" class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 [&>*:first-child]:mt-0" x-on:input="dirty = true" x-on:change="dirty = true">
+{{end}}
+
+{{define "modal-close"}}
+            </div>
+            <div class="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-gray-200 px-5 py-3 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-gray-700">
+                <button type="button" x-on:click="requestClose()" class="{{cls "btn" "md" "gray" "modalFoot"}}">Abbrechen</button>
+                <button type="submit" :disabled="busy" class="{{cls "btn" "md" "blue" "modalFoot"}}">{{or .save "Speichern"}}</button>
+            </div>
+        </form>
+    </div>
+</div>
+{{end}}
+
+{{/* Seitenkopf wie x-page-header; Knöpfe rechts kommen über "actions" nicht hinein, die Seite schreibt ihn selbst, wenn sie welche braucht. */}}
+{{define "page-header"}}
+<div class="{{cls "header"}}">
+    <div class="flex min-w-0 flex-col">
+        <h1 class="{{cls "h1"}}">{{.}}</h1>
+    </div>
+</div>
+{{end}}
+
+{{/* Ladefehler wie in Core: gelbe Karte "PK95 Proxy antwortet nicht". Erwartet loadError im Alpine-Zustand. */}}
+{{define "load-error"}}
+<template x-if="loadError">
+    <div class="{{cls "callout"}} m-3">
+        <div class="min-w-0 flex-1">
+            <div class="{{cls "calloutH"}}">PK95 Proxy antwortet nicht</div>
+            <div class="{{cls "calloutT"}}" x-text="loadError"></div>
+        </div>
+    </div>
+</template>
+{{end}}
+
+{{/* Schalter wie x-proxy.switch: dict "on" Ausdruck "label" Ausdruck "click" Ausdruck */}}
+{{define "switch"}}
+<button type="button" role="switch" :aria-checked="String(!!({{.on}}))" :aria-label="{{.label}}" x-on:click="{{.click}}"
+    class="{{cls "switch"}}" :class="pf.switchClass({{.on}})">
+    <span class="{{cls "knob"}}" :class="pf.knobClass({{.on}})"></span>
+</button>
+{{end}}
