@@ -362,7 +362,12 @@ func TestUIClassesExistInKit(t *testing.T) {
 		}
 		for _, m := range bound.FindAllStringSubmatch(strings.ReplaceAll(body, "&#39;", "'"), -1) {
 			for _, q := range branch.FindAllStringSubmatch(m[1], -1) {
-				check(where+" :class", q[1]+" "+q[2])
+				// Einzelne Wörter ohne Bindestrich sind dort meist Argumente wie pf.dot(up ? 'good' : 'bad').
+				for _, c := range strings.Fields(q[1] + " " + q[2]) {
+					if strings.ContainsAny(c, "-:") || selectors[c] {
+						check(where+" :class", c)
+					}
+				}
 			}
 		}
 	}
