@@ -23,6 +23,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -148,8 +149,13 @@ func demoCaddy() string {
 		log.Fatal(err)
 	}
 	go func() {
-		_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
+			// CaddyClient.Healthy erwartet den HTTPS-Server auf Port 443.
+			if strings.HasSuffix(r.URL.Path, "/servers/https/listen") {
+				_, _ = w.Write([]byte(`[":443"]`))
+				return
+			}
 			_, _ = w.Write([]byte("{}"))
 		}))
 	}()

@@ -39,7 +39,7 @@ func seedDemoUpdates(s *demoSeed) error {
 			{ID: 3, Started: at(50 * time.Hour), Finished: at(50*time.Hour - 15*time.Second), Action: actionCheck, Trigger: triggerManual, OK: true, Changes: []Upgrade{}},
 			{ID: 2, Started: at(74 * time.Hour), Finished: at(74*time.Hour - 90*time.Second), Action: actionCaddy, Trigger: triggerAuto, OK: false, RolledBack: true,
 				Error: "Die neue Version startete nicht, die alte wurde wiederhergestellt", Changes: []Upgrade{},
-				Log:   "caddy 2.10.2 wird geladen …\nStart fehlgeschlagen, Rückfall auf 2.10.0"},
+				Log: "caddy 2.10.2 wird geladen …\nStart fehlgeschlagen, Rückfall auf 2.10.0"},
 			{ID: 1, Started: at(98 * time.Hour), Finished: at(98*time.Hour - time.Minute), Action: actionGeoIP, Trigger: triggerAuto, OK: true, Changes: []Upgrade{}},
 		},
 	}
