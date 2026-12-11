@@ -55,7 +55,7 @@
                 <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
                     <div class="{{cls "field"}}">
                         <label class="{{cls "label"}}" for="al-allow" x-text="internal ? 'Interne Netze' : 'Erlaubt'"></label>
-                        <textarea id="al-allow" rows="3" spellcheck="false" x-model="form.allow" placeholder="192.168.1.0/24" class="{{cls "textarea"}}"></textarea>
+                        <textarea id="al-allow" rows="3" spellcheck="false" x-model="form.allow" placeholder="192.0.2.0/24" class="{{cls "textarea"}}"></textarea>
                     </div>
                     <template x-if="!internal">
                         <div class="{{cls "field"}}">
@@ -64,7 +64,7 @@
                         </div>
                     </template>
                 </div>
-                <span class="{{cls "hilfe"}}">Eine Angabe pro Zeile, einzelne Adressen oder Bereiche wie 192.168.1.0/24.</span>
+                <span class="{{cls "hilfe"}}">Eine Angabe pro Zeile, einzelne Adressen oder Bereiche wie 192.0.2.0/24.</span>
 
                 <template x-if="!internal">
                     <div>

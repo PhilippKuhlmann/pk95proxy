@@ -31,7 +31,7 @@
                 <template x-if="defaultAction === 'redirect'">
                     <div class="{{cls "field"}}">
                         <label class="{{cls "label"}}" for="d-url">Ziel der Weiterleitung</label>
-                        <input id="d-url" type="text" spellcheck="false" x-model="defaultRedirect" placeholder="https://www.example.de/" class="{{cls "input"}} font-mono">
+                        <input id="d-url" type="text" spellcheck="false" x-model="defaultRedirect" placeholder="https://www.example.com/" class="{{cls "input"}} font-mono">
                     </div>
                 </template>
                 <div><button type="submit" :disabled="busy || !loaded" class="{{cls "btn" "md" "blue"}}">Speichern</button></div>
@@ -159,7 +159,7 @@
                         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                             <div class="{{cls "field"}} sm:col-span-2">
                                 <label class="{{cls "label"}}" for="n-mail-host">Mailserver</label>
-                                <input id="n-mail-host" type="text" spellcheck="false" x-model="mail.host" placeholder="smtp.example.de" class="{{cls "input"}}">
+                                <input id="n-mail-host" type="text" spellcheck="false" x-model="mail.host" placeholder="smtp.example.com" class="{{cls "input"}}">
                             </div>
                             <div class="{{cls "field"}}">
                                 <label class="{{cls "label"}}" for="n-mail-sec">Verschlüsselung</label>
@@ -183,11 +183,11 @@
                             </div>
                             <div class="{{cls "field"}}">
                                 <label class="{{cls "label"}}" for="n-mail-from">Absender</label>
-                                <input id="n-mail-from" type="email" spellcheck="false" x-model="mail.from" placeholder="proxy@example.de" class="{{cls "input"}}">
+                                <input id="n-mail-from" type="email" spellcheck="false" x-model="mail.from" placeholder="proxy@example.com" class="{{cls "input"}}">
                             </div>
                             <div class="{{cls "field"}}">
                                 <label class="{{cls "label"}}" for="n-mail-to">Empfänger</label>
-                                <input id="n-mail-to" type="text" spellcheck="false" x-model="mail.to" placeholder="du@example.de" class="{{cls "input"}}">
+                                <input id="n-mail-to" type="text" spellcheck="false" x-model="mail.to" placeholder="du@example.com" class="{{cls "input"}}">
                             </div>
                         </div>
                         {{template "settings-channel-status" "mailStatus"}}

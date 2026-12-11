@@ -513,7 +513,7 @@
                                     </label>
                                     <div class="{{cls "field"}}">
                                         <label class="{{cls "label"}}" for="ws-bypass">Weitere Netze nicht prüfen</label>
-                                        <textarea id="ws-bypass" rows="3" spellcheck="false" x-model="settings.bypass_cidrs" placeholder="192.168.1.0/24" class="{{cls "textarea"}}"></textarea>
+                                        <textarea id="ws-bypass" rows="3" spellcheck="false" x-model="settings.bypass_cidrs" placeholder="192.0.2.0/24" class="{{cls "textarea"}}"></textarea>
                                         <span class="{{cls "hilfe"}}">Eines pro Zeile, für alle Hosts. Pro Host gibt es zusätzlich eigene Netze im Host-Dialog. „Nie sperren“ der IP-Sperre ist davon unabhängig.</span>
                                         {{template "waf-err" "settings.bypass_cidrs"}}
                                     </div>
