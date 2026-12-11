@@ -153,11 +153,10 @@ func (a *App) routes() http.Handler {
 	return securityHeaders(sameOrigin(mux))
 }
 
-// cacheAssets lässt große, unveränderliche Dateien im Browser liegen. Die Flaggen werden
-// sonst bei jeder neuen Zeile im Live-Log erneut angefragt.
+// cacheAssets lässt große, unveränderliche Dateien im Browser liegen: die Karte und die Schriften.
 func cacheAssets(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/flags/") || r.URL.Path == "/world.json" {
+		if strings.HasPrefix(r.URL.Path, "/ui/fonts/") || r.URL.Path == "/world.json" {
 			w.Header().Set("Cache-Control", "public, max-age=604800")
 		}
 		next.ServeHTTP(w, r)

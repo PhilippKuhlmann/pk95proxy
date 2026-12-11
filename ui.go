@@ -244,7 +244,7 @@ func (a *App) uiRoutes(mux *http.ServeMux, webRoot fs.FS) {
 		panic(err)
 	}
 	assets := cacheAssets(http.FileServerFS(webRoot))
-	for _, prefix := range []string{"/ui/", "/js/", "/flags/"} {
+	for _, prefix := range []string{"/ui/", "/js/"} {
 		mux.Handle("GET "+prefix, assets)
 	}
 	mux.Handle("GET /world.json", assets)

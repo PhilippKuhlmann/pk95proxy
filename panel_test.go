@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/big"
 	"net"
 	"net/http"
@@ -906,18 +907,6 @@ func TestWorldMapData(t *testing.T) {
 	for _, code := range []string{"DE", "AT", "CH", "US", "CN", "RU", "NL", "FR", "MT", "SG"} {
 		if world.Countries[code] == "" {
 			t.Errorf("%s fehlt auf der Karte", code)
-		}
-	}
-	// Jedes Land der Karte braucht eine Flagge, und die Grafiken dürfen nichts nachladen.
-	for code := range world.Countries {
-		svg, err := webFS.ReadFile("web/flags/" + strings.ToLower(code) + ".svg")
-		if err != nil {
-			t.Errorf("Flagge für %s fehlt", code)
-			continue
-		}
-		lower := strings.ToLower(string(svg))
-		if strings.Contains(lower, "<script") || strings.Contains(lower, "javascript:") || strings.Contains(lower, "href=\"http") {
-			t.Errorf("Flagge %s enthält aktive Inhalte", code)
 		}
 	}
 }
@@ -3912,7 +3901,7 @@ func TestAcmeNotification(t *testing.T) {
 }
 
 // checkJSBrackets findet fehlende Klammern. Node gibt es auf dem Server nicht, und ein Syntaxfehler in
-// app.js legt die ganze Oberfläche lahm. Die Installation bricht bei einem fehlgeschlagenen Test ab.
+// einem Seitenskript legt die Seite lahm. Die Installation bricht bei einem fehlgeschlagenen Test ab.
 func checkJSBrackets(src string) error {
 	type open struct {
 		ch   byte
@@ -4024,8 +4013,15 @@ func checkJSBrackets(src string) error {
 }
 
 func TestWebScriptsBalanced(t *testing.T) {
-	files, err := filepath.Glob("web/*.js")
-	if err != nil || len(files) == 0 {
+	// Die Skripte der Oberfläche (web/js); das UI-Kit (web/ui) kommt fertig gebaut aus Core.
+	var files []string
+	err := filepath.WalkDir("web/js", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".js") {
+			files = append(files, path)
+		}
+		return err
+	})
+	if err != nil || len(files) < 2 {
 		t.Fatalf("%v %v", files, err)
 	}
 	for _, f := range files {

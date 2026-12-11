@@ -235,5 +235,5 @@ Alle Dateien liegen im Panel selbst, die Oberfläche lädt nichts von außen.
 | Daten | Quelle | Lizenz |
 |---|---|---|
 | Karte (`web/world.json`, erzeugt mit `tools/gen_world.py`) | [Natural Earth](https://www.naturalearthdata.com) über `world-atlas` 2.0.2 | gemeinfrei, ISC |
-| Flaggen (`web/flags/`) | [`flag-icons`](https://github.com/lipis/flag-icons) 7.2.3 | MIT, siehe `web/flags/LICENSE` |
+| UI-Kit (`web/ui/`) aus PK95 Core v1.35.0: Alpine.js, Tailwind CSS, Heroicons, Schrift Space Grotesk | PK95 Core | MIT; Space Grotesk: SIL OFL 1.1 |
 | Länder-Erkennung (`geoip.mmdb`) | [DB-IP Country Lite](https://db-ip.com) | CC BY 4.0 |

@@ -36,12 +36,30 @@ Internet → Caddy (:80, :443) → Dienste im Netz
 | `acmecerts.go` | Let's Encrypt für andere Anwendungen und Export-Dienst |
 | `blocklists.go` | Blocklisten: Download, Zusammenführen und nftables |
 | `exploits.go` | Regeln für „Häufige Angriffe blockieren“ |
-| `api.go` | HTTP-API, Anmeldung |
-| `web/` | Oberfläche ohne externe Abhängigkeiten |
+| `api.go` | HTTP-API |
+| `ui.go` | Oberfläche ohne Core: Seiten, Anmeldung (Formular, Sitzung, CSRF) |
+| `web/ui/` | UI-Kit aus PK95 Core (fertig gebaut, nicht von Hand ändern) |
+| `web/templates/`, `web/js/` | Seitenrahmen, Anmeldung und eine Vorlage plus ein Skript pro Seite |
+| `demo.go` | `proxypanel demo`: Panel mit Beispieldaten für Entwicklung und Screenshots |
 | `deploy/` | systemd-Dienste und `install.sh` |
 | `tools/` | Erzeugung der Kartendaten |
 | `core.go`, `container.go` | Core-Modus und Container-Betrieb unter PK95 Core |
 | `migrate.go` | Umzug einer bestehenden Installation in den Container (`export`, `import`) |
+
+## Oberfläche
+
+Die Oberfläche hat das Design von PK95 Core und nutzt dessen UI-Kit (`web/ui/`, Stand Core v1.35.0).
+Aktualisieren: `git -C <PK95Core> archive <tag> ui-kit/dist | tar -x --strip-components=2 -C web/ui`.
+Die Seiten entsprechen den Proxy-Seiten in Core (`app/Modules/Proxy`, `resources/views/modules/proxy`).
+`pk95.css` ist fertig gebaut: Es wirken nur Klassen, die dort vorkommen; `TestUIClassesExistInKit` prüft das.
+
+Zum Ausprobieren ohne Caddy und ohne echte Daten:
+
+```bash
+go run . demo -listen 127.0.0.1:8095
+```
+
+Anmeldung `admin` / `demo-passwort`. Die Beispieldaten nutzen nur `example.com` und Dokumentationsadressen.
 
 ## Hinweise für Tests
 
