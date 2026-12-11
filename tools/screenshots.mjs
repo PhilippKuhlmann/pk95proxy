@@ -12,7 +12,10 @@ import { join } from 'node:path';
 
 const base = (process.argv[2] || 'http://127.0.0.1:8095').replace(/\/$/, '');
 const out = process.argv[3] || 'docs/screenshots';
-const pages = { overview: '/', hosts: '/hosts', waf: '/waf', security: '/security' };
+// SHOTS_PAGES="log:/log,health:/health" nimmt andere Seiten auf, etwa zum Durchsehen.
+const pages = process.env.SHOTS_PAGES
+    ? Object.fromEntries(process.env.SHOTS_PAGES.split(',').map((p) => p.split(':')))
+    : { overview: '/', hosts: '/hosts', waf: '/waf', security: '/security' };
 const chrome = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const port = 9333;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -74,9 +77,22 @@ try {
         }
     };
     const send = (method, params = {}) => new Promise((ok, fail) => {
-        waiting.set(++id, [ok, fail]);
-        ws.send(JSON.stringify({ id, method, params }));
+        const n = ++id;
+        const timer = setTimeout(() => { waiting.delete(n); fail(new Error(method + ': keine Antwort')); }, 20000);
+        waiting.set(n, [(v) => { clearTimeout(timer); ok(v); }, (e) => { clearTimeout(timer); fail(e); }]);
+        ws.send(JSON.stringify({ id: n, method, params }));
     });
+    // Headless-Chrome liefert nach manchen Seitenwechseln kein Bild mehr; dann hilft Neuladen.
+    const capture = async (url) => {
+        for (let attempt = 0; ; attempt++) {
+            try {
+                return await send('Page.captureScreenshot', { format: 'png' });
+            } catch (err) {
+                if (attempt === 2) throw err;
+                await open(url);
+            }
+        }
+    };
     const open = async (url) => {
         await send('Page.navigate', { url });
         await sleep(3000); // Daten laden, Diagramme und Karte zeichnen
@@ -92,7 +108,7 @@ try {
         await send('Runtime.evaluate', { expression: `localStorage.setItem('color-theme', '${theme}')` });
         for (const [name, path] of Object.entries(pages)) {
             await open(base + path);
-            const shot = await send('Page.captureScreenshot', { format: 'png' });
+            const shot = await capture(base + path);
             const file = join(out, `${name}-${theme}.png`);
             writeFileSync(file, Buffer.from(shot.data, 'base64'));
             console.log(file);
