@@ -1,59 +1,3 @@
-{{/*
-  Auswahlfeld wie x-input.combobox in Core (Alpine-Komponente "combobox" aus pk95.js).
-  dict: id, label, model (Eigenschaft für x-model), options (Ausdruck: JSON der Optionen),
-  placeholder, reset (Text oder leer), search, multiple, many.
-  Die Lage des Menüs kommt als Objekt (menuStyle), weil die CSP style="" verbietet.
-*/}}
-{{define "log-combobox"}}
-<div class="group/combobox relative" data-combobox
-    x-data="combobox({id: '{{.id}}', multiple: {{if .multiple}}true{{else}}false{{end}}, search: {{if .search}}true{{else}}false{{end}}, placeholder: '{{.placeholder}}', many: '{{or .many "ausgewählt"}}'})"
-    x-modelable="value" x-model="{{.model}}" :data-options="{{.options}}"
-    x-on:click.outside="close(false)" x-on:resize.window="place()" x-on:scroll.window.capture="place()">
-    <button type="button" x-ref="trigger" role="combobox" aria-haspopup="listbox" aria-controls="{{.id}}-list" aria-label="{{.label}}"
-        :aria-expanded="open.toString()" x-on:click="toggle()" x-on:keydown="key($event)"
-        class="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-left text-sm shadow-xs focus:border-cerulean-500 focus:outline-hidden focus:ring-2 focus:ring-cerulean-500/40 dark:border-gray-700 dark:bg-gray-800">
-        <span class="truncate" :class="empty ? 'text-gray-500 dark:text-gray-400' : 'text-gray-900 dark:text-gray-100'" x-text="display">{{.placeholder}}</span>
-        <span class="shrink-0 text-gray-400 transition-transform" :class="open && 'rotate-180'">{{icon "chevron-down" "h-4 w-4"}}</span>
-    </button>
-    <div x-ref="menu" x-show="open" x-cloak :style="menuStyle(style)" x-transition.opacity.duration.100ms
-        class="fixed z-50 flex flex-col overflow-hidden rounded-lg border border-gray-200 bg-white text-sm shadow-xl dark:border-gray-700 dark:bg-gray-800">
-        {{if .search}}
-        <div class="border-b border-gray-100 p-2 dark:border-gray-700">
-            <input x-ref="search" type="text" x-model="query" x-on:input="active = 0; reveal()" x-on:keydown="key($event)" autocomplete="off"
-                role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="{{.id}}-list" :aria-activedescendant="items.length ? optId(active) : null"
-                aria-label="{{.label}} durchsuchen" placeholder="Suchen …"
-                class="w-full rounded-md border border-gray-300 bg-white px-2.5 py-2 text-sm text-gray-900 focus:border-cerulean-500 focus:outline-hidden focus:ring-2 focus:ring-cerulean-500/40 max-sm:py-2.5 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100">
-        </div>
-        {{end}}
-        {{if .reset}}
-        <button type="button" x-on:click="clear()" tabindex="-1"
-            class="border-b border-gray-100 px-3 py-2 text-left text-cerulean-700 hover:bg-gray-50 max-sm:py-3 dark:border-gray-700 dark:text-cerulean-300 dark:hover:bg-gray-700">{{.reset}}</button>
-        {{end}}
-        <ul id="{{.id}}-list" role="listbox" aria-label="{{.label}}" {{if .multiple}}aria-multiselectable="true"{{end}} tabindex="-1" class="min-h-0 flex-1 overflow-y-auto py-1">
-            <template x-for="(o, i) in items" :key="o.value">
-                <li role="presentation">
-                    <div x-show="o.head" x-text="o.head" aria-hidden="true" class="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400"></div>
-                    <div role="option" :id="optId(i)" :aria-selected="isSelected(o.value).toString()" x-on:click="choose(o)" x-on:mousemove="active = i"
-                        class="flex cursor-pointer items-center gap-2 px-3 py-2 max-sm:py-3"
-                        :class="active === i ? 'bg-cerulean-50 text-cerulean-900 dark:bg-gray-700 dark:text-white' : 'text-gray-800 dark:text-gray-100'">
-                        {{if .multiple}}
-                        <span class="flex h-4 w-4 shrink-0 items-center justify-center rounded border"
-                            :class="isSelected(o.value) ? 'border-cerulean-600 bg-cerulean-600 text-white' : 'border-gray-300 dark:border-gray-500'">
-                            <span x-show="isSelected(o.value)">{{icon "check" "h-3 w-3"}}</span>
-                        </span>
-                        {{else}}
-                        <span class="shrink-0 text-cerulean-600 dark:text-cerulean-400" :class="!isSelected(o.value) && 'invisible'">{{icon "check" "h-4 w-4"}}</span>
-                        {{end}}
-                        <span class="min-w-0 flex-1 truncate"><template x-for="p in parts(o.label)"><span :class="p.m && 'rounded-sm bg-amber-100 font-semibold text-gray-900 dark:bg-amber-500/30 dark:text-white'" x-text="p.t"></span></template></span>
-                        <span x-show="o.hint" x-text="o.hint" class="shrink-0 text-xs tabular-nums text-gray-500 dark:text-gray-400"></span>
-                    </div>
-                </li>
-            </template>
-            <li x-show="items.length === 0" role="presentation" class="px-3 py-3 text-gray-500 dark:text-gray-400">Keine Treffer</li>
-        </ul>
-    </div>
-</div>
-{{end}}
 
 {{define "content"}}
 {{/* Wie Core: resources/views/modules/proxy/log.blade.php */}}
@@ -116,15 +60,15 @@
                 </div>
                 <div>
                     <span class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Host</span>
-                    {{template "log-combobox" (dict "id" "cb-host" "label" "Host" "model" "host" "options" "hostOptions()" "placeholder" "Alle Hosts" "reset" "Alle Hosts" "search" true)}}
+                    {{template "combobox" (dict "id" "cb-host" "label" "Host" "model" "host" "options" "hostOptions()" "placeholder" "Alle Hosts" "reset" "Alle Hosts" "search" true)}}
                 </div>
                 <div>
                     <span class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Status</span>
-                    {{template "log-combobox" (dict "id" "cb-status" "label" "Status" "model" "status" "options" "statusOptions()" "placeholder" "Alle Status" "reset" "Alle Status" "search" true)}}
+                    {{template "combobox" (dict "id" "cb-status" "label" "Status" "model" "status" "options" "statusOptions()" "placeholder" "Alle Status" "reset" "Alle Status" "search" true)}}
                 </div>
                 <div>
                     <span class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">HTTP-Version</span>
-                    {{template "log-combobox" (dict "id" "cb-proto" "label" "HTTP-Version" "model" "proto" "options" "protoOptions()" "placeholder" "Alle Versionen" "reset" "Alle Versionen" "search" false)}}
+                    {{template "combobox" (dict "id" "cb-proto" "label" "HTTP-Version" "model" "proto" "options" "protoOptions()" "placeholder" "Alle Versionen" "reset" "Alle Versionen" "search" false)}}
                 </div>
                 <div>
                     <label for="log-country" class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Land</label>
@@ -144,11 +88,11 @@
                 </div>
                 <div>
                     <span class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Client</span>
-                    {{template "log-combobox" (dict "id" "cb-client" "label" "Nur Client" "model" "client" "options" "clientOptions()" "placeholder" "Alle Clients" "reset" "Alle Clients" "search" true)}}
+                    {{template "combobox" (dict "id" "cb-client" "label" "Nur Client" "model" "client" "options" "clientOptions()" "placeholder" "Alle Clients" "reset" "Alle Clients" "search" true)}}
                 </div>
                 <div>
                     <span class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Clients ausblenden</span>
-                    {{template "log-combobox" (dict "id" "cb-hidden" "label" "Clients ausblenden" "model" "hidden" "options" "hiddenOptions()" "placeholder" "Clients ausblenden …" "reset" "Alle zeigen" "search" true "multiple" true "many" "Clients ausgeblendet")}}
+                    {{template "combobox" (dict "id" "cb-hidden" "label" "Clients ausblenden" "model" "hidden" "options" "hiddenOptions()" "placeholder" "Clients ausblenden …" "reset" "Alle zeigen" "search" true "multiple" true "many" "Clients ausgeblendet")}}
                 </div>
                 <div class="sm:col-span-2 md:col-span-1">
                     <div class="mb-1 flex items-center justify-between gap-2">

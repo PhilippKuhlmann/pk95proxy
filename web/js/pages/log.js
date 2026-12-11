@@ -549,12 +549,5 @@ document.addEventListener('alpine:init', () => {
         hiddenOptions() {
             return optionsOf(this.clientList());
         },
-        /** Lage des Menüs einer combobox als Objekt (CSSOM): style="" verbietet die CSP. */
-        menuStyle(style) {
-            return Object.fromEntries(String(style || '').split(';').filter((p) => p.includes(':')).map((p) => {
-                const i = p.indexOf(':');
-                return [p.slice(0, i).trim(), p.slice(i + 1).trim()];
-            }));
-        },
     }));
 });

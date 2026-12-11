@@ -145,6 +145,12 @@
         window.pk95.notice('error', (err && err.message) || 'Unbekannter Fehler');
     }
 
+    /** "top:4px;left:8px" → {top: '4px', left: '8px'}: Alpine setzt ein Objekt über CSSOM, style="" verbietet die CSP. */
+    const styleObject = (style) => Object.fromEntries(String(style || '').split(';').filter((p) => p.includes(':')).map((p) => {
+        const i = p.indexOf(':');
+        return [p.slice(0, i).trim(), p.slice(i + 1).trim()];
+    }));
+
     /** Zeilen eines Textfelds ohne Leerzeilen. */
     const lines = (text) => String(text || '').split(/\r\n|\r|\n/).map((v) => v.trim()).filter((v) => v !== '');
 
@@ -230,7 +236,7 @@
 
     window.pf = {
         num, dec, compact, bytes, ms, pct, uptime, duration, stamp, date, dateTime, time, plural,
-        country, flag, label, statusTone, dot, query, switchClass, knobClass, segment, chip, tab, fail, lines, fieldErrors,
+        country, flag, label, statusTone, dot, query, switchClass, knobClass, segment, chip, tab, fail, lines, fieldErrors, styleObject,
         waf: { METHODS: WAF_METHODS, LIMIT_NUMBERS: WAF_LIMIT_NUMBERS, tuningForm, limitsPayload, tuningPayload },
     };
 })();

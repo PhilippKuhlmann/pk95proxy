@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-func init() { demoSeeders = append(demoSeeders, seedDemoOverview) }
+func init() { demoLateSeeders = append(demoLateSeeders, seedDemoOverview) }
 
 // seedDemoOverview füllt, was auf der Übersicht sonst leer bliebe: die Web-Firewall von heute
 // (WAF auf zwei Hosts, Treffer der letzten Tage) und die Kachel "Gesperrte Adressen" (IP-Sperren,

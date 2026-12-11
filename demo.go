@@ -46,6 +46,9 @@ type demoSeed struct {
 // demoSeeders füllen weitere Bereiche; Seiten hängen eigene in demo_*.go an (init).
 var demoSeeders []func(*demoSeed) error
 
+// demoLateSeeders laufen danach und füllen nur, was noch leer ist (etwa für die Übersicht).
+var demoLateSeeders []func(*demoSeed) error
+
 func (s *demoSeed) call(method, path string, body any) (*httptest.ResponseRecorder, error) {
 	var buf bytes.Buffer
 	if body != nil {
@@ -182,6 +185,7 @@ func seedDemo(app *App) error {
 	s := &demoSeed{app: app, handler: app.routes(), token: token, now: time.Now(),
 		rnd: rand.New(rand.NewSource(95)), hostIDs: map[string]int64{}}
 	steps := append([]func(*demoSeed) error{seedDemoHosts, seedDemoRequests, seedDemoHealth}, demoSeeders...)
+	steps = append(steps, demoLateSeeders...)
 	for _, step := range steps {
 		if err := step(s); err != nil {
 			return err

@@ -403,6 +403,11 @@ func looksLikeClasses(s string) bool {
 	}
 	utility := regexp.MustCompile(`^(?:[a-z-]+:)*-?(?:bg|text|border|ring|rounded|px|py|p|m|mx|my|mt|mb|ml|mr|h|w|size|gap|flex|grid|font|shadow|opacity|fill|stroke|translate|inline|block|hidden|animate|divide|tabular)(?:-|$)`)
 	for _, f := range fields {
+		// Namen von SVG-Attributen, die Diagramme per setAttribute setzen.
+		switch f {
+		case "text", "text-anchor", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "font-size", "font-weight", "fill-opacity", "stroke-opacity", "dominant-baseline":
+			return false
+		}
 		if !utility.MatchString(f) {
 			return false
 		}
