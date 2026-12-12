@@ -1,6 +1,6 @@
 module pk95proxy
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/oschwald/maxminddb-golang v1.13.1

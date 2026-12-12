@@ -89,7 +89,7 @@ Ohne Core bringt der Container seine eigene Oberfläche mit Anmeldung mit, sonst
 ```yaml
 services:
   proxy:
-    image: ghcr.io/philippkuhlmann/pk95-proxy:1.12.0
+    image: ghcr.io/philippkuhlmann/pk95-proxy:1.12.1
     container_name: pk95-proxy
     restart: unless-stopped
     # Caddy belegt 80/443 des Hosts, Ländersperre, IP-Sperre und Blocklisten wirken im Netz des Hosts.
@@ -163,7 +163,7 @@ docker compose exec -T proxy pk95proxy export -o - > pk95-proxy-backup.tar.gz
 Zurückspielen bei gestopptem Container (`docker compose stop`), danach `docker compose start`:
 
 ```bash
-docker run --rm -i --network none --entrypoint /usr/local/bin/pk95proxy -v pk95-proxy-data:/var/lib/pk95proxy -v pk95-proxy-caddy:/var/lib/caddy ghcr.io/philippkuhlmann/pk95-proxy:1.12.0 import -force - < pk95-proxy-backup.tar.gz
+docker run --rm -i --network none --entrypoint /usr/local/bin/pk95proxy -v pk95-proxy-data:/var/lib/pk95proxy -v pk95-proxy-caddy:/var/lib/caddy ghcr.io/philippkuhlmann/pk95-proxy:1.12.1 import -force - < pk95-proxy-backup.tar.gz
 ```
 
 Was dabei mitkommt und was nicht, steht unter [Umzug in den Container](docs/core.md#umzug-einer-bestehenden-installation-in-den-container).

@@ -2,7 +2,7 @@
 # Läuft mit network_mode host und NET_ADMIN/NET_RAW: Caddy auf 80/443, Ländersperre,
 # IP-Sperre und Blocklisten über nftables im Netz des LXC. Ohne Core: deploy/install.sh.
 
-FROM golang:1.26.11-trixie AS build
+FROM golang:1.26.12-trixie AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -15,7 +15,7 @@ RUN go list -deps . > deps.txt \
 
 # Caddy mit Coraza (WAF) und OWASP CRS 4: Versionen in deploy/caddy/go.mod, Prüfsummen in go.sum.
 # Die CRS-Plugins für Ausschlüsse kommen mit festem Tag und SHA-256 aus deploy/waf/plugins.tsv.
-FROM golang:1.26.11-trixie AS caddy
+FROM golang:1.26.12-trixie AS caddy
 WORKDIR /src
 COPY deploy/caddy/ ./
 RUN go mod download \
