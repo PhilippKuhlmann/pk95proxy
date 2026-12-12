@@ -2,7 +2,7 @@
 
 Reverse Proxy für Heimnetz und kleine Server, als Ersatz für Nginx Proxy Manager: [Caddy](https://caddyserver.com)
 mit automatischem TLS, dazu eine Oberfläche für Hosts, Zertifikate, Zugriffsschutz und eine Statistik der Zugriffe.
-Teil von PK95 – läuft eigenständig oder unter [PK95 Core](https://github.com/PhilippKuhlmann/pk95core).
+Teil von PK95 – läuft eigenständig oder unter [PK95 Core](https://github.com/PhilippKuhlmann/pk95core). Mehr auf [pk95.de](https://pk95.de/produkte/proxy/).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
