@@ -812,7 +812,9 @@ func TestDefaultRoute(t *testing.T) {
 		}
 		return string(raw)
 	}
-	if c := cfg(Settings{DefaultAction: defaultAction404}); !strings.Contains(c, `"status_code": 404`) || !strings.Contains(c, "fallback_sni") {
+	// Ab 1.13 ohne lokale CA: kein Ersatzzertifikat, die Standardaktion gilt nur für Port 80.
+	if c := cfg(Settings{DefaultAction: defaultAction404}); !strings.Contains(c, `"status_code": 404`) || strings.Contains(c, "fallback_sni") ||
+		strings.Contains(c, `"pki"`) || strings.Contains(c, `"internal"`) || strings.Contains(c, legacyDefaultCertName) {
 		t.Errorf("404: %s", c)
 	}
 	page := cfg(Settings{DefaultAction: defaultActionPage, DefaultHTML: "<style>b{color:red}</style>{env.GEHEIM}"})
@@ -823,7 +825,7 @@ func TestDefaultRoute(t *testing.T) {
 		t.Errorf("Weiterleitung: %s", c)
 	}
 	drop := cfg(Settings{DefaultAction: defaultActionDrop})
-	if !strings.Contains(drop, `"abort": true`) || strings.Contains(drop, "fallback_sni") || strings.Contains(drop, defaultCertName) {
+	if !strings.Contains(drop, `"abort": true`) || strings.Contains(drop, "fallback_sni") || strings.Contains(drop, legacyDefaultCertName) {
 		t.Errorf("Schließen darf kein Ersatzzertifikat nutzen: %s", drop)
 	}
 }
@@ -1283,12 +1285,13 @@ func TestCaddyBuildWithoutACMEServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, banned := range []string{`"github.com/caddyserver/caddy/v2/modules/standard"`, `"github.com/caddyserver/caddy/v2/modules/caddypki/acmeserver"`} {
+	for _, banned := range []string{`"github.com/caddyserver/caddy/v2/modules/standard"`, `"github.com/caddyserver/caddy/v2/modules/caddypki/acmeserver"`,
+		`"github.com/caddyserver/caddy/v2/modules/caddypki"`} {
 		if strings.Contains(string(raw), banned) {
 			t.Errorf("deploy/caddy/main.go bindet %s ein", banned)
 		}
 	}
-	for _, needed := range []string{"modules/caddyhttp/standard", "modules/caddypki", "modules/caddytls", "coraza-caddy"} {
+	for _, needed := range []string{"modules/caddyhttp/standard", "modules/caddytls", "coraza-caddy"} {
 		if !strings.Contains(string(raw), needed) {
 			t.Errorf("deploy/caddy/main.go: %s fehlt", needed)
 		}
@@ -1297,8 +1300,18 @@ func TestCaddyBuildWithoutACMEServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(src), "acme_server") {
-		t.Error("caddy.go nutzt acme_server, das im Image fehlt")
+	for _, unused := range []string{"acme_server", `"pki":`, `"module": "internal"`} {
+		if strings.Contains(string(src), unused) {
+			t.Errorf("caddy.go nutzt %s", unused)
+		}
+	}
+	// go-jose v3 ist nicht mehr im Caddy-Build.
+	mod, err := os.ReadFile("deploy/caddy/go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(mod), "go-jose/go-jose/v3") {
+		t.Error("deploy/caddy/go.mod enthält go-jose v3")
 	}
 }
 
@@ -3938,7 +3951,7 @@ func TestAcmeInCaddyConfig(t *testing.T) {
 	}
 	const name = "mail.example.de"
 	base := Settings{InternalRanges: []string{"10.0.0.0/8"}, DefaultAction: defaultAction404, ACMENames: []string{name}}
-	if auto, _ := build(nil, base); has(auto, name) != 1 || has(auto, defaultCertName) != 1 {
+	if auto, _ := build(nil, base); has(auto, name) != 1 || has(auto, legacyDefaultCertName) != 0 {
 		t.Errorf("Automate: %v", auto)
 	}
 	// Auch wenn die Standardseite die Verbindung schließt und sonst nichts automatisiert wird.
@@ -4771,5 +4784,93 @@ func TestExploitSetting(t *testing.T) {
 	}
 	if dead.BlockExploits {
 		t.Error("Nur Reverse Proxys kennen den Filter")
+	}
+}
+
+// Ab 1.13 ohne lokale CA: Interne Namen ohne eigenes Zertifikat laufen nur über HTTP, ohne
+// Weiterleitung auf HTTPS und ohne dass Caddy ein Zertifikat versucht. Mit eigenem Zertifikat wie
+// eine öffentliche Domain.
+func TestInternalDomainsHTTPOnly(t *testing.T) {
+	s := Settings{InternalRanges: []string{"10.0.0.0/8"}, DefaultAction: defaultAction404, ACMEEmail: "admin@example.com",
+		CertFiles: []certFile{{Cert: "/c.pem", Key: "/k.pem", Domains: []string{"nas.internal"}}}}
+	mixed := Host{Kind: kindProxy, Domains: []string{"app.example.com", "app.home.arpa"}, Scheme: "http", UpstreamHost: "10.0.0.1", UpstreamPort: 80, Enabled: true, TLSMin: tlsMin12}
+	own := Host{Kind: kindProxy, Domains: []string{"nas.internal"}, Scheme: "http", UpstreamHost: "10.0.0.2", UpstreamPort: 80, Enabled: true, TLSMin: tlsMin12}
+	raw, err := BuildCaddyConfig([]Host{mixed, own}, s, "/tmp/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		Apps struct {
+			PKI  json.RawMessage `json:"pki"`
+			HTTP struct {
+				Servers map[string]struct {
+					Routes []struct {
+						Match  []struct{ Host []string } `json:"match"`
+						Handle []struct {
+							Handler    string `json:"handler"`
+							StatusCode int    `json:"status_code"`
+						} `json:"handle"`
+					} `json:"routes"`
+					AutoHTTPS struct {
+						Skip []string `json:"skip_certificates"`
+					} `json:"automatic_https"`
+				} `json:"servers"`
+			} `json:"http"`
+			TLS struct {
+				Automation struct {
+					Policies []struct {
+						Subjects []string                  `json:"subjects"`
+						Issuers  []struct{ Module string } `json:"issuers"`
+					} `json:"policies"`
+				} `json:"automation"`
+			} `json:"tls"`
+		} `json:"apps"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Apps.PKI != nil {
+		t.Error("pki-App erzeugt")
+	}
+	for _, p := range cfg.Apps.TLS.Automation.Policies {
+		for _, iss := range p.Issuers {
+			if iss.Module != "acme" {
+				t.Errorf("Issuer %s", iss.Module)
+			}
+		}
+		if strings.Join(p.Subjects, ",") != "app.example.com" {
+			t.Errorf("ACME für %v", p.Subjects)
+		}
+	}
+	if skip := strings.Join(cfg.Apps.HTTP.Servers["https"].AutoHTTPS.Skip, ","); skip != "app.home.arpa,nas.internal" {
+		t.Errorf("skip_certificates: %s", skip)
+	}
+	redirect, plain := []string{}, []string{}
+	for _, r := range cfg.Apps.HTTP.Servers["http"].Routes {
+		if len(r.Match) == 0 || len(r.Handle) == 0 {
+			continue
+		}
+		if r.Handle[0].StatusCode == 308 {
+			redirect = append(redirect, r.Match[0].Host...)
+		} else {
+			plain = append(plain, r.Match[0].Host...)
+		}
+	}
+	if got := strings.Join(redirect, ","); got != "app.example.com,nas.internal" {
+		t.Errorf("Weiterleitung auf HTTPS: %s", got)
+	}
+	if got := strings.Join(plain, ","); got != "app.home.arpa" {
+		t.Errorf("nur HTTP: %s", got)
+	}
+
+	// Prüfung: interner Name ohne Zertifikat → "http", öffentlicher → weiter ausstehend.
+	c := newHostChecker("127.0.0.1:1")
+	checks := c.Check(context.Background(), []Host{mixed})
+	got := map[string]string{}
+	for _, d := range checks[0].Domains {
+		got[d.Domain] = d.Status
+	}
+	if got["app.home.arpa"] != "http" || got["app.example.com"] != "pending" {
+		t.Errorf("Prüfung: %v", got)
 	}
 }

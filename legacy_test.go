@@ -509,3 +509,65 @@ func TestInstallAndEntrypointHandleLegacyNames(t *testing.T) {
 		}
 	}
 }
+
+// Konfiguration aus 1.12 (mit lokaler CA): Vor dem Start von Caddy fallen pki, Issuer "internal"
+// und das Ersatzzertifikat weg, Hosts und Let's Encrypt bleiben.
+func TestStripInternalCA(t *testing.T) {
+	old := `{"admin":{"listen":"localhost:2019"},"apps":{
+		"http":{"servers":{"https":{"listen":[":443"],"routes":[{"match":[{"host":["app.example.com"]}],"terminal":true}],
+			"tls_connection_policies":[{"match":{"sni":["app.example.com"]},"protocol_min":"tls1.3"},{"default_sni":"pk95proxy-default.internal","fallback_sni":"pk95proxy-default.internal"}]},
+			"http":{"listen":[":80"],"routes":[]}}},
+		"pki":{"certificate_authorities":{"local":{"install_trust":false}}},
+		"tls":{"automation":{"policies":[{"subjects":["app.example.com"],"issuers":[{"module":"acme","email":"admin@example.com"}]},
+			{"subjects":["pk95proxy-default.internal"],"issuers":[{"module":"internal"}]}]},
+			"certificates":{"automate":["pk95proxy-default.internal","mail.example.com"],"load_files":[{"certificate":"/c.pem","key":"/k.pem","format":"pem"}]}}},
+		"logging":{"logs":{"access":{"writer":{"roll_size_mb":100}}}}}`
+	out, changed := stripInternalCA([]byte(old))
+	if !changed {
+		t.Fatal("nichts entfernt")
+	}
+	s := string(out)
+	for _, gone := range []string{`"pki"`, `"internal"`, legacyDefaultCertName} {
+		if strings.Contains(s, gone) {
+			t.Errorf("%s noch da:\n%s", gone, s)
+		}
+	}
+	for _, kept := range []string{`"app.example.com"`, `"module": "acme"`, `"mail.example.com"`, `"load_files"`, `"protocol_min": "tls1.3"`, `"roll_size_mb": 100`} {
+		if !strings.Contains(s, kept) {
+			t.Errorf("%s fehlt:\n%s", kept, s)
+		}
+	}
+	if again, changed := stripInternalCA(out); changed || string(again) != s {
+		t.Error("zweiter Lauf ändert")
+	}
+
+	// Eine Konfiguration ab 1.13 bleibt unverändert, ebenso Unlesbares.
+	cur, err := BuildCaddyConfig(nil, Settings{InternalRanges: []string{"10.0.0.0/8"}, DefaultAction: defaultAction404}, "/tmp/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range [][]byte{cur, []byte("kein json"), []byte(`{"apps":null}`)} {
+		if out, changed := stripInternalCA(in); changed || !bytes.Equal(out, in) {
+			t.Errorf("geändert: %s", in)
+		}
+	}
+
+	// Datei: Rechte bleiben, fehlende Datei ist kein Fehler.
+	path := filepath.Join(t.TempDir(), "caddy.json")
+	if err := cleanCaddyConfigFile(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(old), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanCaddyConfigFile(path); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil || fi.Mode().Perm() != 0o640 {
+		t.Errorf("Rechte: %v %v", fi.Mode(), err)
+	}
+	if raw, _ := os.ReadFile(path); strings.Contains(string(raw), `"pki"`) {
+		t.Error("Datei nicht bereinigt")
+	}
+}

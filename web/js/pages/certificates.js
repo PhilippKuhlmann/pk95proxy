@@ -53,7 +53,6 @@ document.addEventListener('alpine:init', () => {
         },
         sourceText(x) {
             if (x.source === 'custom') return 'Eigenes: ' + (x.cert_name || '');
-            if (x.source === 'local') return 'Lokale CA (nur intern gültig)';
             return 'Automatisch';
         },
         /** Länger als 10 Minuten ohne Zertifikat: vermutlich DNS oder Port 80. */

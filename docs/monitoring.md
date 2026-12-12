@@ -72,7 +72,8 @@ stehen in `aliases` (neu in 1.12.3). Neue Funde meldet `vulnerability.found`, be
 mit „in Caddy:“ vor dem Modul. Die API liefert dazu `component` (`pk95proxy` oder `caddy`) an jeder Schwachstelle,
 `caddy_checked` und `caddy_error` im Bericht sowie `caddy_go_version` und `caddy_modules`.
 
-Im Image fehlt der ACME-Server von Caddy (`http.handlers.acme_server`): Das Panel nutzt ihn nicht, und nur er
-verarbeitete JWS aus Anfragen mit go-jose v3, für dessen Schwachstellen GO-2026-6810 bis -6813 es keinen Fix gibt. Die
-interne CA für das Standardzertifikat nutzt go-jose v3 weiter, aber nur für selbst erzeugte Schlüssel, deshalb bleiben
-diese Funde bei Caddy sichtbar.
+Im Image fehlen der ACME-Server von Caddy (`http.handlers.acme_server`) und seit 1.13.0 die lokale CA (App `pki`,
+Issuer `internal`): Das Panel nutzt beide nicht. go-jose v3 (GO-2026-6810 bis -6813, ohne Fix) kam nur über diesen
+Teil hinein und ist nicht mehr im Binary: `smallstep/certificates` steht dafür auf einem Stand nach v0.30.2, der auf
+go-jose v4 umgestellt ist (`deploy/caddy/go.mod`), bis es ein Release damit gibt. Caddy aus dem Debian-Paket (Installation
+ohne Container) bringt seine eigenen Versionen mit, dort können diese Funde weiter erscheinen.

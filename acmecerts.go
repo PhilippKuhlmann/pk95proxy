@@ -64,7 +64,7 @@ func findStoredCert(root, name string) (*foundCert, error) {
 	}
 	var best *foundCert
 	for _, d := range dirs {
-		// Der lokalen CA vertraut außerhalb dieses Servers niemand.
+		// Zertifikate der lokalen CA (bis 1.12, liegen noch im Speicher): Ihnen vertraut niemand.
 		if d.Name() == "local" {
 			continue
 		}

@@ -242,6 +242,10 @@ func runContainer(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Konfiguration bis 1.12 mit lokaler CA: vor dem Start von Caddy bereinigen.
+	if err := cleanCaddyConfigFile(filepath.Join(defaultDataDir, "caddy", "caddy.json")); err != nil {
+		log.Printf("Caddy-Konfiguration: %v", err)
+	}
 	services := containerServices(listen)
 	var wg sync.WaitGroup
 	for _, s := range services {

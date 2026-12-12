@@ -28,6 +28,9 @@
                         <label class="{{cls "label"}}" for="h-domains">Domains</label>
                         <textarea id="h-domains" rows="2" spellcheck="false" x-model="form.domains" placeholder="app.example.com" class="{{cls "textarea"}}"></textarea>
                         <span class="{{cls "hilfe"}}">Eine pro Zeile. Der Name muss per DNS auf diesen Server zeigen.</span>
+                        <template x-if="internalDomains().length">
+                            <p class="mt-1 rounded bg-amber-50 px-2 py-1.5 text-xs text-amber-800 dark:bg-amber-900/30 dark:text-amber-200" x-text="internalDomains().join(', ') + (internalDomains().length > 1 ? ' sind interne Domains' : ' ist eine interne Domain') + '. Dafür gibt es kein Zertifikat, der Host ist darüber nur mit http:// erreichbar. Mit HTTPS geht es nur, wenn du unter Zertifikate ein eigenes hochlädst.'"></p>
+                        </template>
                     </div>
                 </div>
 
@@ -546,7 +549,12 @@
                                                         <span class="h-2 w-2 shrink-0 rounded-full" :class="pf.dot(daysLeft(d.not_after) < 14 ? 'warn' : 'good')"></span><span x-text="certPrefix(x, d) + 'gültig bis ' + pf.date(d.not_after * 1000)"></span><span class="sr-only" x-text="', ausgestellt von ' + (d.issuer || '')"></span>
                                                     </div>
                                                 </template>
-                                                <template x-if="d.status !== 'ok'">
+                                                <template x-if="d.status === 'http'">
+                                                    <div class="flex items-center gap-2" data-tip="Für interne Domains gibt es kein Zertifikat. Erreichbar über http://, außer unter Zertifikate liegt ein eigenes.">
+                                                        <span class="h-2 w-2 shrink-0 rounded-full" :class="pf.dot('muted')"></span><span x-text="certPrefix(x, d) + 'Nur HTTP (interne Domain)'"></span>
+                                                    </div>
+                                                </template>
+                                                <template x-if="d.status !== 'ok' && d.status !== 'http'">
                                                     <div class="flex items-center gap-2" data-tip="Caddy holt das Zertifikat noch. Der Hostname muss per DNS auf diesen Server zeigen und Port 80 muss aus dem Internet erreichbar sein.">
                                                         <span class="h-2 w-2 shrink-0 rounded-full" :class="pf.dot('warn')"></span><span x-text="certPrefix(x, d) + 'Zertifikat ausstehend'"></span><span class="sr-only">. Caddy holt das Zertifikat noch. Der Hostname muss per DNS auf diesen Server zeigen und Port 80 muss aus dem Internet erreichbar sein.</span>
                                                     </div>

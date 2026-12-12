@@ -17,11 +17,20 @@ Ziele, internen Adressen oder Fehlertexte. Fällt das Panel aus, bleibt der letz
 
 ## Standardseite
 
-**Standardseite** unter *Einstellungen → Standardseite*: die Antwort auf Port 80 und 443 für Namen und
+**Standardseite** unter *Einstellungen → Standardseite*: die Antwort über `http://` (Port 80) für Namen und
 IP-Adressen ohne Host. Zur Wahl stehen Fehlerseite 404, eigene HTML-Seite, Weiterleitung und Verbindung
-schließen. Auf Port 443 zeigt der Browser zuerst eine Zertifikatswarnung, weil es für unbekannte Namen kein
-gültiges Zertifikat geben kann. Das Ersatzzertifikat `pk95proxy-default.internal` verrät dabei keine echte
-Domain. Bei „Verbindung schließen“ scheitert der Handshake, solche Versuche fehlen dann in den Zugriffen.
+schließen. Über `https://` (Port 443) kommt für solche Namen keine Verbindung zustande: Es gibt kein Zertifikat
+für sie, der Verbindungsaufbau scheitert, und die Versuche fehlen in den Zugriffen. Bis 1.12 stellte eine lokale CA
+dafür ein Ersatzzertifikat aus (Browser-Warnung, dann die Standardseite); seit 1.13.0 gibt es sie nicht mehr.
+
+## Interne Domains
+
+Für Namen auf `.local`, `.internal`, `.localhost` und `.home.arpa` stellt Let's Encrypt kein Zertifikat aus. Seit
+1.13.0 gibt es auch keine lokale CA mehr, die das übernimmt. Ein Host mit solchen Domains ist darüber nur mit
+`http://` erreichbar, ohne Weiterleitung auf HTTPS. Das Formular weist beim Eintragen darauf hin, Host-Liste und
+*Zertifikate* zeigen „Nur HTTP (interne Domain)“. Mit HTTPS geht es, wenn unter *Zertifikate* ein eigenes Zertifikat
+für den Namen liegt, etwa von einer eigenen CA im Heimnetz. Öffentliche Domains im selben Host sind davon nicht
+betroffen.
 
 ## Fehlerseiten
 
