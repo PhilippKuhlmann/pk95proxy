@@ -1302,6 +1302,55 @@ func TestCaddyBuildWithoutACMEServer(t *testing.T) {
 	}
 }
 
+// OSV führt eine Schwachstelle oft doppelt: in der Go-Datenbank (GO-…) und als GitHub Advisory
+// (GHSA-…), verbunden über "aliases". Pro Modul zählt sie einmal, unter der GO-ID.
+func TestGroupVulns(t *testing.T) {
+	used := map[string]bool{"net/http": true}
+	details := map[string]vulnDetail{
+		"GHSA-aaaa": {aliases: []string{"CVE-2026-1"}},
+		"GO-1":      {imports: []string{"net/http"}, aliases: []string{"GHSA-aaaa", "CVE-2026-1"}},
+		// Nur über den gemeinsamen CVE verbunden; die GO-ID sagt: kein genutztes Paket.
+		"GHSA-bbbb": {aliases: []string{"CVE-2026-2"}},
+		"GO-2":      {imports: []string{"crypto/x509"}, aliases: []string{"CVE-2026-2"}},
+		// Ohne Gegenstück und ohne Paketangaben: zählt im Zweifel.
+		"GHSA-cccc": {},
+	}
+	got := []string{}
+	for _, g := range groupVulns([]string{"GHSA-aaaa", "GO-1", "GHSA-bbbb", "GO-2", "GHSA-cccc"}, details, used) {
+		got = append(got, fmt.Sprintf("%s%v:%v", g.id, g.aliases, g.affects))
+	}
+	want := "GO-1[CVE-2026-1 GHSA-aaaa]:true GO-2[CVE-2026-2 GHSA-bbbb]:false GHSA-cccc[]:true"
+	if strings.Join(got, " ") != want {
+		t.Errorf("Gruppen:\n%s\nerwartet\n%s", strings.Join(got, " "), want)
+	}
+}
+
+func TestQueryOSVMergesAliases(t *testing.T) {
+	a := testApp(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/querybatch":
+			fmt.Fprint(w, `{"results":[{},{"vulns":[{"id":"GHSA-mgcc-cww5-fp2q"},{"id":"GO-2026-6810"}]}]}`)
+		case "/v1/vulns/GO-2026-6810":
+			fmt.Fprint(w, `{"aliases":["GHSA-mgcc-cww5-fp2q"],"affected":[{"ecosystem_specific":{"imports":[{"path":"github.com/go-jose/go-jose/v3"}]}}]}`)
+		case "/v1/vulns/GHSA-mgcc-cww5-fp2q":
+			fmt.Fprint(w, `{"aliases":["GO-2026-6810"]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	a.osvAPI = srv.URL
+	vulns, err := a.queryOSVFor(context.Background(), componentCaddy, "go1.26.12",
+		[]ModuleVersion{{"github.com/go-jose/go-jose/v3", "v3.0.5"}}, map[string]bool{"github.com/go-jose/go-jose/v3": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vulns) != 1 || vulns[0].ID != "GO-2026-6810" || strings.Join(vulns[0].Aliases, ",") != "GHSA-mgcc-cww5-fp2q" {
+		t.Errorf("%+v", vulns)
+	}
+}
+
 func TestVulnNotifyKey(t *testing.T) {
 	for _, c := range []struct {
 		v    Vuln
@@ -1420,6 +1469,31 @@ func TestUpdateRequestsAndNotifications(t *testing.T) {
 	a.notifyUpdates(context.Background())
 	if len(f.texts) != 1 || !strings.Contains(f.texts[0], "GO-1 in Caddy:") || strings.Contains(f.texts[0], "GO-2") {
 		t.Errorf("Caddy: %v", f.texts)
+	}
+
+	// Bisher einzeln gemeldet: GHSA-x in Caddy. Jetzt zusammengefasst unter GO-3 mit Alias GHSA-x:
+	// nichts Neues. Ein weiterer Alias kommt in den Bestand, ohne Meldung.
+	f.texts = nil
+	saveReport := func(vulns ...Vuln) {
+		t.Helper()
+		raw, _ := json.Marshal(VulnReport{CheckedAt: 3, Vulns: vulns})
+		if err := setSetting(a.db.sql, "vuln_report", string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveReport(Vuln{Module: "m", Version: "1", ID: "GO-1"}, Vuln{Module: "m", Version: "1", ID: "GHSA-x", Component: componentCaddy})
+	a.notifyUpdates(context.Background())
+	f.texts = nil
+	saveReport(Vuln{Module: "m", Version: "1", ID: "GO-1"}, Vuln{Module: "m", Version: "1", ID: "GO-3", Component: componentCaddy, Aliases: []string{"CVE-3", "GHSA-x"}})
+	a.notifyUpdates(context.Background())
+	if len(f.texts) != 0 {
+		t.Errorf("Zusammenfassen nach Aliasen meldet neu: %v", f.texts)
+	}
+	// Danach reicht auch die GO-ID allein.
+	saveReport(Vuln{Module: "m", Version: "1", ID: "GO-1"}, Vuln{Module: "m", Version: "1", ID: "GO-3", Component: componentCaddy})
+	a.notifyUpdates(context.Background())
+	if len(f.texts) != 0 {
+		t.Errorf("GO-ID nach dem Zusammenfassen: %v", f.texts)
 	}
 }
 

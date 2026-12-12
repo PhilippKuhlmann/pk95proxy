@@ -66,7 +66,9 @@ Der Kernel kommt vom Proxmox-Host und muss dort aktualisiert werden.
 (`/usr/bin/caddy`, neu in 1.12.2) mit [OSV](https://osv.dev) ab (übertragen werden nur Modulnamen und Versionen). Die
 Seite *Wartung* zeigt beide getrennt. Gezählt wird nur, was ein wirklich eingebundenes Paket betrifft: beim Panel laut
 `deps.txt`, bei Caddy laut `/usr/share/pk95proxy/caddy-deps.txt` aus dem Image. Ohne diese Datei, also beim Caddy aus
-dem Debian-Paket, zählt jede Schwachstelle der eingebauten Module. Neue Funde meldet `vulnerability.found`, bei Caddy
+dem Debian-Paket, zählt jede Schwachstelle der eingebauten Module. Führt OSV dieselbe Schwachstelle unter mehreren
+IDs (etwa `GO-…` und `GHSA-…`, verbunden über `aliases`), zählt sie pro Modul einmal, unter der GO-ID; die übrigen IDs
+stehen in `aliases` (neu in 1.12.3). Neue Funde meldet `vulnerability.found`, bei Caddy
 mit „in Caddy:“ vor dem Modul. Die API liefert dazu `component` (`pk95proxy` oder `caddy`) an jeder Schwachstelle,
 `caddy_checked` und `caddy_error` im Bericht sowie `caddy_go_version` und `caddy_modules`.
 
