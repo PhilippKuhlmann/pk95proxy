@@ -219,16 +219,16 @@ func TestContainerHelpers(t *testing.T) {
 	dir := t.TempDir()
 	passwd := filepath.Join(dir, "passwd")
 	group := filepath.Join(dir, "group")
-	_ = os.WriteFile(passwd, []byte("root:x:0:0::/root:/bin/sh\nproxypanel:x:999:998::/var/lib/proxypanel:/usr/sbin/nologin\n"), 0o600)
-	_ = os.WriteFile(group, []byte("caddy:x:997:proxypanel\nproxypanel:x:998:\nproxypanel-certs:x:996:caddy,proxypanel\n"), 0o600)
-	uid, gid, err := lookupPasswd(passwd, "proxypanel")
+	_ = os.WriteFile(passwd, []byte("root:x:0:0::/root:/bin/sh\npk95proxy:x:999:998::/var/lib/pk95proxy:/usr/sbin/nologin\n"), 0o600)
+	_ = os.WriteFile(group, []byte("caddy:x:997:pk95proxy\npk95proxy:x:998:\npk95proxy-certs:x:996:caddy,pk95proxy\n"), 0o600)
+	uid, gid, err := lookupPasswd(passwd, "pk95proxy")
 	if err != nil || uid != 999 || gid != 998 {
 		t.Fatalf("passwd: %d %d %v", uid, gid, err)
 	}
 	if _, _, err := lookupPasswd(passwd, "fehlt"); err == nil {
 		t.Fatal("unbekannter Benutzer gefunden")
 	}
-	groups, _ := lookupGroups(group, "proxypanel")
+	groups, _ := lookupGroups(group, "pk95proxy")
 	if len(groups) != 2 || groups[0] != 997 || groups[1] != 996 {
 		t.Fatalf("Gruppen: %v", groups)
 	}

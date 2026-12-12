@@ -5,9 +5,9 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=proxypanel
-Group=proxypanel
-ExecStart=/usr/local/bin/proxypanel streams
+User=pk95proxy
+Group=pk95proxy
+ExecStart=/usr/local/bin/pk95proxy streams
 Restart=always
 RestartSec=3
 UMask=0077
@@ -25,7 +25,7 @@ PrivateDevices=true
 ProtectKernelTunables=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
-ReadWritePaths=/var/lib/proxypanel/streams
+ReadWritePaths=/var/lib/pk95proxy/streams
 
 [Install]
 WantedBy=multi-user.target

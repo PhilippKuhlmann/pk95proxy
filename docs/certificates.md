@@ -12,13 +12,13 @@ Unter *Zertifikate → Let's Encrypt für andere Anwendungen* legst du Zertifika
 
 - **Voraussetzung:** Die Domain zeigt per DNS auf diesen Server, Port 80 ist aus dem Internet erreichbar. Geprüft wird über HTTP, darum eine Domain pro Eintrag und keine Wildcards. Das Panel prüft vorab nur, ob es einen DNS-Eintrag gibt. Bei einem Wildcard-Eintrag besteht jeder Name diese Prüfung, und Let's Encrypt stellt sofort aus.
 - **Erneuerung:** Caddy erneuert von selbst, deine Anwendung bekommt das aber nicht mit. Du bekommst eine Benachrichtigung, sobald ein neues Zertifikat bereitliegt, und musst es dort austauschen.
-- **Export:** Die Dateien kopiert der Dienst `proxypanel-certexport`. Er läuft als `caddy`, ohne Netz, und das Panel selbst kommt nicht an Caddys Speicher.
-- **Schlüssel:** Der Download ist nur angemeldet möglich und wird im Journal des Panels protokolliert. Das Panel läuft über HTTP, der Schlüssel geht beim Download also unverschlüsselt durchs Netz. Der Ordner `/var/lib/proxypanel/acme-export` enthält private Schlüssel im Klartext.
+- **Export:** Die Dateien kopiert der Dienst `pk95proxy-certexport`. Er läuft als `caddy`, ohne Netz, und das Panel selbst kommt nicht an Caddys Speicher.
+- **Schlüssel:** Der Download ist nur angemeldet möglich und wird im Journal des Panels protokolliert. Das Panel läuft über HTTP, der Schlüssel geht beim Download also unverschlüsselt durchs Netz. Der Ordner `/var/lib/pk95proxy/acme-export` enthält private Schlüssel im Klartext.
 - **Öffentlich sichtbar:** Jede Domain steht danach dauerhaft in den öffentlichen Zertifikatslogs.
-- **Abholen per Skript:** Die Dateien liegen unter `/var/lib/proxypanel/acme-export/<domain>/fullchain.pem` und `privkey.pem`, der Pfad bleibt bei Erneuerungen gleich. Lesen dürfen root und die Gruppe `proxypanel-certs`. Diese Gruppe sieht die Schlüssel aller hier angelegten Zertifikate, aber nicht die Datenbank, Caddys Speicher oder hochgeladene Schlüssel. `status.json` im selben Ordner nennt Fingerprint und Ablaufdatum. Ein geprüftes Beispiel steht in `deploy/fetch-cert.example.sh`.
+- **Abholen per Skript:** Die Dateien liegen unter `/var/lib/pk95proxy/acme-export/<domain>/fullchain.pem` und `privkey.pem`, der Pfad bleibt bei Erneuerungen gleich. Lesen dürfen root und die Gruppe `pk95proxy-certs`. Diese Gruppe sieht die Schlüssel aller hier angelegten Zertifikate, aber nicht die Datenbank, Caddys Speicher oder hochgeladene Schlüssel. `status.json` im selben Ordner nennt Fingerprint und Ablaufdatum. Ein geprüftes Beispiel steht in `deploy/fetch-cert.example.sh`.
 
   ```bash
-  useradd --create-home --shell /bin/sh --groups proxypanel-certs certsync
+  useradd --create-home --shell /bin/sh --groups pk95proxy-certs certsync
   ```
 
   In `~certsync/.ssh/authorized_keys` den Schlüssel mit `restrict` eintragen: `restrict ssh-ed25519 AAAA… name@rechner`. Das sperrt Weiterleitungen und Terminal, einzelne Befehle bleiben möglich.
@@ -27,7 +27,7 @@ Unter *Zertifikate → Let's Encrypt für andere Anwendungen* legst du Zertifika
 
 - **Prüfung beim Hochladen:** Schlüssel passt zum Zertifikat, nicht abgelaufen, Domains vorhanden, RSA mindestens 2048 Bit,
   kein passwortgeschützter Schlüssel. Selbstsignierte Zertifikate sind erlaubt und werden gekennzeichnet.
-- **Speicherort:** `/var/lib/proxypanel/caddy/certs`, lesbar für Panel und Caddy. Die API gibt den Schlüssel nie zurück.
+- **Speicherort:** `/var/lib/pk95proxy/caddy/certs`, lesbar für Panel und Caddy. Die API gibt den Schlüssel nie zurück.
   Backups dieses Ordners enthalten also private Schlüssel im Klartext.
 - **Ablauf:** Warnung per Benachrichtigung 30, 14, 7 Tage und 1 Tag vorher, bei automatischen Zertifikaten 7 Tage und 1 Tag vorher.
   Ein abgelaufenes eigenes Zertifikat wird aus Caddy entfernt, für öffentliche Domains übernimmt dann wieder Let's Encrypt.
@@ -40,9 +40,9 @@ LXC, auf dem Core läuft. Core bindet den Export-Ordner des Containers dafür zu
 | Ort | Pfad |
 |---|---|
 | Host (LXC) | `/srv/pk95/certs/<domain>/fullchain.pem`, `privkey.pem`, `/srv/pk95/certs/status.json` |
-| Container | `/var/lib/proxypanel/acme-export/…` (Bind-Mount von `/srv/pk95/certs` über das Daten-Volume) |
+| Container | `/var/lib/pk95proxy/acme-export/…` (Bind-Mount von `/srv/pk95/certs` über das Daten-Volume) |
 
-- **Gruppe:** `PROXYPANEL_CERTS_GID` legt die Nummer der Gruppe `proxypanel-certs` im Container fest. Sie muss
+- **Gruppe:** `PK95PROXY_CERTS_GID` legt die Nummer der Gruppe `pk95proxy-certs` im Container fest. Sie muss
   zur Gruppe auf dem Host passen, die mitlesen darf (`pk95-certs`). Ohne Angabe bleibt die Nummer aus dem Image
   (998), auf dem Host gehört sie oft `systemd-network`. Ist der Wert keine Zahl ab 1 oder im Container schon
   vergeben, startet der Container nicht und nennt den Grund im Log.
@@ -55,7 +55,7 @@ LXC, auf dem Core läuft. Core bindet den Export-Ordner des Containers dafür zu
   eine halbe Datei. Er kann aber genau zwischen Schlüssel und Zertifikat fallen. Das Beispielskript prüft darum,
   ob beide zusammenpassen.
 
-Einrichten auf dem Host (Beispiel mit der Gruppen-ID 2001, Core setzt `PROXYPANEL_CERTS_GID=2001`):
+Einrichten auf dem Host (Beispiel mit der Gruppen-ID 2001, Core setzt `PK95PROXY_CERTS_GID=2001`):
 
 ```bash
 groupadd --gid 2001 pk95-certs

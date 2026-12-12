@@ -29,11 +29,11 @@ func writeTestFile(t *testing.T, path, content string) {
 func oldInstall(t *testing.T) (dataDir, caddyHome string) {
 	t.Helper()
 	root := t.TempDir()
-	dataDir, caddyHome = filepath.Join(root, "proxypanel"), filepath.Join(root, "caddy")
+	dataDir, caddyHome = filepath.Join(root, "pk95proxy"), filepath.Join(root, "caddy")
 	if err := os.MkdirAll(dataDir, 0o711); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := sql.Open("sqlite", filepath.Join(dataDir, "proxypanel.db"))
+	raw, err := sql.Open("sqlite", filepath.Join(dataDir, "pk95proxy.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func oldInstall(t *testing.T) (dataDir, caddyHome string) {
 		t.Fatal(err)
 	}
 	writeTestFile(t, filepath.Join(dataDir, "initial-admin-password"), "geheim")
-	writeTestFile(t, filepath.Join(dataDir, "proxypanel.db-wal"), "wal")
+	writeTestFile(t, filepath.Join(dataDir, "pk95proxy.db-wal"), "wal")
 	writeTestFile(t, filepath.Join(dataDir, "caddy", "caddy.json"), `{"upstream":"127.0.0.1:8080"}`)
 	writeTestFile(t, filepath.Join(dataDir, "caddy", "acme-wanted.json"), "[]")
 	writeTestFile(t, filepath.Join(dataDir, "caddy", "certs", "1.key"), "KEY")
@@ -119,13 +119,13 @@ func TestMigrationExportImport(t *testing.T) {
 	}
 
 	names := strings.Join(archiveNames(t, buf.Bytes()), "\n")
-	for _, want := range []string{migrationMetaName, "data/proxypanel.db", "data/geoip.mmdb", "data/auth/secret", "data/caddy/certs/1.key",
+	for _, want := range []string{migrationMetaName, "data/pk95proxy.db", "data/geoip.mmdb", "data/auth/secret", "data/caddy/certs/1.key",
 		"data/caddy/acme-wanted.json", "data/blocklists/state.json", "caddy/certificates/acme/nas.example.de/nas.example.de.crt", "caddy/acme/account.json"} {
 		if !strings.Contains(names, want+"\n") && !strings.HasSuffix(names, want) {
 			t.Errorf("%s fehlt im Archiv:\n%s", want, names)
 		}
 	}
-	for _, unwanted := range []string{"initial-admin-password", "caddy.json", "proxypanel.db-wal", "data/tmp", "acme-export", ".tmp-123", "locks", ".bashrc"} {
+	for _, unwanted := range []string{"initial-admin-password", "caddy.json", "pk95proxy.db-wal", "data/tmp", "acme-export", ".tmp-123", "locks", ".bashrc"} {
 		if strings.Contains(names, unwanted) {
 			t.Errorf("%s gehört nicht ins Archiv:\n%s", unwanted, names)
 		}
@@ -142,7 +142,7 @@ func TestMigrationExportImport(t *testing.T) {
 	if err := os.MkdirAll(dstData, 0o711); err != nil {
 		t.Fatal(err)
 	}
-	db, err := OpenDB(filepath.Join(dstData, "proxypanel.db"))
+	db, err := OpenDB(filepath.Join(dstData, "pk95proxy.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestMigrationExportImport(t *testing.T) {
 		t.Fatalf("Bericht: %+v", rep)
 	}
 
-	for _, gone := range []string{"initial-admin-password", "caddy/caddy.json", "proxypanel.db-wal"} {
+	for _, gone := range []string{"initial-admin-password", "caddy/caddy.json", "pk95proxy.db-wal"} {
 		if _, err := os.Stat(filepath.Join(dstData, gone)); !os.IsNotExist(err) {
 			t.Errorf("%s sollte fehlen: %v", gone, err)
 		}
@@ -211,12 +211,12 @@ func TestMigrationExportImport(t *testing.T) {
 
 	// Besitzer nach Rolle, Rechte wie install.sh.
 	for rel, want := range map[string]chownCall{
-		"":                    {"proxypanel", "caddy"},
-		"proxypanel.db":       {"proxypanel", "proxypanel"},
-		"auth/secret":         {"proxypanel", "proxypanel"},
-		"caddy":               {"proxypanel", "caddy"},
-		"caddy/certs/1.key":   {"proxypanel", "caddy"},
-		"acme-export":         {"caddy", "proxypanel-certs"},
+		"":                    {"pk95proxy", "caddy"},
+		"pk95proxy.db":        {"pk95proxy", "pk95proxy"},
+		"auth/secret":         {"pk95proxy", "pk95proxy"},
+		"caddy":               {"pk95proxy", "caddy"},
+		"caddy/certs/1.key":   {"pk95proxy", "caddy"},
+		"acme-export":         {"caddy", "pk95proxy-certs"},
 		"../caddyhome/.local": {"caddy", "caddy"},
 		"../caddyhome/" + caddyDataSubdir + "/acme/account.json": {"caddy", "caddy"},
 	} {
@@ -227,7 +227,7 @@ func TestMigrationExportImport(t *testing.T) {
 	}
 	for rel, want := range map[string]os.FileMode{
 		"":                  0o711,
-		"proxypanel.db":     0o600,
+		"pk95proxy.db":      0o600,
 		"auth":              0o700,
 		"caddy":             os.ModeSetgid | 0o750,
 		"caddy/certs/1.key": 0o640,
@@ -243,7 +243,7 @@ func TestMigrationExportImport(t *testing.T) {
 	}
 
 	// Datenbank: alte Hosts im neuen Schema, Panel-Host aus, Sitzungen und Log-Position weg.
-	db, err = OpenDB(filepath.Join(dstData, "proxypanel.db"))
+	db, err = OpenDB(filepath.Join(dstData, "pk95proxy.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,18 +304,18 @@ func TestMigrationImportRejectsUnsafeArchives(t *testing.T) {
 		"absolut":        build(meta, &tar.Header{Typeflag: tar.TypeReg, Name: "/etc/evil"}),
 		"Verweis":        build(meta, &tar.Header{Typeflag: tar.TypeSymlink, Name: "data/link", Linkname: "/etc/passwd"}),
 		"fremder Ordner": build(meta, &tar.Header{Typeflag: tar.TypeReg, Name: "etc/passwd"}),
-		"ohne Meta":      build(&tar.Header{Typeflag: tar.TypeReg, Name: "data/proxypanel.db"}),
+		"ohne Meta":      build(&tar.Header{Typeflag: tar.TypeReg, Name: "data/pk95proxy.db"}),
 		"kein gzip":      []byte("kein Archiv"),
 	} {
 		root := t.TempDir()
 		dstData, dstCaddy := filepath.Join(root, "a", "data"), filepath.Join(root, "a", "caddy")
-		writeTestFile(t, filepath.Join(dstData, "proxypanel.db"), "bleibt")
+		writeTestFile(t, filepath.Join(dstData, "pk95proxy.db"), "bleibt")
 		os.MkdirAll(dstCaddy, 0o700)
 		opt := importOptions{Force: true, chown: func(string, string, string) error { return nil }}
 		if _, err := importMigration(bytes.NewReader(raw), dstData, dstCaddy, opt); err == nil {
 			t.Errorf("%s: angenommen", name)
 		}
-		if b, _ := os.ReadFile(filepath.Join(dstData, "proxypanel.db")); string(b) != "bleibt" {
+		if b, _ := os.ReadFile(filepath.Join(dstData, "pk95proxy.db")); string(b) != "bleibt" {
 			t.Errorf("%s: Ziel verändert", name)
 		}
 		if _, err := os.Stat(filepath.Join(root, "evil")); err == nil {

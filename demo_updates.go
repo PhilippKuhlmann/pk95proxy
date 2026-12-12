@@ -23,7 +23,7 @@ func seedDemoUpdates(s *demoSeed) error {
 			{Name: "systemd", Package: "systemd", Installed: "257.8-1~deb13u2"},
 			{Name: "glibc", Package: "libc6", Installed: "2.41-12"},
 			{Name: "curl", Package: "curl", Installed: "8.14.1-2", Available: "8.14.1-2+deb13u1"},
-			{Name: "Go (PK95 Proxy)", Package: "proxypanel", Action: actionPanel},
+			{Name: "Go (PK95 Proxy)", Package: "pk95proxy", Action: actionPanel},
 		},
 		Upgrades: []Upgrade{
 			{Package: "libssl3t64", From: "3.5.1-1", To: "3.5.4-1~deb13u1", Security: true},

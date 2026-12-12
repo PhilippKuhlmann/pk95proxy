@@ -30,7 +30,7 @@ import (
 )
 
 const (
-	banTable       = "proxypanel_bans"
+	banTable       = "pk95proxy_bans"
 	banRequestName = "bans-request"
 	banDataName    = "bans.json"
 	banStatusName  = "bans-status.json"
@@ -852,6 +852,7 @@ add rule inet %[1]s input ip saddr @banned4 udp dport 443 counter name dropped d
 add rule inet %[1]s input ip6 saddr @banned6 tcp dport { 80, 443 } counter name dropped drop
 add rule inet %[1]s input ip6 saddr @banned6 udp dport 443 counter name dropped drop
 `, banTable)
+	dropLegacyTable(&b, legacyBanTable)
 	return b.String()
 }
 

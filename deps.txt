@@ -230,4 +230,4 @@ net/http
 net/mail
 net/smtp
 os/user
-proxypanel
+pk95proxy

@@ -1146,7 +1146,7 @@ func TestAgentRejectsBadRequests(t *testing.T) {
 	}
 	var panel Component
 	for _, c := range f.loadStatus().Components {
-		if c.Package == "proxypanel" {
+		if c.Package == "pk95proxy" {
 			panel = c
 		}
 	}
@@ -1164,7 +1164,7 @@ func TestAgentPanelBuildFailureKeepsOldVersion(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.project, "go.sum"), []byte("alt"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat("/usr/local/bin/proxypanel"); err != nil {
+	if _, err := os.Stat("/usr/local/bin/pk95proxy"); err != nil {
 		t.Skip("Installiertes Panel fehlt")
 	}
 	base := f.run
@@ -1337,7 +1337,7 @@ func TestFirewallNeverBlocksPrivateNetworks(t *testing.T) {
 
 func TestFirewallRules(t *testing.T) {
 	rules := buildFirewallRules(geoModeBlock, []addrRange{mustRange(t, "1.2.3.0/24")}, nil)
-	for _, want := range []string{"delete table inet proxypanel_geo", "1.2.3.0-1.2.3.255", "tcp dport 443", "udp dport 443", "ct state established,related accept", "policy accept"} {
+	for _, want := range []string{"delete table inet pk95proxy_geo", "1.2.3.0-1.2.3.255", "tcp dport 443", "udp dport 443", "ct state established,related accept", "policy accept"} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("%q fehlt in:\n%s", want, rules)
 		}
@@ -1623,7 +1623,7 @@ func TestParseBanFileRejectsDangerousEntries(t *testing.T) {
 			t.Errorf("%q gehört nicht ins Regelwerk:\n%s", bad, rules)
 		}
 	}
-	for _, want := range []string{"203.0.113.9-203.0.113.10", "2001:db8:1:2::-2001:db8:1:2:ffff:ffff:ffff:ffff", "tcp dport { 80, 443 }", "flush set inet proxypanel_bans banned4"} {
+	for _, want := range []string{"203.0.113.9-203.0.113.10", "2001:db8:1:2::-2001:db8:1:2:ffff:ffff:ffff:ffff", "tcp dport { 80, 443 }", "flush set inet pk95proxy_bans banned4"} {
 		if !strings.Contains(rules, want) {
 			t.Errorf("%q fehlt:\n%s", want, rules)
 		}
@@ -2629,7 +2629,7 @@ func TestErrorPagesInConfig(t *testing.T) {
 	if strings.Contains(cfg, "Nein <b>") {
 		t.Errorf("Titel nicht maskiert: %s", cfg)
 	}
-	if strings.Contains(cfg, "PROXYPANELERRORCODE") {
+	if strings.Contains(cfg, "PK95PROXYERRORCODE") {
 		t.Errorf("Marke nicht ersetzt: %s", cfg)
 	}
 	// Die letzte Route antwortet allen übrigen Clients ohne Inhalt.
@@ -2686,7 +2686,7 @@ func TestErrorPagesPreview(t *testing.T) {
 		return w
 	}
 	w := do(errGroupUnavailable)
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Fehler 504") || strings.Contains(w.Body.String(), "PROXYPANEL") || strings.Contains(w.Body.String(), "refresh") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Fehler 504") || strings.Contains(w.Body.String(), "PK95PROXY") || strings.Contains(w.Body.String(), "refresh") {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
 	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox") {
@@ -3098,6 +3098,10 @@ func TestAuthLoginFlow(t *testing.T) {
 	if w := verify(withCookie); w.Code != http.StatusNoContent {
 		t.Errorf("Mit Sitzung: %d", w.Code)
 	}
+	// Ein Cookie unter dem früheren Namen (bis 1.11) gilt weiter.
+	if w := verify(func(r *http.Request) { r.AddCookie(&http.Cookie{Name: legacyAuthCookie, Value: cookie.Value}) }); w.Code != http.StatusNoContent {
+		t.Errorf("Früheres Cookie: %d", w.Code)
+	}
 	// Gleiches Cookie auf anderem Host zählt nicht.
 	if w := verify(func(r *http.Request) { r.AddCookie(cookie); r.Host = "andere.example.de" }); w.Code == http.StatusNoContent {
 		t.Error("Sitzung gilt auf fremdem Host")
@@ -3155,11 +3159,15 @@ func TestAuthLoginProtection(t *testing.T) {
 	if w := authRequest(d, http.MethodPost, authLoginPath, good, "8.8.8.8", nil); w.Code != http.StatusForbidden {
 		t.Errorf("POST: %d", w.Code)
 	}
-	// Abmelden löscht das Cookie.
+	// Abmelden löscht das Cookie, auch unter dem früheren Namen.
 	l, _ := authTestServer(t, authModeAll, nil, nil)
 	w := authRequest(l, http.MethodPost, authLogoutPath, "x=1", "8.8.8.8", nil)
-	if c := w.Result().Cookies(); len(c) != 1 || c[0].MaxAge >= 0 {
-		t.Errorf("%+v", c)
+	cleared := map[string]bool{}
+	for _, c := range w.Result().Cookies() {
+		cleared[c.Name] = c.MaxAge < 0
+	}
+	if len(cleared) != 2 || !cleared[authCookie] || !cleared[legacyAuthCookie] {
+		t.Errorf("%+v", w.Result().Cookies())
 	}
 }
 
@@ -3169,7 +3177,7 @@ func TestAccessListInCaddyConfig(t *testing.T) {
 	route := hostRoute(h, settings)
 	raw, _ := json.Marshal(route)
 	cfg := string(raw)
-	for _, want := range []string{authListen, `"X-Pp-List":["7"]`, "{http.vars.client_ip}", `"uri":"/verify"`, `"status_code":[2]`, "/.proxypanel-auth/*", "search_regexp", authCookie} {
+	for _, want := range []string{authListen, `"X-Pp-List":["7"]`, "{http.vars.client_ip}", `"uri":"/verify"`, `"status_code":[2]`, "/.pk95proxy-auth/*", "search_regexp", authCookie} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("%q fehlt: %s", want, cfg)
 		}
@@ -3839,7 +3847,7 @@ func TestAcmeAPI(t *testing.T) {
 	if w.Code != http.StatusOK || w.Body.String() != "SCHLUESSEL" || !strings.Contains(w.Header().Get("Content-Disposition"), "mail.example.de.privkey.pem") || w.Header().Get("Cache-Control") != "no-store" {
 		t.Errorf("%d %v %s", w.Code, w.Header(), w.Body)
 	}
-	for _, file := range []string{"../../proxypanel.db", "status.json", "x"} {
+	for _, file := range []string{"../../pk95proxy.db", "status.json", "x"} {
 		if w := dl(idStr, file); w.Code != http.StatusNotFound {
 			t.Errorf("%s: %d", file, w.Code)
 		}
@@ -4287,7 +4295,7 @@ func TestBlocklistAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(rules)
-	for _, want := range []string{"203.0.113.5,", "198.51.100.0-198.51.100.255,", "9.255.255.250-9.255.255.255,", "2001:db8::1,", "tcp dport 443", "udp dport 443", "flush set inet proxypanel_blocklists listed4"} {
+	for _, want := range []string{"203.0.113.5,", "198.51.100.0-198.51.100.255,", "9.255.255.250-9.255.255.255,", "2001:db8::1,", "tcp dport 443", "udp dport 443", "flush set inet pk95proxy_blocklists listed4"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("%q fehlt:\n%s", want, text)
 		}
@@ -4436,9 +4444,9 @@ func TestBlocklistAPI(t *testing.T) {
 	}
 }
 
-// Nur von Hand: PROXYPANEL_LIVE_FEEDS=/pfad/regeln.nft go test -run TestBlocklistLiveFeeds
+// Nur von Hand: PK95PROXY_LIVE_FEEDS=/pfad/regeln.nft go test -run TestBlocklistLiveFeeds
 func TestBlocklistLiveFeeds(t *testing.T) {
-	out := os.Getenv("PROXYPANEL_LIVE_FEEDS")
+	out := os.Getenv("PK95PROXY_LIVE_FEEDS")
 	if out == "" {
 		t.Skip("nur auf Wunsch")
 	}

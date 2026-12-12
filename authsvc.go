@@ -38,8 +38,8 @@ const (
 	authDirName    = "auth"
 	authConfigName = "config.json"
 	authSecretName = "secret"
-	authCookie     = "__Host-proxypanel_auth"
-	authPathPrefix = "/.proxypanel-auth/"
+	authCookie     = "__Host-pk95proxy_auth"
+	authPathPrefix = "/.pk95proxy-auth/"
 	authLoginPath  = authPathPrefix + "login"
 	authLogoutPath = authPathPrefix + "logout"
 
@@ -223,11 +223,11 @@ func requestHost(r *http.Request) string { return strings.ToLower(hostnameOf(r.H
 
 // sessionOf prüft das Cookie. Ein neues Passwort oder ein gelöschter Benutzer beendet alle Sitzungen.
 func (s *authServer) sessionOf(r *http.Request, l *compiledList) bool {
-	c, err := r.Cookie(authCookie)
-	if err != nil {
+	value, found := cookieValue(r, authCookie, legacyAuthCookie)
+	if !found {
 		return false
 	}
-	sess, ok := readSession(s.secret, c.Value)
+	sess, ok := readSession(s.secret, value)
 	if !ok || sess.List != l.ID || sess.Host != requestHost(r) || sess.Expires <= s.now().Unix() {
 		return false
 	}
@@ -441,6 +441,7 @@ func (s *authServer) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: authCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: legacyAuthCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 	s.renderPage(w, http.StatusOK, page)
 }
 
@@ -469,9 +470,9 @@ func loadOrCreateSecret(path string) ([]byte, error) {
 	return raw, writeFileAtomic(path, raw, 0o600)
 }
 
-// runAuthService ist der Einstieg für "proxypanel auth".
+// runAuthService ist der Einstieg für "pk95proxy auth".
 func runAuthService(args []string) {
-	dataDir := "/var/lib/proxypanel"
+	dataDir := defaultDataDir
 	if len(args) == 1 {
 		dataDir = args[0]
 	}

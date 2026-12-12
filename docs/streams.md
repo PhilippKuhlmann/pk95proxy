@@ -3,7 +3,7 @@
 [Zurück zur Übersicht](../README.md)
 
 Die Seite *Streams* leitet TCP- und UDP-Ports weiter, ohne Domain und ohne Zertifikat. Caddy kann das ohne Fremd-Plugin
-nicht, darum übernimmt das der eigene Dienst `proxypanel-streams`. Er läuft als `proxypanel` und darf nur zusätzlich Ports
+nicht, darum übernimmt das der eigene Dienst `pk95proxy-streams`. Er läuft als `pk95proxy` und darf nur zusätzlich Ports
 unter 1024 öffnen. Er läuft weiter, wenn das Panel neu startet, wird bei einem Panel-Update aber kurz neu gestartet.
 
 - **Zugriff:** Vorgabe ist „Nur intern“. IP-Sperren und Länderregeln gelten auch hier, bestehende Verbindungen einer

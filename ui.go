@@ -27,7 +27,7 @@ import (
 
 const (
 	// loginCSRFCookie: Token für das Anmeldeformular, solange es noch keine Sitzung gibt.
-	loginCSRFCookie = "proxypanel_login"
+	loginCSRFCookie = "pk95proxy_login"
 	csrfField       = "csrf_token"
 	csrfHeader      = "X-CSRF-Token"
 	uiTagline       = "Reverse Proxy mit automatischem TLS, Zugriffsschutz und Statistik."
@@ -218,15 +218,15 @@ func secureRequest(r *http.Request) bool {
 
 // session liefert Benutzer und Token einer gültigen Sitzung.
 func (a *App) session(r *http.Request) (user, token string, ok bool) {
-	c, err := r.Cookie(sessionCookie)
-	if err != nil || c.Value == "" {
+	value, found := cookieValue(r, sessionCookie, legacySessionCookie)
+	if !found {
 		return "", "", false
 	}
-	err = a.db.sql.QueryRow(`SELECT username FROM sessions WHERE token_hash=? AND expires>?`, hashToken(c.Value), time.Now().Unix()).Scan(&user)
+	err := a.db.sql.QueryRow(`SELECT username FROM sessions WHERE token_hash=? AND expires>?`, hashToken(value), time.Now().Unix()).Scan(&user)
 	if err != nil {
 		return "", "", false
 	}
-	return user, c.Value, true
+	return user, value, true
 }
 
 func clientIP(r *http.Request) string {
@@ -389,6 +389,7 @@ func (a *App) handleLogoutForm(w http.ResponseWriter, r *http.Request) {
 		_, _ = a.db.sql.Exec(`DELETE FROM sessions WHERE token_hash=?`, hashToken(token))
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: legacySessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 

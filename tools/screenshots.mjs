@@ -37,12 +37,12 @@ async function login() {
         redirect: 'manual',
         headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
-            Cookie: 'proxypanel_login=' + cookie(page, 'proxypanel_login'),
+            Cookie: 'pk95proxy_login=' + cookie(page, 'pk95proxy_login'),
             Origin: base,
         },
         body: new URLSearchParams({ username: 'admin', password: 'demo-passwort', csrf_token: csrf }),
     });
-    const session = cookie(res, 'proxypanel_session');
+    const session = cookie(res, 'pk95proxy_session');
     if (!session) throw new Error('Anmeldung fehlgeschlagen: ' + res.status);
     return session;
 }
@@ -100,7 +100,7 @@ try {
 
     await send('Page.enable');
     await send('Network.enable');
-    await send('Network.setCookie', { name: 'proxypanel_session', value: session, url: base, httpOnly: true, sameSite: 'Strict' });
+    await send('Network.setCookie', { name: 'pk95proxy_session', value: session, url: base, httpOnly: true, sameSite: 'Strict' });
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     for (const theme of ['dark', 'light']) {
         await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });

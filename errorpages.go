@@ -149,7 +149,7 @@ p { margin:0; color:var(--muted); }
 </html>
 `))
 
-const errorCodeToken = "PROXYPANELERRORCODE"
+const errorCodeToken = "PK95PROXYERRORCODE"
 
 // renderErrorPage liefert die Seite. Der Status steht als Marke darin, die der Aufrufer ersetzt.
 func renderErrorPage(p ErrorPage, reload bool, label string) string {

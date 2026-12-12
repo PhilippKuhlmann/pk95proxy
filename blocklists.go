@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	blocklistTable       = "proxypanel_blocklists"
+	blocklistTable       = "pk95proxy_blocklists"
 	blocklistRequestName = "blocklists-request"
 	blocklistDataName    = "blocklists.txt"
 	blocklistStatusName  = "blocklists-status.json"
@@ -841,6 +841,7 @@ add rule inet %[1]s input ip saddr @listed4 udp dport 443 counter name dropped d
 add rule inet %[1]s input ip6 saddr @listed6 tcp dport 443 counter name dropped drop
 add rule inet %[1]s input ip6 saddr @listed6 udp dport 443 counter name dropped drop
 `, blocklistTable)
+	dropLegacyTable(&b, legacyBlocklistTable)
 	return b.String()
 }
 
@@ -906,6 +907,10 @@ func (a *agent) runBlocklists(ctx context.Context, force bool) {
 	}
 	// Nie eingeschaltet: Beim Booten keine leere Tabelle anlegen.
 	if _, err := os.Stat(filepath.Join(a.requestDir(), blocklistDataName)); force && os.IsNotExist(err) {
+		// Eine Tabelle unter dem früheren Namen hätte hier keinen Auftrag mehr.
+		if _, err := a.run(ctx, nil, "nft", "list", "table", "inet", legacyBlocklistTable); err == nil {
+			_, _ = a.run(ctx, nil, "nft", "delete", "table", "inet", legacyBlocklistTable)
+		}
 		return
 	}
 	st := a.applyBlocklists(ctx, force)

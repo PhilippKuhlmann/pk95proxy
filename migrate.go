@@ -1,6 +1,6 @@
 // Umzug einer bestehenden Installation (deploy/install.sh) in den Container unter PK95 Core:
-// "proxypanel export" packt auf dem alten System Datenbank, Panel-Dateien und Caddys Speicher
-// in ein Archiv, "proxypanel import" spielt es im Image auf die Volumes des neuen ein.
+// "pk95proxy export" packt auf dem alten System Datenbank, Panel-Dateien und Caddys Speicher
+// in ein Archiv, "pk95proxy import" spielt es im Image auf die Volumes des neuen ein.
 package main
 
 import (
@@ -26,7 +26,7 @@ import (
 const (
 	migrationFormat   = 1
 	migrationMetaName = "pk95-proxy-export.json"
-	migrationData     = "data/"  // → /var/lib/proxypanel
+	migrationData     = "data/"  // → /var/lib/pk95proxy
 	migrationCaddy    = "caddy/" // → /var/lib/caddy/.local/share/caddy
 	caddyDataSubdir   = ".local/share/caddy"
 	migrationStage    = ".import-"
@@ -39,7 +39,8 @@ const (
 // Nicht ins Archiv: Die Datenbank kommt als Schnappschuss, der Rest entsteht im Container neu
 // (caddy.json aus der Datenbank, acme-export aus Caddys Speicher, tmp ist Arbeitsplatz).
 var migrationSkip = map[string]bool{
-	"proxypanel.db": true, "proxypanel.db-wal": true, "proxypanel.db-shm": true, "proxypanel.db-journal": true,
+	dbFileName: true, dbFileName + "-wal": true, dbFileName + "-shm": true, dbFileName + "-journal": true,
+	legacyDBName: true, legacyDBName + "-wal": true, legacyDBName + "-shm": true, legacyDBName + "-journal": true,
 	"initial-admin-password": true, "caddy/caddy.json": true, "tmp": true, acmeExportDirName: true,
 }
 
@@ -68,11 +69,11 @@ type migrationReport struct {
 func runExport(args []string) {
 	fl := flag.NewFlagSet("export", flag.ExitOnError)
 	out := fl.String("o", "pk95-proxy-export-"+time.Now().Format("20060102-1504")+".tar.gz", "Zieldatei, - für die Standardausgabe")
-	dataDir := fl.String("data", "/var/lib/proxypanel", "Datenverzeichnis des Panels")
+	dataDir := fl.String("data", defaultDataDir, "Datenverzeichnis des Panels")
 	caddyHome := fl.String("caddy-home", "/var/lib/caddy", "Home-Verzeichnis von Caddy")
 	_ = fl.Parse(args)
 	if fl.NArg() != 0 {
-		log.Fatal("Aufruf: proxypanel export [-o datei|-]")
+		log.Fatal("Aufruf: pk95proxy export [-o datei|-]")
 	}
 	meta := migrationMeta{Format: migrationFormat, Created: time.Now().UTC(), SourceVersion: version, SourceAddrs: ownAddrs()}
 	meta.SourceHost, _ = os.Hostname()
@@ -112,8 +113,8 @@ func runExport(args []string) {
 // Stand, auch während Panel und Caddy weiterlaufen.
 func exportMigration(w io.Writer, dataDir, caddyHome string, meta migrationMeta) (migrationReport, error) {
 	var rep migrationReport
-	dbPath := filepath.Join(dataDir, "proxypanel.db")
-	if _, err := os.Stat(dbPath); err != nil {
+	src := dbPath(dataDir)
+	if _, err := os.Stat(src); err != nil {
 		return rep, err
 	}
 	tmp, err := os.MkdirTemp("", "pk95-export-")
@@ -121,8 +122,8 @@ func exportMigration(w io.Writer, dataDir, caddyHome string, meta migrationMeta)
 		return rep, err
 	}
 	defer os.RemoveAll(tmp)
-	snap := filepath.Join(tmp, "proxypanel.db")
-	if err := snapshotDB(dbPath, snap); err != nil {
+	snap := filepath.Join(tmp, dbFileName)
+	if err := snapshotDB(src, snap); err != nil {
 		return rep, fmt.Errorf("Schnappschuss der Datenbank: %w", err)
 	}
 	// Prüft zugleich, dass dieser Stand die Datenbank fehlerfrei übernimmt.
@@ -136,7 +137,7 @@ func exportMigration(w io.Writer, dataDir, caddyHome string, meta migrationMeta)
 	if err := tarBytes(tw, migrationMetaName, raw, meta.Created); err != nil {
 		return rep, err
 	}
-	if err := tarFile(tw, migrationData+"proxypanel.db", snap); err != nil {
+	if err := tarFile(tw, migrationData+dbFileName, snap); err != nil {
 		return rep, err
 	}
 	err = filepath.WalkDir(dataDir, func(p string, d fs.DirEntry, err error) error {
@@ -452,11 +453,11 @@ func runImport(args []string) {
 	fl := flag.NewFlagSet("import", flag.ExitOnError)
 	force := fl.Bool("force", false, "vorhandene Daten im Ziel ersetzen")
 	check := fl.Bool("check", false, "nur prüfen und berichten, nichts ändern")
-	dataDir := fl.String("data", containerDataDir, "Datenverzeichnis des Panels")
+	dataDir := fl.String("data", defaultDataDir, "Datenverzeichnis des Panels")
 	caddyHome := fl.String("caddy-home", "/var/lib/caddy", "Home-Verzeichnis von Caddy")
 	_ = fl.Parse(args)
 	if fl.NArg() > 1 {
-		log.Fatal("Aufruf: proxypanel import [-check] [-force] [datei|-]")
+		log.Fatal("Aufruf: pk95proxy import [-check] [-force] [datei|-]")
 	}
 	src := "-"
 	if fl.NArg() == 1 {
@@ -476,7 +477,7 @@ func runImport(args []string) {
 		r = f
 	}
 	if !*check && os.Geteuid() != 0 {
-		log.Fatal("Import nur als root (im Image: docker run … --entrypoint /usr/local/bin/proxypanel …)")
+		log.Fatal("Import nur als root (im Image: docker run … --entrypoint /usr/local/bin/pk95proxy …)")
 	}
 	rep, err := importMigration(r, *dataDir, *caddyHome, importOptions{Force: *force, Check: *check, chown: chownByName()})
 	if err != nil {
@@ -506,7 +507,7 @@ func importMigration(r io.Reader, dataDir, caddyHome string, opt importOptions) 
 			}
 		}
 		if !opt.Force {
-			if _, err := os.Stat(filepath.Join(dataDir, "proxypanel.db")); err == nil {
+			if hasDatabase(dataDir) {
 				return rep, fmt.Errorf("%s enthält schon eine Datenbank, -force ersetzt sie", dataDir)
 			}
 		}
@@ -535,7 +536,11 @@ func importMigration(r io.Reader, dataDir, caddyHome string, opt importOptions) 
 	if err != nil {
 		return rep, err
 	}
-	if rep, err = prepareMigrationDB(filepath.Join(stageData, "proxypanel.db"), meta.SourceAddrs, true); err != nil {
+	// Archive bis Version 1.11 enthalten data/proxypanel.db.
+	if err := renameLegacyDB(stageData); err != nil {
+		return rep, err
+	}
+	if rep, err = prepareMigrationDB(filepath.Join(stageData, dbFileName), meta.SourceAddrs, true); err != nil {
 		return rep, err
 	}
 	if opt.Check {
@@ -667,7 +672,7 @@ func extractMigration(r io.Reader, stageData, stageCaddy string) (migrationMeta,
 		}
 	}
 	if !haveMeta {
-		return meta, fmt.Errorf("%s fehlt: kein Archiv von proxypanel export", migrationMetaName)
+		return meta, fmt.Errorf("%s fehlt: kein Archiv von pk95proxy export", migrationMetaName)
 	}
 	if meta.Format != migrationFormat {
 		return meta, fmt.Errorf("Archiv-Format %d, dieses Image kennt %d", meta.Format, migrationFormat)
@@ -684,23 +689,23 @@ func extractMigration(r io.Reader, stageData, stageCaddy string) (migrationMeta,
 func migrationOwner(rel string, dir bool) (user, group string, mode os.FileMode) {
 	switch {
 	case rel == "":
-		return "proxypanel", "caddy", 0o711
+		return "pk95proxy", "caddy", 0o711
 	case rel == "caddy" || strings.HasPrefix(rel, "caddy/"):
 		// Caddy liest Konfiguration und hochgeladene Zertifikate über die Gruppe.
 		if dir {
-			return "proxypanel", "caddy", os.ModeSetgid | 0o750
+			return "pk95proxy", "caddy", os.ModeSetgid | 0o750
 		}
-		return "proxypanel", "caddy", 0o640
+		return "pk95proxy", "caddy", 0o640
 	case rel == acmeExportDirName || strings.HasPrefix(rel, acmeExportDirName+"/"):
-		// Schreibt der Exportdienst (Benutzer caddy), lesen darf die Gruppe proxypanel-certs.
+		// Schreibt der Exportdienst (Benutzer caddy), lesen darf die Gruppe pk95proxy-certs.
 		if dir {
-			return "caddy", "proxypanel-certs", os.ModeSetgid | 0o750
+			return "caddy", "pk95proxy-certs", os.ModeSetgid | 0o750
 		}
-		return "caddy", "proxypanel-certs", 0o640
+		return "caddy", "pk95proxy-certs", 0o640
 	case dir:
-		return "proxypanel", "proxypanel", 0o700
+		return "pk95proxy", "pk95proxy", 0o700
 	default:
-		return "proxypanel", "proxypanel", 0o600
+		return "pk95proxy", "pk95proxy", 0o600
 	}
 }
 

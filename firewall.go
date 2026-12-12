@@ -30,14 +30,15 @@ import (
 )
 
 const (
-	firewallTable  = "proxypanel_geo"
+	firewallTable  = "pk95proxy_geo"
 	maxGeoIPSize   = 128 << 20
-	defaultGeoIP   = "/var/lib/proxypanel/geoip.mmdb"
 	actionFirewall = "firewall"
 	maxBansShown   = 500
 )
 
 var countryCodeRe = regexp.MustCompile(`^[A-Z]{2}$`)
+
+var defaultGeoIP = filepath.Join(defaultDataDir, "geoip.mmdb")
 
 type FirewallStatus struct {
 	Mode      string   `json:"mode"`
@@ -210,6 +211,7 @@ func writeSet(b *bytes.Buffer, name, kind string, ranges []addrRange) {
 func buildFirewallRules(mode string, v4, v6 []addrRange) string {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "table inet %s\ndelete table inet %s\n", firewallTable, firewallTable)
+	dropLegacyTable(&b, legacyFirewallTable)
 	if len(v4) == 0 && len(v6) == 0 {
 		return b.String()
 	}

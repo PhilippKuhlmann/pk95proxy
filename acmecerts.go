@@ -101,7 +101,7 @@ func validAcmeName(name string) bool {
 }
 
 // Rechte im Export: Ordner 2750, Dateien 0640. Mit setgid erben neue Ordner und Dateien die Gruppe
-// des Ordners acme-export (proxypanel-certs), auch wenn der Dienst selbst nicht Mitglied ist. Alles
+// des Ordners acme-export (pk95proxy-certs), auch wenn der Dienst selbst nicht Mitglied ist. Alles
 // wird im selben Ordner geschrieben und umbenannt, acme-export darf also ein eigener Mountpunkt sein.
 const (
 	acmeDirMode  = 0o750 | os.ModeSetgid
@@ -234,9 +234,9 @@ func readAcmeWanted(path string) ([]string, error) {
 	return wanted, nil
 }
 
-// runCertExport ist der Einstieg für "proxypanel certexport".
+// runCertExport ist der Einstieg für "pk95proxy certexport".
 func runCertExport(args []string) {
-	dataDir := "/var/lib/proxypanel"
+	dataDir := defaultDataDir
 	if len(args) == 1 {
 		dataDir = args[0]
 	}

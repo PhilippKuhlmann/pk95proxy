@@ -1,4 +1,4 @@
-module proxypanel
+module pk95proxy
 
 go 1.26.11
 

@@ -1,6 +1,6 @@
 // Demo-Modus für Entwicklung, Tests der Oberfläche und Screenshots:
 //
-//	proxypanel demo [-listen 127.0.0.1:8095] [-data <verzeichnis>]
+//	pk95proxy demo [-listen 127.0.0.1:8095] [-data <verzeichnis>]
 //
 // Startet das Panel mit einem neuen Datenverzeichnis, einem nachgeahmten Caddy (nimmt jede
 // Konfiguration an) und Beispieldaten: nur example.com und Adressen aus 192.0.2.0/24,

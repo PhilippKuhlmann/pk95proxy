@@ -24,13 +24,13 @@ import (
 )
 
 const (
-	sessionCookie   = "proxypanel_session"
+	sessionCookie   = "pk95proxy_session"
 	sessionLifetime = 7 * 24 * time.Hour
 	minPasswordLen  = 12
 )
 
 // Vergleichswert, damit ein unbekannter Benutzername nicht schneller scheitert.
-var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("proxypanel-dummy"), bcrypt.DefaultCost)
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("pk95proxy-dummy"), bcrypt.DefaultCost)
 
 func (a *App) initialPasswordPath() string {
 	return filepath.Join(a.cfg.DataDir, "initial-admin-password")
@@ -319,10 +319,11 @@ func (a *App) auth(next authedHandler) http.Handler {
 }
 
 func (a *App) handleLogout(w http.ResponseWriter, r *http.Request, _ string) {
-	if c, err := r.Cookie(sessionCookie); err == nil {
-		_, _ = a.db.sql.Exec(`DELETE FROM sessions WHERE token_hash=?`, hashToken(c.Value))
+	if token, ok := cookieValue(r, sessionCookie, legacySessionCookie); ok {
+		_, _ = a.db.sql.Exec(`DELETE FROM sessions WHERE token_hash=?`, hashToken(token))
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: legacySessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -362,8 +363,8 @@ func (a *App) handlePassword(w http.ResponseWriter, r *http.Request, user string
 		return
 	}
 	// Andere Sitzungen beenden; die aktuelle bleibt angemeldet.
-	if c, err := r.Cookie(sessionCookie); err == nil {
-		_, _ = a.db.sql.Exec(`DELETE FROM sessions WHERE username=? AND token_hash<>?`, user, hashToken(c.Value))
+	if token, ok := cookieValue(r, sessionCookie, legacySessionCookie); ok {
+		_, _ = a.db.sql.Exec(`DELETE FROM sessions WHERE username=? AND token_hash<>?`, user, hashToken(token))
 	}
 	_ = os.Remove(a.initialPasswordPath())
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -584,7 +585,7 @@ func (a *App) handleStatus(w http.ResponseWriter, r *http.Request, _ string) {
 	var oldest, newest sql.NullInt64
 	_ = a.db.sql.QueryRowContext(r.Context(), `SELECT COALESCE(MAX(id)-MIN(id)+1,0), MIN(ts), MAX(ts) FROM requests`).Scan(&rows, &oldest, &newest)
 	var size int64
-	if fi, err := os.Stat(filepath.Join(a.cfg.DataDir, "proxypanel.db")); err == nil {
+	if fi, err := os.Stat(dbPath(a.cfg.DataDir)); err == nil {
 		size = fi.Size()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
