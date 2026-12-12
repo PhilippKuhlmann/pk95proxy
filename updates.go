@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"debug/buildinfo"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -44,12 +45,37 @@ func affectsUsedPackages(imports []string, used map[string]bool) bool {
 	return false
 }
 
-func usedPackageSet() map[string]bool {
+func usedPackageSet() map[string]bool { return packageSet(usedPackages) }
+
+func packageSet(list string) map[string]bool {
 	used := map[string]bool{}
-	for _, line := range strings.Fields(usedPackages) {
+	for _, line := range strings.Fields(list) {
 		used[line] = true
 	}
 	return used
+}
+
+// Caddy: dieselbe Prüfung für die Binary, die Caddy ausführt. Das Image legt dazu die Pakete
+// ab, die Caddy wirklich einbindet (go list -deps in deploy/caddy). Ohne die Datei, etwa beim
+// Caddy aus dem Debian-Paket, zählt jede Schwachstelle der eingebauten Module.
+const (
+	defaultCaddyBinary = "/usr/bin/caddy"
+	defaultCaddyDeps   = "/usr/share/pk95proxy/caddy-deps.txt"
+)
+
+// Komponenten einer Schwachstelle. Ältere Berichte haben kein Feld: Sie betreffen das Panel.
+const (
+	componentPanel = "pk95proxy"
+	componentCaddy = "caddy"
+)
+
+// caddyModules liest Go-Version und Module aus der Caddy-Binary. Fehlt sie, gibt es nichts zu prüfen.
+func (a *App) caddyModules() (string, []ModuleVersion, error) {
+	info, err := buildinfo.ReadFile(a.caddyBinary)
+	if err != nil {
+		return "", nil, err
+	}
+	return info.GoVersion, moduleVersions(info.Deps), nil
 }
 
 // vulnImports fragt die betroffenen Pakete einer Schwachstelle ab.
@@ -97,12 +123,26 @@ type Vuln struct {
 	Module  string `json:"module"`
 	Version string `json:"version"`
 	ID      string `json:"id"`
+	// Component: pk95proxy (das Panel) oder caddy.
+	Component string `json:"component,omitempty"`
+}
+
+// notifyKey unterscheidet dieselbe Schwachstelle in Panel und Caddy. Beim Panel bleibt es die
+// ID, wie in Berichten vor 1.12.2.
+func (v Vuln) notifyKey() string {
+	if v.Component == "" || v.Component == componentPanel {
+		return v.ID
+	}
+	return v.Component + ":" + v.ID
 }
 
 type VulnReport struct {
 	CheckedAt int64  `json:"checked_at"`
 	Error     string `json:"error,omitempty"`
 	Vulns     []Vuln `json:"vulns"`
+	// Caddy: geprüft, wenn die Binary lesbar war; CaddyError, wenn die Prüfung scheiterte.
+	CaddyChecked bool   `json:"caddy_checked,omitempty"`
+	CaddyError   string `json:"caddy_error,omitempty"`
 }
 
 // buildModules liefert die in dieses Programm einkompilierten Versionen.
@@ -111,20 +151,29 @@ func buildModules() (string, []ModuleVersion) {
 	if !ok {
 		return "", nil
 	}
+	return info.GoVersion, moduleVersions(info.Deps)
+}
+
+func moduleVersions(deps []*debug.Module) []ModuleVersion {
 	mods := []ModuleVersion{}
-	for _, d := range info.Deps {
+	for _, d := range deps {
 		v := d
 		if d.Replace != nil {
 			v = d.Replace
 		}
 		mods = append(mods, ModuleVersion{Path: v.Path, Version: v.Version})
 	}
-	return info.GoVersion, mods
+	return mods
 }
 
 // queryOSV fragt die öffentliche Schwachstellen-Datenbank ab. Übertragen werden nur
 // Modulnamen und Versionen.
 func (a *App) queryOSV(ctx context.Context, goVersion string, mods []ModuleVersion) ([]Vuln, error) {
+	return a.queryOSVFor(ctx, componentPanel, goVersion, mods, usedPackageSet())
+}
+
+// queryOSVFor prüft eine Binary. used sind ihre eingebundenen Pakete, leer heißt: alle zählen.
+func (a *App) queryOSVFor(ctx context.Context, component, goVersion string, mods []ModuleVersion, used map[string]bool) ([]Vuln, error) {
 	type pkg struct {
 		Ecosystem string `json:"ecosystem"`
 		Name      string `json:"name"`
@@ -169,17 +218,43 @@ func (a *App) queryOSV(ctx context.Context, goVersion string, mods []ModuleVersi
 	if len(out.Results) != len(all) {
 		return nil, errors.New("unvollständige Antwort von OSV")
 	}
-	used := usedPackageSet()
 	vulns := []Vuln{}
 	for i, r := range out.Results {
 		for _, v := range r.Vulns {
 			if !affectsUsedPackages(a.vulnImports(ctx, v.ID), used) {
 				continue
 			}
-			vulns = append(vulns, Vuln{Module: all[i].Path, Version: all[i].Version, ID: v.ID})
+			vulns = append(vulns, Vuln{Module: all[i].Path, Version: all[i].Version, ID: v.ID, Component: component})
 		}
 	}
 	return vulns, nil
+}
+
+// checkCaddyVulns prüft die Caddy-Binary. Ohne Binary (Entwicklung) bleibt der Bericht ohne Caddy.
+func (a *App) checkCaddyVulns(ctx context.Context, report *VulnReport) {
+	goVersion, mods, err := a.caddyModules()
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		report.CaddyError = "Caddy-Binary nicht lesbar: " + err.Error()
+		log.Print(report.CaddyError)
+		return
+	}
+	used := map[string]bool{}
+	if raw, err := os.ReadFile(a.caddyDeps); err == nil {
+		used = packageSet(string(raw))
+	}
+	vulns, err := a.queryOSVFor(ctx, componentCaddy, goVersion, mods, used)
+	if err != nil {
+		if ctx.Err() == nil {
+			report.CaddyError = "Schwachstellenprüfung für Caddy fehlgeschlagen: " + err.Error()
+			log.Print(report.CaddyError)
+		}
+		return
+	}
+	report.CaddyChecked = true
+	report.Vulns = append(report.Vulns, vulns...)
 }
 
 func (a *App) checkVulns(ctx context.Context) {
@@ -197,6 +272,10 @@ func (a *App) checkVulns(ctx context.Context) {
 		log.Print(report.Error)
 	} else {
 		report.Vulns = vulns
+	}
+	a.checkCaddyVulns(ctx, &report)
+	if ctx.Err() != nil {
+		return
 	}
 	raw, err := json.Marshal(report)
 	if err != nil {
@@ -272,8 +351,11 @@ type updatesView struct {
 	Policy     AutoPolicy      `json:"policy"`
 	GoVersion  string          `json:"go_version"`
 	Modules    []ModuleVersion `json:"modules"`
-	Vulns      VulnReport      `json:"vulns"`
-	GeoIPDate  int64           `json:"geoip_date"`
+	// Caddy-Binary, gelesen beim Abruf (fehlt ohne Binary).
+	CaddyGoVersion string          `json:"caddy_go_version,omitempty"`
+	CaddyModules   []ModuleVersion `json:"caddy_modules,omitempty"`
+	Vulns          VulnReport      `json:"vulns"`
+	GeoIPDate      int64           `json:"geoip_date"`
 	// CoreMode: Pakete, Caddy und Panel aktualisiert PK95 Core über das Image.
 	CoreMode bool `json:"core_mode"`
 }
@@ -281,6 +363,9 @@ type updatesView struct {
 func (a *App) handleGetUpdates(w http.ResponseWriter, _ *http.Request, _ string) {
 	view := updatesView{Policy: a.readPolicy(), Vulns: a.loadVulnReport(), CoreMode: a.core.Enabled}
 	view.GoVersion, view.Modules = buildModules()
+	if goVersion, mods, err := a.caddyModules(); err == nil {
+		view.CaddyGoVersion, view.CaddyModules = goVersion, mods
+	}
 	status, err := a.readAgentStatus()
 	switch {
 	case err == nil:
@@ -402,7 +487,11 @@ func composeVulnMessage(vulns []Vuln) notifyMessage {
 			fmt.Fprintf(&b, "… und %d weitere\n", len(vulns)-10)
 			break
 		}
-		fmt.Fprintf(&b, "%s in %s %s\n", v.ID, v.Module, v.Version)
+		where := ""
+		if v.Component == componentCaddy {
+			where = "Caddy: "
+		}
+		fmt.Fprintf(&b, "%s in %s%s %s\n", v.ID, where, v.Module, v.Version)
 	}
 	return notifyMessage{Subject: "PK95 Proxy: neue Schwachstellen", Text: b.String(), Type: "vulnerability.found", Severity: "warning"}
 }
@@ -478,8 +567,8 @@ func (a *App) notifyUpdates(ctx context.Context) {
 	fresh := []Vuln{}
 	current := []string{}
 	for _, v := range report.Vulns {
-		current = append(current, v.ID)
-		if !known[v.ID] {
+		current = append(current, v.notifyKey())
+		if !known[v.notifyKey()] {
 			fresh = append(fresh, v)
 		}
 	}

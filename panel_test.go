@@ -1211,6 +1211,116 @@ func TestQueryOSV(t *testing.T) {
 	}
 }
 
+// Die Caddy-Binary wird wie das Panel geprüft: hier mit der Testbinary als Ersatz, die ebenfalls
+// Go-Version und Module mitbringt.
+func TestCheckVulnsIncludesCaddy(t *testing.T) {
+	a := testApp(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.caddyBinary = exe
+	a.caddyDeps = filepath.Join(t.TempDir(), "caddy-deps.txt")
+	writeTestFile(t, a.caddyDeps, "net/http\ngithub.com/example/used\n")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/querybatch":
+			var q struct{ Queries []json.RawMessage }
+			_ = json.NewDecoder(r.Body).Decode(&q)
+			res := make([]string, len(q.Queries))
+			for i := range res {
+				res[i] = `{}`
+			}
+			// stdlib: GO-1 trifft ein genutztes Paket, GO-2 nicht.
+			res[0] = `{"vulns":[{"id":"GO-1"},{"id":"GO-2"}]}`
+			fmt.Fprintf(w, `{"results":[%s]}`, strings.Join(res, ","))
+		case "/v1/vulns/GO-1":
+			fmt.Fprint(w, `{"affected":[{"ecosystem_specific":{"imports":[{"path":"net/http"}]}}]}`)
+		case "/v1/vulns/GO-2":
+			fmt.Fprint(w, `{"affected":[{"ecosystem_specific":{"imports":[{"path":"github.com/example/unused"}]}}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	a.osvAPI = srv.URL
+
+	a.checkVulns(context.Background())
+	report := a.loadVulnReport()
+	if !report.CaddyChecked || report.CaddyError != "" {
+		t.Fatalf("Caddy nicht geprüft: %+v", report)
+	}
+	var caddy, panel []string
+	for _, v := range report.Vulns {
+		switch v.Component {
+		case componentCaddy:
+			caddy = append(caddy, v.ID+" "+v.Module)
+		case componentPanel:
+			panel = append(panel, v.ID)
+		default:
+			t.Errorf("ohne Komponente: %+v", v)
+		}
+	}
+	if strings.Join(caddy, ",") != "GO-1 stdlib" {
+		t.Errorf("Caddy: %v (GO-2 betrifft kein eingebundenes Paket)", caddy)
+	}
+	if len(panel) == 0 {
+		t.Error("Panel nicht mehr geprüft")
+	}
+
+	// Ohne Binary (Entwicklung) bleibt der Bericht ohne Caddy, ohne Fehler.
+	a.caddyBinary = filepath.Join(t.TempDir(), "fehlt")
+	a.checkVulns(context.Background())
+	if r := a.loadVulnReport(); r.CaddyChecked || r.CaddyError != "" {
+		t.Errorf("ohne Caddy: %+v", r)
+	}
+}
+
+// Caddy wird ohne den ACME-Server gebaut (go-jose v3 ohne Fix, siehe deploy/caddy/main.go). Das
+// Panel erzeugt nie einen acme_server-Handler.
+func TestCaddyBuildWithoutACMEServer(t *testing.T) {
+	raw, err := os.ReadFile("deploy/caddy/main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, banned := range []string{`"github.com/caddyserver/caddy/v2/modules/standard"`, `"github.com/caddyserver/caddy/v2/modules/caddypki/acmeserver"`} {
+		if strings.Contains(string(raw), banned) {
+			t.Errorf("deploy/caddy/main.go bindet %s ein", banned)
+		}
+	}
+	for _, needed := range []string{"modules/caddyhttp/standard", "modules/caddypki", "modules/caddytls", "coraza-caddy"} {
+		if !strings.Contains(string(raw), needed) {
+			t.Errorf("deploy/caddy/main.go: %s fehlt", needed)
+		}
+	}
+	src, err := os.ReadFile("caddy.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(src), "acme_server") {
+		t.Error("caddy.go nutzt acme_server, das im Image fehlt")
+	}
+}
+
+func TestVulnNotifyKey(t *testing.T) {
+	for _, c := range []struct {
+		v    Vuln
+		want string
+	}{
+		{Vuln{ID: "GO-1"}, "GO-1"},
+		{Vuln{ID: "GO-1", Component: componentPanel}, "GO-1"},
+		{Vuln{ID: "GO-1", Component: componentCaddy}, "caddy:GO-1"},
+	} {
+		if got := c.v.notifyKey(); got != c.want {
+			t.Errorf("%+v: %s", c.v, got)
+		}
+	}
+	msg := composeVulnMessage([]Vuln{{ID: "GO-1", Module: "stdlib", Version: "1.26.12", Component: componentCaddy}})
+	if !strings.Contains(msg.Text, "GO-1 in Caddy: stdlib 1.26.12") {
+		t.Errorf("Meldung: %s", msg.Text)
+	}
+}
+
 func TestUpdateRequestsAndNotifications(t *testing.T) {
 	a, f, _ := notifyApp(t)
 	a.cfg.AgentDir = t.TempDir()
@@ -1295,6 +1405,21 @@ func TestUpdateRequestsAndNotifications(t *testing.T) {
 	a.notifyUpdates(context.Background())
 	if len(f.texts) != 1 || !strings.Contains(f.texts[0], "GO-2") || strings.Contains(f.texts[0], "GO-1") {
 		t.Errorf("Neue Schwachstelle: %v", f.texts)
+	}
+
+	// Dieselbe ID zusätzlich in Caddy ist neu, die bekannte im Panel nicht.
+	f.texts = nil
+	raw, _ = json.Marshal(VulnReport{CheckedAt: 2, Vulns: []Vuln{
+		{Module: "stdlib", Version: "1", ID: "GO-1"},
+		{Module: "stdlib", Version: "1", ID: "GO-2", Component: componentPanel},
+		{Module: "stdlib", Version: "1", ID: "GO-1", Component: componentCaddy},
+	}})
+	if err := setSetting(a.db.sql, "vuln_report", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	a.notifyUpdates(context.Background())
+	if len(f.texts) != 1 || !strings.Contains(f.texts[0], "GO-1 in Caddy:") || strings.Contains(f.texts[0], "GO-2") {
+		t.Errorf("Caddy: %v", f.texts)
 	}
 }
 

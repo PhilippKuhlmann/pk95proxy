@@ -62,5 +62,15 @@ geprüft). Die Zeile „PK95 Proxy“ bzw. „Go (PK95 Proxy)“ zeigt immer die
 „Zuletzt geprüft“ und die übrigen Komponenten stammen aus der letzten Prüfung.
 Der Kernel kommt vom Proxmox-Host und muss dort aktualisiert werden.
 
-**Schwachstellen:** Das Panel gleicht täglich seine Go-Version und Bibliotheken mit [OSV](https://osv.dev) ab (übertragen
-werden nur Modulnamen und Versionen). Gezählt wird nur, was ein wirklich eingebundenes Paket betrifft (`deps.txt`).
+**Schwachstellen:** Das Panel gleicht täglich Go-Version und Bibliotheken der eigenen Binary und von Caddy
+(`/usr/bin/caddy`, neu in 1.12.2) mit [OSV](https://osv.dev) ab (übertragen werden nur Modulnamen und Versionen). Die
+Seite *Wartung* zeigt beide getrennt. Gezählt wird nur, was ein wirklich eingebundenes Paket betrifft: beim Panel laut
+`deps.txt`, bei Caddy laut `/usr/share/pk95proxy/caddy-deps.txt` aus dem Image. Ohne diese Datei, also beim Caddy aus
+dem Debian-Paket, zählt jede Schwachstelle der eingebauten Module. Neue Funde meldet `vulnerability.found`, bei Caddy
+mit „in Caddy:“ vor dem Modul. Die API liefert dazu `component` (`pk95proxy` oder `caddy`) an jeder Schwachstelle,
+`caddy_checked` und `caddy_error` im Bericht sowie `caddy_go_version` und `caddy_modules`.
+
+Im Image fehlt der ACME-Server von Caddy (`http.handlers.acme_server`): Das Panel nutzt ihn nicht, und nur er
+verarbeitete JWS aus Anfragen mit go-jose v3, für dessen Schwachstellen GO-2026-6810 bis -6813 es keinen Fix gibt. Die
+interne CA für das Standardzertifikat nutzt go-jose v3 weiter, aber nur für selbst erzeugte Schlüssel, deshalb bleiben
+diese Funde bei Caddy sichtbar.

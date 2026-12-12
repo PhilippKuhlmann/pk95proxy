@@ -93,21 +93,26 @@ document.addEventListener('alpine:init', () => {
         runs() {
             return (this.agent && this.agent.runs) || [];
         },
-        vulns() {
-            return (this.d && this.d.vulns && this.d.vulns.vulns) || [];
+        // Schwachstellen je Binary: pk95proxy (Panel, auch ohne Feld in älteren Berichten) oder caddy.
+        vulns(component = 'pk95proxy') {
+            const all = (this.d && this.d.vulns && this.d.vulns.vulns) || [];
+            return all.filter((x) => (x.component || 'pk95proxy') === component);
         },
 
-        vulnTone() {
+        vulnTone(component = 'pk95proxy') {
             const v = (this.d && this.d.vulns) || {};
-            if (v.error) return 'warn';
-            if (this.vulns().length) return 'bad';
+            const error = component === 'caddy' ? v.caddy_error : v.error;
+            if (error) return 'warn';
+            if (this.vulns(component).length) return 'bad';
+            if (component === 'caddy' && !v.caddy_checked) return 'warn';
             return v.checked_at ? 'good' : 'warn';
         },
-        vulnText() {
+        vulnText(component = 'pk95proxy') {
             const v = (this.d && this.d.vulns) || {};
-            if (v.error) return v.error;
-            if (!v.checked_at) return 'Schwachstellenprüfung steht noch aus';
-            const n = this.vulns().length;
+            const error = component === 'caddy' ? v.caddy_error : v.error;
+            if (error) return error;
+            if (!v.checked_at || (component === 'caddy' && !v.caddy_checked)) return 'Schwachstellenprüfung steht noch aus';
+            const n = this.vulns(component).length;
             if (n) return pf.plural(n, 'bekannte Schwachstelle', 'bekannte Schwachstellen') + ' laut OSV';
             return 'Keine bekannten Schwachstellen laut OSV (' + pf.stamp(v.checked_at) + ')';
         },
