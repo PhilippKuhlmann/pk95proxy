@@ -37,17 +37,31 @@ func BuildCaddyConfig(hosts []Host, settings Settings, accessLog string) ([]byte
 		if h.AllowHTTP {
 			plainRoutes = append(plainRoutes, route)
 		}
+		// Interne Namen (.local, .internal, …) bekommen kein öffentliches Zertifikat und es gibt keine
+		// lokale CA mehr: Ohne eigenes Zertifikat sind sie nur über HTTP erreichbar, ohne Weiterleitung.
+		httpOnly := []string{}
 		for _, d := range h.Domains {
-			if !h.AllowHTTP {
-				allDomains = append(allDomains, d)
-			}
 			if coveredByFile(settings.CertFiles, d) {
+				if !h.AllowHTTP {
+					allDomains = append(allDomains, d)
+				}
 				skipCerts = append(skipCerts, d)
 				continue
 			}
-			if qualifiesForPublicCert(d) {
-				publicDomains = append(publicDomains, d)
+			if !qualifiesForPublicCert(d) {
+				httpOnly = append(httpOnly, d)
+				skipCerts = append(skipCerts, d)
+				continue
 			}
+			if !h.AllowHTTP {
+				allDomains = append(allDomains, d)
+			}
+			publicDomains = append(publicDomains, d)
+		}
+		if len(httpOnly) > 0 && !h.AllowHTTP {
+			plain := h
+			plain.Domains = httpOnly
+			plainRoutes = append(plainRoutes, hostRoute(plain, settings))
 		}
 	}
 	// Unbekannte Hostnamen bekommen die Standardseite und erscheinen in den Zugriffen.
@@ -103,11 +117,11 @@ func BuildCaddyConfig(hosts []Host, settings Settings, accessLog string) ([]byte
 		httpServer["trusted_proxies"] = trusted
 	}
 
+	// Keine lokale CA (pki, Issuer "internal"): Unbekannte Namen und Aufrufe per IP-Adresse scheitern
+	// auf Port 443 schon beim Verbindungsaufbau, weil es für sie kein Zertifikat gibt. Die
+	// Standardaktion gilt damit nur für Port 80.
 	apps := obj{
 		"http": obj{"servers": obj{"https": httpsServer, "http": httpServer}},
-		// Die lokale CA wird nur für interne Namen (.internal, .localhost) genutzt
-		// und nicht in den System-Trust-Store eingetragen.
-		"pki": obj{"certificate_authorities": obj{"local": obj{"install_trust": false}}},
 	}
 	policies := []any{}
 	// Auch für diese Namen gelten E-Mail und die Einschränkung bei aktiver Länderregel.
@@ -141,14 +155,6 @@ func BuildCaddyConfig(hosts []Host, settings Settings, accessLog string) ([]byte
 			files[i] = obj{"certificate": f.Cert, "key": f.Key, "format": "pem"}
 		}
 		certApp["load_files"] = files
-	}
-	// Für unbekannte Namen gibt es kein öffentliches Zertifikat. Ein Ersatz der lokalen CA
-	// macht die Standardseite auch auf 443 erreichbar (mit Browser-Warnung), ohne im
-	// Zertifikat eine echte Domain preiszugeben. Bei "drop" scheitert der Handshake.
-	if settings.DefaultAction != defaultActionDrop {
-		httpsServer["tls_connection_policies"] = []any{obj{"default_sni": defaultCertName, "fallback_sni": defaultCertName}}
-		certApp["automate"] = []any{defaultCertName}
-		policies = append(policies, obj{"subjects": []any{defaultCertName}, "issuers": []any{obj{"module": "internal"}}})
 	}
 	// Zertifikate für andere Anwendungen: Caddy holt und erneuert sie auch ohne passenden Host.
 	if len(settings.ACMENames) > 0 {
@@ -195,8 +201,6 @@ func BuildCaddyConfig(hosts []Host, settings Settings, accessLog string) ([]byte
 	}
 	return json.MarshalIndent(cfg, "", "  ")
 }
-
-const defaultCertName = "pk95proxy-default.internal"
 
 type certFile struct {
 	Cert, Key string
@@ -514,8 +518,8 @@ func wrapHostRoute(h Host, inner []any) obj {
 	}
 }
 
-// qualifiesForPublicCert entspricht Caddys eigener Regel: Interne Namen bekommen
-// ein Zertifikat der lokalen CA statt eines von Let's Encrypt.
+// qualifiesForPublicCert entspricht Caddys eigener Regel: Für interne Namen stellt Let's Encrypt
+// kein Zertifikat aus. Sie laufen ohne eigenes Zertifikat nur über HTTP.
 func qualifiesForPublicCert(d string) bool {
 	for _, suffix := range []string{".localhost", ".local", ".internal", ".home.arpa"} {
 		if strings.HasSuffix(d, suffix) {

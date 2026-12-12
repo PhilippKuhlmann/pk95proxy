@@ -4,6 +4,8 @@
 
 Die Seite *Zertifikate* zeigt pro Domain, was Besucher tatsächlich bekommen, und ermittelt das per TLS-Handshake. Eigene
 Zertifikate (PEM, auch Wildcard) gelten automatisch für alle passenden Domains. Für solche Domains holt Caddy keines.
+Interne Domains (`.local`, `.internal`, `.localhost`, `.home.arpa`) laufen ohne eigenes Zertifikat nur über HTTP und
+stehen hier als „Nur HTTP (interne Domain)“, siehe [Interne Domains](hosts.md#interne-domains).
 
 ## Let's Encrypt für andere Anwendungen
 

@@ -139,9 +139,10 @@ Klick auf einen Eintrag dort öffnet also genau dessen Zugriffe:
   Sie entstehen beim ersten Start von 1.10.2, das dauert bei 2 Mio. Zugriffen rund 4 s.
 - **Keine eigene Zählroute:** `/api/requests` liefert die Liste, die Anzahl steht in `/api/stats`.
 
-**Zugriffe ohne Host (`host_type`).** Für Namen ohne eingerichteten Host antwortet Caddy mit der Standardseite und
-protokolliert den Host-Header, wie er kam. Wer die öffentliche IP direkt aufruft (Scanner, `http://<IP>` im
-Browser), erscheint deshalb mit der IP als Host, in „Aufrufe“ wie in den Zugriffen. Seit 1.5.0 tragen die Hosts in
+**Zugriffe ohne Host (`host_type`).** Für Namen ohne eingerichteten Host antwortet Caddy über `http://` mit der
+Standardseite und protokolliert den Host-Header, wie er kam. Wer die öffentliche IP direkt aufruft (Scanner,
+`http://<IP>` im Browser), erscheint deshalb mit der IP als Host, in „Aufrufe“ wie in den Zugriffen. Über `https://`
+scheitern solche Aufrufe seit 1.13.0 schon beim Verbindungsaufbau und erscheinen nicht. Seit 1.5.0 tragen die Hosts in
 `/api/hosts/daily` und die Antwort von `/api/hosts/visitors` das Feld `host_type`:
 
 | `host_type`  | Bedeutung                                                      |

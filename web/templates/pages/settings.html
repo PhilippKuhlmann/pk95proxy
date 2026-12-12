@@ -9,7 +9,7 @@
     <div class="grid grid-cols-1 gap-0 lg:grid-cols-2">
         <div class="{{cls "panel" "p-normal"}} m-3">
             <div class="{{cls "h2"}}">Standardseite</div>
-            <p class="mt-1 text-sm {{cls "muted"}}">Diese Antwort erhält jeder, der Port 80 oder 443 mit einem Namen oder einer IP-Adresse aufruft, für die kein Host eingerichtet ist.</p>
+            <p class="mt-1 text-sm {{cls "muted"}}">Diese Antwort erhält jeder, der den Server über http:// mit einem Namen oder einer IP-Adresse aufruft, für die kein Host eingerichtet ist. Über https:// kommt dann keine Verbindung zustande.</p>
             <form x-on:submit.prevent="saveDefault()" class="mt-3 flex flex-col gap-4" novalidate>
                 <div class="{{cls "field"}}">
                     <label class="{{cls "label"}}" for="d-action">Antwort</label>

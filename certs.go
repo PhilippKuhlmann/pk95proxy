@@ -250,7 +250,7 @@ type certHostRow struct {
 	Status   string `json:"status"`
 	Issuer   string `json:"issuer,omitempty"`
 	NotAfter int64  `json:"not_after,omitempty"`
-	Source   string `json:"source"` // "auto", "local", "custom" oder "pending"
+	Source   string `json:"source"` // "auto", "custom", "http" (interner Name ohne Zertifikat) oder "pending"
 	CertName string `json:"cert_name,omitempty"`
 }
 
@@ -283,9 +283,8 @@ func (a *App) certOverview(ctx context.Context) ([]certHostRow, []CustomCert, er
 					row.Source, row.CertName = "custom", c.Name
 				} else if dc.Status == "ok" {
 					row.Source = "auto"
-					if !qualifiesForPublicCert(d) {
-						row.Source = "local"
-					}
+				} else if dc.Status == "http" {
+					row.Source = "http"
 				}
 			}
 			rows = append(rows, row)

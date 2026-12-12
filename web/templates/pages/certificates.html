@@ -23,7 +23,8 @@
                             </td>
                             <td class="py-2 pr-3">
                                 <span x-show="!x.enabled" class="{{cls "muted"}}">Host deaktiviert</span>
-                                <span x-show="x.enabled && x.status !== 'ok'" class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot('warn')"></span>Wird noch geholt</span>
+                                <span x-show="x.enabled && x.status === 'http'" class="{{cls "muted"}}">Nur HTTP (interne Domain)</span>
+                                <span x-show="x.enabled && x.status !== 'ok' && x.status !== 'http'" class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot('warn')"></span>Wird noch geholt</span>
                                 <span x-show="x.enabled && x.status === 'ok'" x-text="sourceText(x)"></span>
                             </td>
                             <td class="py-2 pr-3" x-text="x.issuer || '–'"></td>

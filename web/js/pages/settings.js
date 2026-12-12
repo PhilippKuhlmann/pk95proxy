@@ -6,8 +6,8 @@
  */
 document.addEventListener('alpine:init', () => {
     const HINTS = {
-        drop: 'Auf Port 80 wird die Verbindung getrennt, auf Port 443 scheitert schon der Verbindungsaufbau. Scanner sehen so möglichst wenig. Anfragen auf Port 443 erscheinen dann nicht in den Zugriffen.',
-        other: 'Auf Port 443 zeigt der Browser zuerst eine Zertifikatswarnung, weil es für unbekannte Namen kein gültiges Zertifikat geben kann. Auf Port 80 erscheint die Antwort direkt.',
+        drop: 'Die Verbindung wird ohne Antwort getrennt. Scanner sehen so möglichst wenig.',
+        other: 'Aufrufe über https:// mit unbekanntem Namen erscheinen nicht in den Zugriffen.',
     };
     const MAIL_PORTS = { starttls: '587', tls: '465', none: '25' };
     const lines = (text) => String(text || '').split(/[\n,]+/).map((v) => v.trim()).filter((v) => v !== '');

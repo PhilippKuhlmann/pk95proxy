@@ -584,7 +584,7 @@ func (a *App) listRequests(ctx context.Context, f RequestFilter) ([]RequestRow, 
 
 type DomainCheck struct {
 	Domain   string `json:"domain"`
-	Status   string `json:"status"` // "ok" oder "pending"
+	Status   string `json:"status"` // "ok", "pending" oder "http" (interner Name ohne Zertifikat, nur HTTP)
 	Issuer   string `json:"issuer,omitempty"`
 	NotAfter int64  `json:"not_after,omitempty"`
 	// Erkennt eigene Zertifikate wieder.
@@ -637,7 +637,12 @@ func (c *hostChecker) Check(ctx context.Context, hosts []Host) []HostCheck {
 			defer func() { <-sem }()
 			hc := HostCheck{HostID: h.ID, Domains: []DomainCheck{}}
 			for _, d := range h.Domains {
-				hc.Domains = append(hc.Domains, c.checkDomain(ctx, d))
+				dc := c.checkDomain(ctx, d)
+				// Interne Namen ohne eigenes Zertifikat laufen nur über HTTP, es wird keines geholt.
+				if dc.Status != "ok" && !qualifiesForPublicCert(d) {
+					dc = DomainCheck{Domain: d, Status: "http"}
+				}
+				hc.Domains = append(hc.Domains, dc)
 			}
 			mu.Lock()
 			results = append(results, hc)
@@ -662,7 +667,7 @@ func (c *hostChecker) checkDomain(ctx context.Context, domain string) DomainChec
 	}
 	defer conn.Close()
 	certs := conn.(*tls.Conn).ConnectionState().PeerCertificates
-	// Für unbekannte Namen liefert Caddy ein Ersatzzertifikat, das zählt nicht als gültig.
+	// Ein Zertifikat für einen anderen Namen (bis 1.12 das Ersatzzertifikat) zählt nicht als gültig.
 	if len(certs) == 0 || certs[0].VerifyHostname(domain) != nil {
 		return dc
 	}

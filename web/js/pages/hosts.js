@@ -42,6 +42,9 @@ document.addEventListener('alpine:init', () => {
     const WAF_DEFAULTS = { mode: 'detect', paranoia: 1, anomaly_threshold: 5, body_limit_kb: 1024, profiles: [] };
 
     const splitDomains = (text) => String(text || '').split(/[\n,]+/).map((v) => v.trim()).filter((v) => v !== '');
+    // Wie qualifiesForPublicCert in caddy.go: Für diese Namen gibt es kein Zertifikat von Let's Encrypt.
+    const INTERNAL_SUFFIXES = ['.localhost', '.local', '.internal', '.home.arpa'];
+    const isInternal = (d) => INTERNAL_SUFFIXES.some((s) => d.toLowerCase().endsWith(s));
     const lines = pf.lines;
     const strs = (a) => (Array.isArray(a) ? a.map(String) : []);
     const dayLabel = (day) => day.slice(8, 10) + '.' + day.slice(5, 7) + '.';
@@ -198,6 +201,11 @@ document.addEventListener('alpine:init', () => {
                 if (err.status !== 401) this.loadError = err.message;
             }
             this.loaded = true;
+        },
+
+        /** Interne Domains im Formular: Sie laufen ohne eigenes Zertifikat nur über HTTP. */
+        internalDomains() {
+            return splitDomains(this.form && this.form.domains).filter(isInternal);
         },
 
         // --- Liste -----------------------------------------------------------------------
