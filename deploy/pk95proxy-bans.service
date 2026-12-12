@@ -5,4 +5,4 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/proxypanel agent bans
+ExecStart=/usr/local/bin/pk95proxy agent bans

@@ -852,9 +852,9 @@ func loadGate(bansPath, geoPolicyPath, mmdbPath string, oldGeo *maxminddb.Reader
 	return g
 }
 
-// runStreams ist der Einstieg für "proxypanel streams".
+// runStreams ist der Einstieg für "pk95proxy streams".
 func runStreams(args []string) {
-	dataDir := "/var/lib/proxypanel"
+	dataDir := defaultDataDir
 	agentDir := defaultAgentDir
 	if len(args) == 2 {
 		dataDir, agentDir = args[0], args[1]

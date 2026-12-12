@@ -159,7 +159,7 @@
                 this.range = RANGES[q.get('range')] ? q.get('range') : '24h';
                 this.host = (q.get('host') || '').trim().slice(0, 253);
                 this.hideBots = q.get('hide_bots') === '1';
-                try { if (localStorage.getItem('proxypanel-map') === 'europe') this.mapView = 'europe'; } catch (e) { /* optional */ }
+                try { if (localStorage.getItem('pk95proxy-map') === 'europe') this.mapView = 'europe'; } catch (e) { /* optional */ }
                 this.$watch('host', () => this.reload(true));
                 this.$watch('hideBots', () => this.reload(true));
                 this.reload(false);
@@ -327,7 +327,7 @@
             },
             setMapView(v) {
                 this.mapView = v;
-                try { localStorage.setItem('proxypanel-map', v); } catch (e) { /* optional */ }
+                try { localStorage.setItem('pk95proxy-map', v); } catch (e) { /* optional */ }
             },
             mapCounts() {
                 const counts = {};

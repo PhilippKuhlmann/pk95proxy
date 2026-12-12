@@ -121,9 +121,9 @@ func runPreflight(t *testing.T, c preflightCase) (string, string, error) {
 	}
 
 	cmd := exec.Command("sh", "deploy/preflight.sh")
-	cmd.Env = []string{"PATH=" + bin, "PROXYPANEL_ROOT=" + root}
+	cmd.Env = []string{"PATH=" + bin, "PK95PROXY_ROOT=" + root}
 	if c.takeover {
-		cmd.Env = append(cmd.Env, "PROXYPANEL_TAKEOVER=1")
+		cmd.Env = append(cmd.Env, "PK95PROXY_TAKEOVER=1")
 	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -136,7 +136,7 @@ func TestInstallPreflight(t *testing.T) {
 	cases := []preflightCase{
 		{
 			name:     "Update: bereits umgestellt, Prüfungen entfallen",
-			override: "ExecStart=/usr/bin/caddy run --config /var/lib/proxypanel/caddy/caddy.json\n", caddyfile: customFile,
+			override: "ExecStart=/usr/bin/caddy run --config /var/lib/pk95proxy/caddy/caddy.json\n", caddyfile: customFile,
 			ss: ssBase + ssNginx, wantOK: true,
 		},
 		{
@@ -147,7 +147,7 @@ func TestInstallPreflight(t *testing.T) {
 		{
 			name:      "Caddy mit eigenen Seiten stoppt die Installation",
 			caddyfile: customFile, ss: ssBase + ssCaddy80 + ssCaddy443, live: liveSites,
-			wantInErr: "PROXYPANEL_TAKEOVER=1",
+			wantInErr: "PK95PROXY_TAKEOVER=1",
 		},
 		{
 			name:      "Eigene Seiten nur in der laufenden Konfiguration",
@@ -198,7 +198,7 @@ func TestInstallPreflight(t *testing.T) {
 			if c.wantInErr != "" && !strings.Contains(stderr, c.wantInErr) {
 				t.Errorf("Meldung ohne %q: %s", c.wantInErr, stderr)
 			}
-			backups, _ := filepath.Glob(filepath.Join(root, "var/backups/proxypanel-takeover-*"))
+			backups, _ := filepath.Glob(filepath.Join(root, "var/backups/pk95proxy-takeover-*"))
 			if !c.wantBackup {
 				if len(backups) != 0 {
 					t.Errorf("unerwartete Sicherung: %v", backups)

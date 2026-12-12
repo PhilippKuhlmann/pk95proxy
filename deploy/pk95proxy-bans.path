@@ -2,8 +2,8 @@
 Description=PK95 Proxy: auf Änderungen der IP-Sperrliste warten
 
 [Path]
-PathExists=/var/lib/proxypanel-agent/request/bans-request
-Unit=proxypanel-bans.service
+PathExists=/var/lib/pk95proxy-agent/request/bans-request
+Unit=pk95proxy-bans.service
 
 [Install]
 WantedBy=multi-user.target

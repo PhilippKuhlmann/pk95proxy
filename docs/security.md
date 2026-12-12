@@ -28,7 +28,7 @@ Hosts. Die Länderzuordnung stammt aus der DB-IP-Datenbank und ist nicht perfekt
 - **Keine Selbstaussperrung im LAN:** Private Adressbereiche können nie gesperrt werden.
 - **Grenzen:** Eine Sperre hält keine gezielten Angreifer auf (VPN, Cloud-Server im erlaubten Land). Gesperrte Verbindungen
   erscheinen nicht in den Zugriffen, die Seite zeigt nur einen Zähler (Stand der letzten Prüfung).
-- **Neustart:** `proxypanel-firewall.service` lädt die Sperre beim Booten vor Caddy, auch nach jeder neuen Länder-Datenbank.
+- **Neustart:** `pk95proxy-firewall.service` lädt die Sperre beim Booten vor Caddy, auch nach jeder neuen Länder-Datenbank.
 
 ## Blocklisten
 
@@ -46,7 +46,7 @@ Unter *Sicherheit → Blocklisten* schaltest du fertige Listen einzeln an. Ab We
 | Cloud-Netze | AWS, Google Cloud, Oracle Cloud, DigitalOcean |
 | KI-Bots | Veröffentlichte Adressen von OpenAI und Perplexity |
 
-- **Vor TLS:** Die Listen liegen in der nftables-Tabelle `proxypanel_blocklists`. Pakete an Port 443 (TCP und UDP) werden verworfen, bevor Caddy sie sieht.
+- **Vor TLS:** Die Listen liegen in der nftables-Tabelle `pk95proxy_blocklists`. Pakete an Port 443 (TCP und UDP) werden verworfen, bevor Caddy sie sieht.
 - **Port 80 bleibt offen,** weil Let's Encrypt unter anderem aus der Cloud prüft. Dort gibt es nur die Weiterleitung auf HTTPS. Hosts mit erlaubtem HTTP und Streams sind von den Listen nicht geschützt. Mit aktiver Liste prüft Caddy nur noch über Port 80.
 - **Nie gesperrt:** private Netze, die Liste „Intern“, vertrauenswürdige Proxys und die Einträge unter *Automatische IP-Sperre → Nie sperren*. Das gilt auch, wenn eine Liste sie enthält: FireHOL führt zum Beispiel `10.0.0.0/8`.
 - **Aktualisierung:** alle 6 Stunden. Scheitert ein Abruf oder enthält die Antwort keine Adressen, bleibt die letzte Fassung aktiv, und das Panel versucht es alle 30 Minuten erneut. Netze größer als /8 (IPv4) oder /16 (IPv6) werden verworfen.
@@ -57,7 +57,7 @@ Unter *Sicherheit → Blocklisten* schaltest du fertige Listen einzeln an. Ab We
 ## Automatische IP-Sperre
 
 Seite *Sicherheit*. Das Panel wertet jede Zeile des Access-Logs aus und sperrt auffällige Adressen auf Port 80 und 443
-(eigene `nftables`-Tabelle `proxypanel_bans`, Dienst `proxypanel-bans`). Auslöser innerhalb von 10 Minuten:
+(eigene `nftables`-Tabelle `pk95proxy_bans`, Dienst `pk95proxy-bans`). Auslöser innerhalb von 10 Minuten:
 
 | Regel | Vorgabe | Anmerkung |
 |---|---|---|

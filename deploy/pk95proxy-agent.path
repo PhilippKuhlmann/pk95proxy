@@ -2,8 +2,8 @@
 Description=PK95 Proxy: auf Update-Aufträge warten
 
 [Path]
-PathExists=/var/lib/proxypanel-agent/request/request
-Unit=proxypanel-agent.service
+PathExists=/var/lib/pk95proxy-agent/request/request
+Unit=pk95proxy-agent.service
 
 [Install]
 WantedBy=multi-user.target

@@ -11,7 +11,7 @@ COPY . .
 ARG VERSION=dev
 # deps.txt (eingebettet) gibt an, welche Pakete das Panel wirklich nutzt.
 RUN go list -deps . > deps.txt \
-	&& CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/proxypanel .
+	&& CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/pk95proxy .
 
 # Caddy mit Coraza (WAF) und OWASP CRS 4: Versionen in deploy/caddy/go.mod, Prüfsummen in go.sum.
 # Die CRS-Plugins für Ausschlüsse kommen mit festem Tag und SHA-256 aus deploy/waf/plugins.tsv.
@@ -30,29 +30,32 @@ COPY deploy/waf/ /waf-src/
 RUN sh /waf-src/fetch-plugins.sh /waf-src/plugins.tsv /out/waf
 
 FROM debian:trixie-slim
-# caddy in proxypanel-certs: Der Exportdienst läuft als caddy und hält setgid an den Ordnern in acme-export.
+# caddy in pk95proxy-certs: Der Exportdienst läuft als caddy und hält setgid an den Ordnern in acme-export.
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates curl gzip nftables tzdata \
 	&& rm -rf /var/lib/apt/lists/* \
 	&& groupadd --system caddy \
 	&& useradd --system --gid caddy --home-dir /var/lib/caddy --shell /usr/sbin/nologin caddy \
-	&& groupadd --system proxypanel-certs \
-	&& useradd --system --user-group --home-dir /var/lib/proxypanel --shell /usr/sbin/nologin \
-		--groups caddy,proxypanel-certs proxypanel \
-	&& usermod --append --groups proxypanel-certs caddy
+	&& groupadd --system pk95proxy-certs \
+	&& useradd --system --user-group --home-dir /var/lib/pk95proxy --shell /usr/sbin/nologin \
+		--groups caddy,pk95proxy-certs pk95proxy \
+	&& usermod --append --groups pk95proxy-certs caddy
 COPY --from=caddy /out/caddy /usr/bin/caddy
 COPY --from=caddy /out/waf/ /usr/share/pk95-waf/
-COPY --from=build /out/proxypanel /usr/local/bin/proxypanel
-COPY deploy/update-geoip.sh /usr/local/sbin/proxypanel-update-geoip
-COPY deploy/container-entrypoint.sh /usr/local/sbin/proxypanel-entrypoint
-RUN chmod 0755 /usr/local/sbin/proxypanel-update-geoip /usr/local/sbin/proxypanel-entrypoint
+COPY --from=build /out/pk95proxy /usr/local/bin/pk95proxy
+COPY deploy/update-geoip.sh /usr/local/sbin/pk95proxy-update-geoip
+COPY deploy/container-entrypoint.sh /usr/local/sbin/pk95proxy-entrypoint
+RUN chmod 0755 /usr/local/sbin/pk95proxy-update-geoip /usr/local/sbin/pk95proxy-entrypoint
 
-# Daten, Zertifikate, Agent-Status und Access-Log überstehen ein neues Image.
-VOLUME ["/var/lib/proxypanel", "/var/lib/caddy", "/var/lib/proxypanel-agent", "/var/log/caddy"]
-ENV PROXYPANEL_LISTEN=0.0.0.0:8090
+# Daten, Zertifikate, Agent-Status und Access-Log überstehen ein neues Image. Bindet PK95 Core noch
+# die Volumes unter /var/lib/proxypanel ein (Katalog bis Proxy 1.11), arbeitet das Panel dort
+# (legacy.go), die Volumes hier bleiben dann leer.
+VOLUME ["/var/lib/pk95proxy", "/var/lib/caddy", "/var/lib/pk95proxy-agent", "/var/log/caddy"]
+# Adresse der Oberfläche: PK95PROXY_LISTEN (früher PROXYPANEL_LISTEN), sonst 0.0.0.0:8090. Kein
+# ENV hier, ein Standardwert im Image hätte Vorrang vor der früheren Variable aus Core.
 EXPOSE 80 443 443/udp 8090
 STOPSIGNAL SIGTERM
 # Erst hier: Ein neuer VERSION-Wert soll die Paket-Schichten oben nicht neu bauen.
 ARG VERSION=dev
 LABEL org.opencontainers.image.version=$VERSION
-ENTRYPOINT ["/usr/local/sbin/proxypanel-entrypoint"]
+ENTRYPOINT ["/usr/local/sbin/pk95proxy-entrypoint"]

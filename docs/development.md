@@ -8,12 +8,12 @@
 Internet → Caddy (:80, :443) → Dienste im Netz
              │ access.log (JSON)
              ▼
-         proxypanel (:8080) ── SQLite ── Web-Oberfläche
+         pk95proxy (:8080) ── SQLite ── Web-Oberfläche
              │ Admin-API (localhost:2019)
              └──────────────► Caddy
 ```
 
-- **Der Proxy hängt nicht am Panel.** Caddy startet aus `/var/lib/proxypanel/caddy/caddy.json`. Fällt
+- **Der Proxy hängt nicht am Panel.** Caddy startet aus `/var/lib/pk95proxy/caddy/caddy.json`. Fällt
   das Panel aus, laufen alle Hosts weiter, es fehlt nur die Verwaltung.
 - **Änderungen sind atomar.** Eine Änderung wird erst gespeichert, wenn Caddy sie angenommen hat.
 - **Keine doppelten Zählungen.** Der Leseversatz im Log wird zusammen mit den Zeilen gespeichert.
@@ -40,11 +40,12 @@ Internet → Caddy (:80, :443) → Dienste im Netz
 | `ui.go` | Oberfläche ohne Core: Seiten, Anmeldung (Formular, Sitzung, CSRF) |
 | `web/ui/` | UI-Kit aus PK95 Core (fertig gebaut, nicht von Hand ändern) |
 | `web/templates/`, `web/js/` | Seitenrahmen, Anmeldung und eine Vorlage plus ein Skript pro Seite |
-| `demo.go` | `proxypanel demo`: Panel mit Beispieldaten für Entwicklung und Screenshots |
-| `deploy/` | systemd-Dienste und `install.sh` |
-| `tools/` | Erzeugung der Kartendaten, Screenshots für das README |
+| `demo.go` | `pk95proxy demo`: Panel mit Beispieldaten für Entwicklung und Screenshots |
+| `deploy/` | systemd-Dienste, `install.sh` und die Umstellung `migrate-name.sh` |
+| `tools/` | Erzeugung der Kartendaten, Screenshots für das README, Update-Test von 1.11 (`upgrade-test.sh`) |
 | `core.go`, `container.go` | Core-Modus und Container-Betrieb unter PK95 Core |
 | `migrate.go` | Umzug einer bestehenden Installation in den Container (`export`, `import`) |
+| `legacy.go`, `deploy/migrate-name.sh` | Frühere Namen bis 1.11: Verzeichnisse, Variablen, Datenbank, nftables, Installation |
 
 ## Oberfläche
 

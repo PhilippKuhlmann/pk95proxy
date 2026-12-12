@@ -573,7 +573,7 @@ func (a *App) sendEmail(ctx context.Context, cfg EmailConfig, msg notifyMessage)
 		return fmt.Errorf("Mailserver antwortet nicht wie erwartet: %v", err)
 	}
 	defer client.Close()
-	if err := client.Hello("proxypanel"); err != nil {
+	if err := client.Hello("pk95proxy"); err != nil {
 		return fmt.Errorf("Mailserver lehnt die Verbindung ab: %v", err)
 	}
 	if cfg.Security == "starttls" {

@@ -176,14 +176,14 @@ echo "groupmod $*" >> "$GROUPMOD_LOG"`,
 	if err := os.WriteFile(script, []byte("set -eu\n"+src[begin:end]), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	groups := "root:x:0:\nsystemd-network:x:998:\nproxypanel-certs:x:997:proxypanel,caddy\n"
+	groups := "root:x:0:\nsystemd-network:x:998:\npk95proxy-certs:x:997:pk95proxy,caddy\n"
 	run := func(gid string, set bool) (int, string) {
 		t.Helper()
 		log := filepath.Join(t.TempDir(), "groupmod.log")
 		cmd := exec.Command(sh, script)
 		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_GROUPS=" + groups, "GROUPMOD_LOG=" + log}
 		if set {
-			cmd.Env = append(cmd.Env, "PROXYPANEL_CERTS_GID="+gid)
+			cmd.Env = append(cmd.Env, "PK95PROXY_CERTS_GID="+gid)
 		}
 		out, err := cmd.CombinedOutput()
 		code := 0
@@ -203,7 +203,7 @@ echo "groupmod $*" >> "$GROUPMOD_LOG"`,
 	if code, calls := run("", true); code != 0 || calls != "" {
 		t.Errorf("leer: %d %q", code, calls)
 	}
-	if code, calls := run("2001", true); code != 0 || calls != "groupmod -g 2001 proxypanel-certs" {
+	if code, calls := run("2001", true); code != 0 || calls != "groupmod -g 2001 pk95proxy-certs" {
 		t.Errorf("neue gid: %d %q", code, calls)
 	}
 	if code, calls := run("997", true); code != 0 || calls != "" {

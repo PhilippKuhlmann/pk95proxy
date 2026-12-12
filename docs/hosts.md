@@ -20,7 +20,7 @@ Ziele, internen Adressen oder Fehlertexte. Fällt das Panel aus, bleibt der letz
 **Standardseite** unter *Einstellungen → Standardseite*: die Antwort auf Port 80 und 443 für Namen und
 IP-Adressen ohne Host. Zur Wahl stehen Fehlerseite 404, eigene HTML-Seite, Weiterleitung und Verbindung
 schließen. Auf Port 443 zeigt der Browser zuerst eine Zertifikatswarnung, weil es für unbekannte Namen kein
-gültiges Zertifikat geben kann. Das Ersatzzertifikat `proxypanel-default.internal` verrät dabei keine echte
+gültiges Zertifikat geben kann. Das Ersatzzertifikat `pk95proxy-default.internal` verrät dabei keine echte
 Domain. Bei „Verbindung schließen“ scheitert der Handshake, solche Versuche fehlen dann in den Zugriffen.
 
 ## Fehlerseiten

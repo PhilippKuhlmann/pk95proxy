@@ -46,14 +46,14 @@ func takeRequest(t *testing.T, a *App) string {
 func oldCoreStatus(at time.Time) AgentStatus {
 	return AgentStatus{CheckedAt: at.UnixMilli(), Runs: []AgentRun{}, Upgrades: []Upgrade{}, Components: []Component{
 		{Name: "Caddy", Package: "caddy", Installed: "v2.10.0"},
-		{Name: "PK95 Proxy", Package: "proxypanel", Installed: "1.0.0 (go1.26.10)"},
+		{Name: "PK95 Proxy", Package: "pk95proxy", Installed: "1.0.0 (go1.26.10)"},
 	}}
 }
 
 func TestComponentsStale(t *testing.T) {
 	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
 	fresh := func(installed string, age time.Duration) *AgentStatus {
-		return &AgentStatus{CheckedAt: now.Add(-age).UnixMilli(), Components: []Component{{Package: "proxypanel", Installed: installed}}}
+		return &AgentStatus{CheckedAt: now.Add(-age).UnixMilli(), Components: []Component{{Package: "pk95proxy", Installed: installed}}}
 	}
 	core := runningPanelVersion(true)
 	for _, c := range []struct {
@@ -151,13 +151,13 @@ func TestUpdatesShowRunningPanelVersion(t *testing.T) {
 	// Außerhalb des Containers: Go-Version des Panels; eine bereits erreichte neueste Version ist kein Update.
 	b := agentApp(t, false)
 	writeAgentStatus(t, b, AgentStatus{CheckedAt: old.UnixMilli(), Components: []Component{
-		{Name: "Go (PK95 Proxy)", Package: "proxypanel", Installed: "go1.26.10", Available: runtime.Version(), Action: actionPanel},
+		{Name: "Go (PK95 Proxy)", Package: "pk95proxy", Installed: "go1.26.10", Available: runtime.Version(), Action: actionPanel},
 	}})
 	if c := get(b).Agent.Components[0]; c.Installed != runtime.Version() || c.Available != "" {
 		t.Errorf("Standalone: %+v", c)
 	}
 	writeAgentStatus(t, b, AgentStatus{CheckedAt: old.UnixMilli(), Components: []Component{
-		{Name: "Go (PK95 Proxy)", Package: "proxypanel", Installed: runtime.Version(), Available: "go9.9.9", Action: actionPanel},
+		{Name: "Go (PK95 Proxy)", Package: "pk95proxy", Installed: runtime.Version(), Available: "go9.9.9", Action: actionPanel},
 	}})
 	if c := get(b).Agent.Components[0]; c.Available != "go9.9.9" {
 		t.Errorf("Neuere Go-Version verschwunden: %+v", c)

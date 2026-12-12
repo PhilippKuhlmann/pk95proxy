@@ -16,7 +16,7 @@ func setCoreEnv(t *testing.T) {
 	t.Setenv("PK95_CORE_MODE", "1")
 	t.Setenv("PK95_CORE_URL", "http://192.0.2.10:8080")
 	t.Setenv("PK95_CORE_TOKEN", envCoreToken)
-	t.Setenv("PROXYPANEL_LISTEN", "0.0.0.0:8090")
+	t.Setenv("PK95PROXY_LISTEN", "0.0.0.0:8090")
 }
 
 func hasVar(env []string, name string) bool {
@@ -34,7 +34,7 @@ func containerService(t *testing.T, name string) *service {
 	return nil
 }
 
-// Nur das Panel bekommt Core-URL und Core-Token, Caddy keine PK95_- oder PROXYPANEL_-Variable.
+// Nur das Panel bekommt Core-URL und Core-Token, Caddy keine PK95_- oder PK95PROXY_-Variable.
 func TestContainerChildEnv(t *testing.T) {
 	setCoreEnv(t)
 	t.Setenv("TZ", "Europe/Berlin")
@@ -45,7 +45,7 @@ func TestContainerChildEnv(t *testing.T) {
 	}
 	env := caddy.command().Env
 	for _, kv := range env {
-		if strings.HasPrefix(kv, "PK95_") || strings.HasPrefix(kv, "PROXYPANEL_") || strings.Contains(kv, envCoreToken) {
+		if strings.HasPrefix(kv, "PK95_") || strings.HasPrefix(kv, "PK95PROXY_") || strings.Contains(kv, envCoreToken) {
 			t.Errorf("Caddy erbt %q", kv)
 		}
 	}
@@ -53,7 +53,7 @@ func TestContainerChildEnv(t *testing.T) {
 		t.Errorf("Caddy fehlen TZ oder HOME: %v", env)
 	}
 
-	if env := containerService(t, "panel").command().Env; !hasVar(env, "PK95_CORE_TOKEN") || !hasVar(env, "PK95_CORE_URL") || !hasVar(env, "PROXYPANEL_LISTEN") {
+	if env := containerService(t, "panel").command().Env; !hasVar(env, "PK95_CORE_TOKEN") || !hasVar(env, "PK95_CORE_URL") || !hasVar(env, "PK95PROXY_LISTEN") {
 		t.Error("Panel ohne Core-Variablen")
 	}
 	for _, name := range []string{"streams", "auth", "certexport"} {

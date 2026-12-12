@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -195,7 +196,7 @@ func BuildCaddyConfig(hosts []Host, settings Settings, accessLog string) ([]byte
 	return json.MarshalIndent(cfg, "", "  ")
 }
 
-const defaultCertName = "proxypanel-default.internal"
+const defaultCertName = "pk95proxy-default.internal"
 
 type certFile struct {
 	Cert, Key string
@@ -480,7 +481,7 @@ func hostRoute(h Host, settings Settings) obj {
 	proxyRequest := obj{"set": requestHeaders}
 	// Das Sitzungs-Cookie geht den Dienst nichts an.
 	if withLogin {
-		proxyRequest["replace"] = obj{"Cookie": []any{obj{"search_regexp": "(^|; *)" + authCookie + "=[^;]*", "replace": ""}}}
+		proxyRequest["replace"] = obj{"Cookie": []any{obj{"search_regexp": "(^|; *)(" + regexp.QuoteMeta(authCookie) + "|" + regexp.QuoteMeta(legacyAuthCookie) + ")=[^;]*", "replace": ""}}}
 	}
 	proxy["headers"] = obj{"request": proxyRequest}
 	// Die WAF prüft erst nach Zugriffsliste und Wartung, direkt vor dem Ziel. Eigene Netze (WAF2)

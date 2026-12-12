@@ -3,15 +3,18 @@
 #
 # Das Panel überträgt beim Start seine eigene Konfiguration an Caddy und ersetzt damit alles,
 # was dort läuft. Auf einem Server mit eigenen Seiten wären die sofort weg, darum bricht die
-# Installation dort ab. PROXYPANEL_TAKEOVER=1 erlaubt die Übernahme eines fremden Caddy.
+# Installation dort ab. PK95PROXY_TAKEOVER=1 erlaubt die Übernahme eines fremden Caddy.
 set -eu
 
-root=${PROXYPANEL_ROOT:-}
+root=${PK95PROXY_ROOT:-${PROXYPANEL_ROOT:-}}
+# Der frühere Name der Variable (bis 1.11) gilt weiter.
+PK95PROXY_TAKEOVER=${PK95PROXY_TAKEOVER:-${PROXYPANEL_TAKEOVER:-}}
 override=$root/etc/systemd/system/caddy.service.d/override.conf
 caddyfile=$root/etc/caddy/Caddyfile
 
-# Bereits umgestellt: Das ist ein Update, auch das aus dem Panel heraus.
-if grep -qs 'proxypanel/caddy/caddy.json' "$override"; then
+# Bereits umgestellt: Das ist ein Update, auch das aus dem Panel heraus. Bis 1.11 hieß der Ordner
+# /var/lib/proxypanel, install.sh stellt ihn danach um.
+if grep -qsE '(pk95proxy|proxypanel)/caddy/caddy.json' "$override"; then
 	exit 0
 fi
 
@@ -77,13 +80,13 @@ Abbruch, es wurde nichts verändert.
 PK95 Proxy braucht Port 80 und 443 für einen Caddy, den es selbst steuert:$blocked$foreign
 
 EOF
-	[ "${PROXYPANEL_TAKEOVER:-}" = 1 ] && echo "PROXYPANEL_TAKEOVER=1 hilft hier nicht." >&2
+	[ "${PK95PROXY_TAKEOVER:-}" = 1 ] && echo "PK95PROXY_TAKEOVER=1 hilft hier nicht." >&2
 	exit 1
 fi
 
 [ -n "$foreign" ] || exit 0
 
-if [ "${PROXYPANEL_TAKEOVER:-}" != 1 ]; then
+if [ "${PK95PROXY_TAKEOVER:-}" != 1 ]; then
 	cat >&2 <<EOF
 
 Abbruch, es wurde nichts verändert.
@@ -91,7 +94,7 @@ Auf diesem Server läuft bereits ein Caddy mit eigenen Seiten:$foreign
 
 Das Panel würde diese Konfiguration sofort ersetzen, die Seiten wären nicht mehr erreichbar.
 Vorgehen und Rückweg stehen in der README unter "Installation neben bestehenden Seiten".
-Wer das will, startet die Installation mit: PROXYPANEL_TAKEOVER=1 sh deploy/install.sh
+Wer das will, startet die Installation mit: PK95PROXY_TAKEOVER=1 sh deploy/install.sh
 
 EOF
 	exit 1
@@ -99,7 +102,7 @@ fi
 
 # Sichern, bevor das Panel die Konfiguration ersetzt. Eine über die API gesetzte Konfiguration
 # steht in keiner Datei, darum auch der laufende Stand.
-backup=$root/var/backups/proxypanel-takeover-$(date +%Y%m%d-%H%M%S)
+backup=$root/var/backups/pk95proxy-takeover-$(date +%Y%m%d-%H%M%S)
 umask 077
 mkdir -p "$backup"
 [ ! -d "$root/etc/caddy" ] || cp -a "$root/etc/caddy" "$backup/etc-caddy"

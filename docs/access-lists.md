@@ -20,8 +20,8 @@ Geräte, die den Router statt des internen DNS (etwa AdGuard) nutzen, kommen per
 
 **Listen ohne Benutzer** prüft Caddy selbst, ohne Anmeldedienst und ohne Login-Seite. Sie laufen also auch, wenn der Dienst ausfällt, und vertragen sich mit HTTP ohne HTTPS-Zwang.
 
-- **Login-Seite statt Dialog:** Ein eigener Dienst `proxypanel-auth` zeigt sie. Er lauscht nur auf `127.0.0.1:8081` und hat keine
-  Verwaltungsfunktionen, das Panel bleibt aus dem Internet unerreichbar. Abmelden geht unter `/.proxypanel-auth/logout` auf dem jeweiligen Host.
+- **Login-Seite statt Dialog:** Ein eigener Dienst `pk95proxy-auth` zeigt sie. Er lauscht nur auf `127.0.0.1:8081` und hat keine
+  Verwaltungsfunktionen, das Panel bleibt aus dem Internet unerreichbar. Abmelden geht unter `/.pk95proxy-auth/logout` auf dem jeweiligen Host.
 - **Sitzungen:** Signiertes Cookie (HMAC-SHA-256) mit `HttpOnly`, `Secure` und `SameSite=Lax`, gültig für genau diesen Host und einstellbar von einer Stunde bis 30 Tage.
   Ein neues Passwort oder das Löschen des Benutzers beendet die Sitzung, Abmelden löscht nur das Cookie im Browser. Das Cookie wird nicht an den Dienst weitergegeben.
 - **Schutz:** Nach 8 Fehlversuchen ist die Adresse 15 Minuten gesperrt, Fehlversuche zählen auch für die automatische IP-Sperre.

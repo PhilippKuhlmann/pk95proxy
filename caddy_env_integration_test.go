@@ -2,7 +2,7 @@
 
 package main
 
-// Startet den echten Caddy (CADDY_BIN) so, wie "proxypanel container" ihn startet, mit Core-Token
+// Startet den echten Caddy (CADDY_BIN) so, wie "pk95proxy container" ihn startet, mit Core-Token
 // in der Umgebung des Containers, und prüft das Startlog. Läuft im CI-Job waf:
 //
 //	CADDY_BIN=/pfad/caddy go test -tags wafintegration -run CaddyEnvIntegration -v .

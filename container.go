@@ -1,4 +1,4 @@
-// Container-Betrieb (PK95 Core): "proxypanel container" ersetzt systemd. Er startet Caddy, Panel,
+// Container-Betrieb (PK95 Core): "pk95proxy container" ersetzt systemd. Er startet Caddy, Panel,
 // Streams, Anmelde- und Exportdienst mit denselben Benutzern wie die systemd-Units und startet sie
 // nach einem Absturz neu. Die Path-Units (Aufträge an den Agenten) und Timer bildet er nach.
 package main
@@ -19,8 +19,7 @@ import (
 )
 
 const (
-	containerDataDir = "/var/lib/proxypanel"
-	containerBinary  = "/usr/local/bin/proxypanel"
+	containerBinary = "/usr/local/bin/pk95proxy"
 	// Das Panel lauscht im Host-Netz des LXC: 8080 belegt dort PK95 Core.
 	containerListen = "0.0.0.0:8090"
 	// GeoIP: DB-IP veröffentlicht monatlich, ein Fehlschlag wird erst nach einer Pause wiederholt.
@@ -36,7 +35,8 @@ const (
 	envPlain envScope = iota
 	// envPanel: alles, auch Core-URL und Core-Token. Nur das Panel spricht mit Core.
 	envPanel
-	// envCaddy: ohne PK95_- und PROXYPANEL_-Variablen. Caddy braucht keine davon.
+	// envCaddy: ohne PK95_-, PK95PROXY_- und die früheren PROXYPANEL_-Variablen. Caddy braucht
+	// keine davon.
 	envCaddy
 )
 
@@ -46,7 +46,7 @@ func childEnv(base []string, scope envScope, extra ...string) []string {
 	for _, kv := range base {
 		name, _, _ := strings.Cut(kv, "=")
 		switch {
-		case scope == envCaddy && (strings.HasPrefix(name, "PK95_") || strings.HasPrefix(name, "PROXYPANEL_")):
+		case scope == envCaddy && (strings.HasPrefix(name, "PK95_") || strings.HasPrefix(name, envPrefix) || strings.HasPrefix(name, legacyEnvPrefix)):
 			continue
 		case scope != envPanel && (name == "PK95_CORE_TOKEN" || name == "PK95_CORE_URL"):
 			continue
@@ -74,11 +74,11 @@ func containerServices(listen string) []*service {
 	return []*service{
 		// Ohne --environ: Das schrieb die ganze Umgebung samt Core-Token ins Container-Log.
 		{name: "caddy", user: "caddy", bindLow: true, scope: envCaddy, env: []string{"HOME=/var/lib/caddy"},
-			args: []string{"caddy", "run", "--config", filepath.Join(containerDataDir, "caddy", "caddy.json")}},
-		{name: "panel", user: "proxypanel", groups: true, scope: envPanel, args: []string{containerBinary, "-listen", listen}},
-		{name: "streams", user: "proxypanel", bindLow: true, args: []string{containerBinary, "streams"}},
-		{name: "auth", user: "proxypanel", args: []string{containerBinary, "auth"}},
-		// Mit Zusatzgruppen: proxypanel-certs für setgid an den Ordnern in acme-export.
+			args: []string{"caddy", "run", "--config", filepath.Join(defaultDataDir, "caddy", "caddy.json")}},
+		{name: "panel", user: "pk95proxy", groups: true, scope: envPanel, args: []string{containerBinary, "-listen", listen}},
+		{name: "streams", user: "pk95proxy", bindLow: true, args: []string{containerBinary, "streams"}},
+		{name: "auth", user: "pk95proxy", args: []string{containerBinary, "auth"}},
+		// Mit Zusatzgruppen: pk95proxy-certs für setgid an den Ordnern in acme-export.
 		{name: "certexport", user: "caddy", groups: true, env: []string{"HOME=/var/lib/caddy"}, args: []string{containerBinary, "certexport"}},
 	}
 }
@@ -233,9 +233,9 @@ func modTime(path string) time.Time {
 
 func runContainer(args []string) {
 	if len(args) != 0 {
-		log.Fatal("Aufruf: proxypanel container")
+		log.Fatal("Aufruf: pk95proxy container")
 	}
-	listen := os.Getenv("PROXYPANEL_LISTEN")
+	listen := envValue("LISTEN")
 	if listen == "" {
 		listen = containerListen
 	}
@@ -252,11 +252,11 @@ func runContainer(args []string) {
 	panel := services[1]
 
 	jobs := &jobRunner{running: map[string]bool{}, exec: agentExec}
-	// Beim Start fehlen alle Regelwerke (wie proxypanel-firewall.service beim Booten).
+	// Beim Start fehlen alle Regelwerke (wie pk95proxy-firewall.service beim Booten).
 	jobs.start("firewall", nil)
 
 	requestDir := filepath.Join(defaultAgentDir, "request")
-	mmdb := filepath.Join(containerDataDir, "geoip.mmdb")
+	mmdb := filepath.Join(defaultDataDir, "geoip.mmdb")
 	geoStamp := modTime(mmdb)
 	var geoTry time.Time
 	tick := time.NewTicker(time.Second)

@@ -1,7 +1,7 @@
 name: Test and publish image
 
 # Publishes ghcr.io/philippkuhlmann/pk95-proxy, the image PK95 Core starts (Dockerfile,
-# "proxypanel container"). The standalone installation (deploy/install.sh) is unaffected.
+# "pk95proxy container"). The standalone installation (deploy/install.sh) is unaffected.
 on:
   push:
     branches: [main]
@@ -60,8 +60,24 @@ jobs:
           go-version-file: go.mod
       - run: go test -tags statsbench -run StatsBench -count=1 -v -timeout 30m .
 
+  # Update von 1.11 wie durch PK95 Core: Das alte Image legt Daten an, das neue startet auf denselben
+  # Volumes unter /var/lib/proxypanel mit PROXYPANEL_* (tools/upgrade-test.sh).
+  upgrade:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: pk95-proxy:test
+          cache-from: type=gha
+      - run: sh tools/upgrade-test.sh pk95-proxy:test
+
   image:
-    needs: [test, waf, stats-bench]
+    needs: [test, waf, stats-bench, upgrade]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:

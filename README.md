@@ -4,8 +4,6 @@ Reverse Proxy für Heimnetz und kleine Server, als Ersatz für Nginx Proxy Manag
 mit automatischem TLS, dazu eine Oberfläche für Hosts, Zertifikate, Zugriffsschutz und eine Statistik der Zugriffe.
 Teil von PK95 – läuft eigenständig oder unter [PK95 Core](https://github.com/PhilippKuhlmann/pk95core).
 
-Technisch heißt das Projekt weiter `proxypanel`: Programm, Dienste, Benutzer, Pfade und das GitHub-Repo behalten diesen Namen.
-
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
   <img alt="PK95 Proxy: Übersicht mit Anfragen, Besuchern, Datenmenge und Web-Firewall" src="docs/screenshots/overview-light.png">
@@ -82,7 +80,7 @@ Ohne Core bringt der Container seine eigene Oberfläche mit Anmeldung mit, sonst
 
 - Linux mit Docker und Docker Compose, `linux/amd64`. Ein LXC geht auch, mit `nesting=1`.
 - **Host-Netz** (`network_mode: host`) und `NET_ADMIN`/`NET_RAW`. Der Container legt im Host die `nftables`-Tabellen
-  `proxypanel_geo`, `proxypanel_bans` und `proxypanel_blocklists` an, andere Regeln bleiben unberührt.
+  `pk95proxy_geo`, `pk95proxy_bans` und `pk95proxy_blocklists` an, andere Regeln bleiben unberührt.
 - **Port 80/TCP und 443/TCP** frei, für HTTP/3 auch 443/UDP. Die Oberfläche nutzt Port 8090.
 - Für Zertifikate von Let's Encrypt: Router leitet 80 und 443 auf den Server weiter, die Domains zeigen per DNS darauf.
 
@@ -91,7 +89,7 @@ Ohne Core bringt der Container seine eigene Oberfläche mit Anmeldung mit, sonst
 ```yaml
 services:
   proxy:
-    image: ghcr.io/philippkuhlmann/pk95-proxy:1.10.2
+    image: ghcr.io/philippkuhlmann/pk95-proxy:1.12.0
     container_name: pk95-proxy
     restart: unless-stopped
     # Caddy belegt 80/443 des Hosts, Ländersperre, IP-Sperre und Blocklisten wirken im Netz des Hosts.
@@ -101,11 +99,11 @@ services:
       # Tagesgrenzen der Statistik
       TZ: Europe/Berlin
       # Oberfläche (nur HTTP): besser nur im LAN, etwa 192.0.2.10:8090
-      PROXYPANEL_LISTEN: 0.0.0.0:8090
+      PK95PROXY_LISTEN: 0.0.0.0:8090
     volumes:
-      - data:/var/lib/proxypanel
+      - data:/var/lib/pk95proxy
       - caddy:/var/lib/caddy
-      - agent:/var/lib/proxypanel-agent
+      - agent:/var/lib/pk95proxy-agent
       - logs:/var/log/caddy
 
 volumes:
@@ -122,7 +120,7 @@ docker compose up -d
 ```
 
 ```bash
-docker compose exec proxy cat /var/lib/proxypanel/initial-admin-password
+docker compose exec proxy cat /var/lib/pk95proxy/initial-admin-password
 ```
 
 Dann `http://192.0.2.10:8090` öffnen (Adresse des Servers), Benutzer `admin`, das Startpasswort von oben. Unter
@@ -139,9 +137,9 @@ zusätzlich Benachrichtigungen per Telegram und E-Mail, das eigene Passwort und 
 
 | Volume | Pfad im Container | Inhalt |
 |---|---|---|
-| `pk95-proxy-data` | `/var/lib/proxypanel` | Datenbank, Caddy-Konfiguration, hochgeladene und exportierte Zertifikate |
+| `pk95-proxy-data` | `/var/lib/pk95proxy` | Datenbank, Caddy-Konfiguration, hochgeladene und exportierte Zertifikate |
 | `pk95-proxy-caddy` | `/var/lib/caddy` | Zertifikate und ACME-Konto von Caddy |
-| `pk95-proxy-agent` | `/var/lib/proxypanel-agent` | Zustand und Aufträge des Agenten (Ländersperre, IP-Sperre, Blocklisten) |
+| `pk95-proxy-agent` | `/var/lib/pk95proxy-agent` | Zustand und Aufträge des Agenten (Ländersperre, IP-Sperre, Blocklisten) |
 | `pk95-proxy-logs` | `/var/log/caddy` | Access-Log, rotiert bei 100 MB, höchstens 7 Tage |
 
 **Update:** Die Version in `compose.yaml` anheben, dann:
@@ -150,19 +148,22 @@ zusätzlich Benachrichtigungen per Telegram und E-Mail, das eigene Passwort und 
 docker compose pull && docker compose up -d
 ```
 
+Eine `compose.yaml` aus der Zeit vor 1.12.0 läuft unverändert weiter. Umstellen auf die Pfade und Variablen oben:
+[Umstellung auf 1.12.0](docs/core.md#umstellung-auf-1120).
+
 Caddy startet nach dem Neustart aus der gespeicherten Konfiguration, die Hosts sind sofort wieder da.
 
-**Sicherung:** `proxypanel export` schreibt im laufenden Betrieb ein Archiv mit Datenbank, Einstellungen und allen
+**Sicherung:** `pk95proxy export` schreibt im laufenden Betrieb ein Archiv mit Datenbank, Einstellungen und allen
 Zertifikaten samt ACME-Konto. Es enthält private Schlüssel, also sicher ablegen:
 
 ```bash
-docker compose exec -T proxy proxypanel export -o - > pk95-proxy-backup.tar.gz
+docker compose exec -T proxy pk95proxy export -o - > pk95-proxy-backup.tar.gz
 ```
 
 Zurückspielen bei gestopptem Container (`docker compose stop`), danach `docker compose start`:
 
 ```bash
-docker run --rm -i --network none --entrypoint /usr/local/bin/proxypanel -v pk95-proxy-data:/var/lib/proxypanel -v pk95-proxy-caddy:/var/lib/caddy ghcr.io/philippkuhlmann/pk95-proxy:1.10.2 import -force - < pk95-proxy-backup.tar.gz
+docker run --rm -i --network none --entrypoint /usr/local/bin/pk95proxy -v pk95-proxy-data:/var/lib/pk95proxy -v pk95-proxy-caddy:/var/lib/caddy ghcr.io/philippkuhlmann/pk95-proxy:1.12.0 import -force - < pk95-proxy-backup.tar.gz
 ```
 
 Was dabei mitkommt und was nicht, steht unter [Umzug in den Container](docs/core.md#umzug-einer-bestehenden-installation-in-den-container).
@@ -184,13 +185,13 @@ Seiten, bricht `deploy/install.sh` ab: Vorgehen und Rückweg unter
 
 | Variable | Standard | Bedeutung |
 |---|---|---|
-| `PROXYPANEL_LISTEN` | `0.0.0.0:8090` | Adresse der Oberfläche bzw. der API für Core |
+| `PK95PROXY_LISTEN` | `0.0.0.0:8090` | Adresse der Oberfläche bzw. der API für Core |
 | `TZ` | UTC | Zeitzone für Tagesgrenzen der Statistik (Core setzt sie selbst) |
-| `PROXYPANEL_CERTS_GID` | aus dem Image | Gruppen-ID von `proxypanel-certs` für `acme-export/`, damit sie zu einem Bind-Mount auf dem Host passt (Core: 2001) |
+| `PK95PROXY_CERTS_GID` | aus dem Image | Gruppen-ID von `pk95proxy-certs` für `acme-export/`, damit sie zu einem Bind-Mount auf dem Host passt (Core: 2001) |
 | `PK95_CORE_MODE`, `PK95_CORE_URL`, `PK95_CORE_TOKEN` | leer | Setzt nur Core: API nur mit Core-Token, keine eigene Anmeldung |
 
-Für `deploy/install.sh` (ohne Container): `PROXYPANEL_TAKEOVER=1` übernimmt einen Caddy mit eigener Konfiguration,
-`PROXYPANEL_GO` legt die Go-Version für den Bau fest (Standard: neueste), `PROXYPANEL_UPDATE_DEPS=1` aktualisiert vorher
+Für `deploy/install.sh` (ohne Container): `PK95PROXY_TAKEOVER=1` übernimmt einen Caddy mit eigener Konfiguration,
+`PK95PROXY_GO` legt die Go-Version für den Bau fest (Standard: neueste), `PK95PROXY_UPDATE_DEPS=1` aktualisiert vorher
 die Go-Bibliotheken.
 
 ## Dokumentation
@@ -205,8 +206,8 @@ die Go-Bibliotheken.
 | Streams (TCP/UDP) | [docs/streams.md](docs/streams.md) |
 | Health Checks, Benachrichtigungen, Updates | [docs/monitoring.md](docs/monitoring.md) |
 | Statistik, Zugriffe, Statistik-API, Messwerte | [docs/statistics.md](docs/statistics.md) |
-| Betrieb unter PK95 Core, Umzug in den Container | [docs/core.md](docs/core.md) |
-| Installation ohne Container, neben bestehenden Seiten, Umstieg von NPM | [docs/installation.md](docs/installation.md) |
+| Betrieb unter PK95 Core, Umzug in den Container, Umstellung auf 1.12.0 | [docs/core.md](docs/core.md) |
+| Installation ohne Container, neben bestehenden Seiten, Umstieg von NPM, Umstellung auf 1.12.0 | [docs/installation.md](docs/installation.md) |
 | Aufbau und Hinweise für Tests | [docs/development.md](docs/development.md) |
 
 ## Datenschutz

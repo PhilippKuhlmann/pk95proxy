@@ -28,7 +28,6 @@ import (
 )
 
 const (
-	defaultAgentDir   = "/var/lib/proxypanel-agent"
 	defaultProjectDir = "/root/reverseproxy"
 	maxAgentRuns      = 25
 	agentLogTail      = 4000
@@ -307,7 +306,12 @@ func (a *agent) writeShared(name string, raw []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if g, err := user.LookupGroup("proxypanel"); err == nil {
+	// Bis zur Umstellung durch install.sh heißt die Gruppe noch wie früher.
+	g, err := user.LookupGroup("pk95proxy")
+	if err != nil {
+		g, err = user.LookupGroup(legacyGroup)
+	}
+	if err == nil {
 		if gid, err := strconv.Atoi(g.Gid); err == nil {
 			_ = os.Chown(tmp.Name(), 0, gid)
 		}
@@ -400,7 +404,7 @@ func (a *agent) collect(ctx context.Context, s *AgentStatus, refresh bool) {
 		s.Components = append(s.Components, comp)
 	}
 	built := a.builtGo()
-	panel := Component{Name: "Go (PK95 Proxy)", Package: "proxypanel", Installed: built, Action: actionPanel}
+	panel := Component{Name: "Go (PK95 Proxy)", Package: "pk95proxy", Installed: built, Action: actionPanel}
 	if latest, err := a.latestGo(ctx); err == nil && latest != built {
 		panel.Available = latest
 	}
@@ -424,7 +428,7 @@ func (a *agent) collectCore(ctx context.Context, s *AgentStatus) {
 	if out, err := a.run(ctx, nil, "caddy", "version"); err == nil {
 		s.Components = append(s.Components, Component{Name: "Caddy", Package: "caddy", Installed: strings.Fields(out + " ")[0]})
 	}
-	s.Components = append(s.Components, Component{Name: "PK95 Proxy", Package: "proxypanel", Installed: version + " (" + a.builtGo() + ")"})
+	s.Components = append(s.Components, Component{Name: "PK95 Proxy", Package: "pk95proxy", Installed: version + " (" + a.builtGo() + ")"})
 	// Web-Firewall: Versionen stehen beim Bau im Image fest.
 	if v, ok := readWafVersions(defaultWafDir); ok {
 		s.Components = append(s.Components,
@@ -550,24 +554,24 @@ func (a *agent) applyPanel(ctx context.Context, r *AgentRun) {
 			}
 		}
 	}
-	binary, err := os.ReadFile("/usr/local/bin/proxypanel")
+	binary, err := os.ReadFile("/usr/local/bin/pk95proxy")
 	if err != nil {
 		r.Error = err.Error()
 		return
 	}
-	prev := filepath.Join(a.dir, "proxypanel.prev")
+	prev := filepath.Join(a.dir, "pk95proxy.prev")
 	if err := os.WriteFile(prev, binary, 0o755); err != nil {
 		r.Error = err.Error()
 		return
 	}
-	out, err := a.run(ctx, []string{"PROXYPANEL_UPDATE_DEPS=1", "PROXYPANEL_GO=" + latest}, "sh", filepath.Join(a.project, "deploy", "install.sh"))
+	out, err := a.run(ctx, []string{"PK95PROXY_UPDATE_DEPS=1", "PK95PROXY_GO=" + latest}, "sh", filepath.Join(a.project, "deploy", "install.sh"))
 	r.Log = tail(out, agentLogTail)
 	if err != nil {
 		r.Error = "Bau oder Tests fehlgeschlagen, die bisherige Version bleibt aktiv: " + tail(out, 300)
 		restoreSources()
 		return
 	}
-	r.Changes = []Upgrade{{Package: "proxypanel", From: before, To: latest}}
+	r.Changes = []Upgrade{{Package: "pk95proxy", From: before, To: latest}}
 	var last error
 	for i := 0; i < 20; i++ {
 		if last = a.panelAlive(); last == nil {
@@ -578,11 +582,11 @@ func (a *agent) applyPanel(ctx context.Context, r *AgentRun) {
 	}
 	r.Error = "Das neue Panel startet nicht: " + last.Error()
 	restoreSources()
-	if out, err := a.run(ctx, nil, "install", "-m", "0755", prev, "/usr/local/bin/proxypanel"); err != nil {
+	if out, err := a.run(ctx, nil, "install", "-m", "0755", prev, "/usr/local/bin/pk95proxy"); err != nil {
 		r.Error += "; Zurückrollen fehlgeschlagen: " + tail(out, 200)
 		return
 	}
-	if out, err := a.run(ctx, nil, "systemctl", "restart", "proxypanel"); err != nil {
+	if out, err := a.run(ctx, nil, "systemctl", "restart", "pk95proxy"); err != nil {
 		r.Error += "; Neustart fehlgeschlagen: " + tail(out, 200)
 		return
 	}
@@ -622,7 +626,7 @@ func (a *agent) execute(ctx context.Context, action, trigger string) {
 	case actionPanel:
 		a.applyPanel(ctx, &r)
 	case actionGeoIP:
-		out, err := a.run(ctx, nil, "/usr/local/sbin/proxypanel-update-geoip")
+		out, err := a.run(ctx, []string{"PK95PROXY_DATA=" + defaultDataDir}, "/usr/local/sbin/pk95proxy-update-geoip")
 		r.Log = tail(out, agentLogTail)
 		if err != nil {
 			r.Error = "Die Länder-Datenbank konnte nicht geladen werden: " + tail(out, 300)
@@ -691,17 +695,17 @@ func (a *agent) scheduled(ctx context.Context) {
 	if policy.Panel {
 		s = a.loadStatus()
 		for _, c := range s.Components {
-			if c.Package == "proxypanel" && c.Available != "" {
+			if c.Package == "pk95proxy" && c.Available != "" {
 				a.execute(ctx, actionPanel, triggerAuto)
 			}
 		}
 	}
 }
 
-// runAgent ist der Einstieg für "proxypanel agent <handle|scheduled>".
+// runAgent ist der Einstieg für "pk95proxy agent <handle|scheduled>".
 func runAgent(args []string) {
 	if len(args) != 1 || (args[0] != "handle" && args[0] != "scheduled" && args[0] != "firewall" && args[0] != "bans" && args[0] != "blocklists" && args[0] != "geoip") {
-		fmt.Fprintln(os.Stderr, "Aufruf: proxypanel agent handle|scheduled|firewall|bans|blocklists|geoip")
+		fmt.Fprintln(os.Stderr, "Aufruf: pk95proxy agent handle|scheduled|firewall|bans|blocklists|geoip")
 		os.Exit(2)
 	}
 	a := newAgent()
@@ -734,7 +738,7 @@ func runAgent(args []string) {
 		a.handleRequest(ctx)
 		return
 	case "geoip":
-		// Monatlicher Lauf im Container (statt proxypanel-geoip.timer).
+		// Monatlicher Lauf im Container (statt pk95proxy-geoip.timer).
 		a.execute(ctx, actionGeoIP, triggerAuto)
 		return
 	case "firewall":

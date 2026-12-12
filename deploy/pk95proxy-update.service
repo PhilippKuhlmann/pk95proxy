@@ -5,5 +5,5 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/proxypanel agent scheduled
+ExecStart=/usr/local/bin/pk95proxy agent scheduled
 Nice=10

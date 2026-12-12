@@ -53,7 +53,7 @@ func componentsStale(s *AgentStatus, now time.Time, core bool) bool {
 		return true
 	}
 	for _, c := range s.Components {
-		if c.Package == "proxypanel" {
+		if c.Package == "pk95proxy" {
 			return c.Installed != runningPanelVersion(core)
 		}
 	}
@@ -68,7 +68,7 @@ func withRunningVersion(s *AgentStatus, core bool) {
 	running := runningPanelVersion(core)
 	for i := range s.Components {
 		c := &s.Components[i]
-		if c.Package != "proxypanel" {
+		if c.Package != "pk95proxy" {
 			continue
 		}
 		c.Installed = running

@@ -8,7 +8,7 @@ PANEL=${PANEL:-certsync@192.168.10.95}
 DOMAIN=${DOMAIN:-mail.example.de}
 ZIEL=${ZIEL:-/etc/ssl/$DOMAIN}
 # Unter PK95 Core auf dem Host: EXPORT=/srv/pk95/certs
-EXPORT=${EXPORT:-/var/lib/proxypanel/acme-export}
+EXPORT=${EXPORT:-/var/lib/pk95proxy/acme-export}
 QUELLE=$EXPORT/$DOMAIN
 
 NEU=$(mktemp -d)

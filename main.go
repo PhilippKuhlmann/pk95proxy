@@ -1,10 +1,11 @@
-// proxypanel: Verwaltungsoberfläche und Zugriffsstatistik für Caddy.
+// pk95proxy: Verwaltungsoberfläche und Zugriffsstatistik für Caddy.
 package main
 
 import (
 	"context"
 	"embed"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -68,6 +69,11 @@ type App struct {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "paths" {
+		// Für den Container-Start: welche Verzeichnisse gelten (neue oder die bisherigen).
+		fmt.Printf("DATA=%s\nAGENT=%s\n", defaultDataDir, defaultAgentDir)
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "agent" {
 		runAgent(os.Args[2:])
 		return
@@ -102,7 +108,7 @@ func main() {
 	}
 	var cfg Config
 	flag.StringVar(&cfg.Listen, "listen", "0.0.0.0:8080", "Adresse der Web-Oberfläche")
-	flag.StringVar(&cfg.DataDir, "data", "/var/lib/proxypanel", "Datenverzeichnis")
+	flag.StringVar(&cfg.DataDir, "data", defaultDataDir, "Datenverzeichnis")
 	flag.StringVar(&cfg.AccessLog, "access-log", "/var/log/caddy/access.log", "Pfad des Caddy-Access-Logs")
 	flag.StringVar(&cfg.CaddyAdmin, "caddy-admin", "http://localhost:2019", "Adresse der Caddy-Admin-API")
 	flag.StringVar(&cfg.CaddyConfig, "caddy-config", "", "Pfad der von Caddy geladenen Konfiguration (Standard: <data>/caddy/caddy.json)")
@@ -151,7 +157,7 @@ func main() {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	log.Printf("proxypanel lauscht auf %s", cfg.Listen)
+	log.Printf("pk95proxy lauscht auf %s", cfg.Listen)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
@@ -163,7 +169,10 @@ func newApp(cfg Config) *App {
 	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
 		log.Fatalf("Datenverzeichnis: %v", err)
 	}
-	db, err := OpenDB(filepath.Join(cfg.DataDir, "proxypanel.db"))
+	if err := renameLegacyDB(cfg.DataDir); err != nil {
+		log.Fatalf("Datenbank: %v", err)
+	}
+	db, err := OpenDB(filepath.Join(cfg.DataDir, dbFileName))
 	if err != nil {
 		log.Fatalf("Datenbank: %v", err)
 	}

@@ -1,6 +1,6 @@
 .git
 .github
-/proxypanel
+/pk95proxy
 *.test
 *.db
 *.db-*

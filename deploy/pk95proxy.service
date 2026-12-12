@@ -5,16 +5,16 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=proxypanel
-Group=proxypanel
-SupplementaryGroups=caddy proxypanel-certs
-ExecStart=/usr/local/bin/proxypanel -listen 0.0.0.0:8080
+User=pk95proxy
+Group=pk95proxy
+SupplementaryGroups=caddy pk95proxy-certs
+ExecStart=/usr/local/bin/pk95proxy -listen 0.0.0.0:8080
 Restart=always
 RestartSec=3
 UMask=0077
 Environment=GOMEMLIMIT=300MiB
 # /tmp ist hier ein tmpfs: Sortierdateien von SQLite würden dort den RAM füllen.
-Environment=SQLITE_TMPDIR=/var/lib/proxypanel/tmp
+Environment=SQLITE_TMPDIR=/var/lib/pk95proxy/tmp
 # Zeitangaben in Benachrichtigungen.
 Environment=TZ=Europe/Berlin
 # Bei Lastspitzen hat der Proxy Vorrang vor Statistik-Abfragen.
@@ -28,7 +28,7 @@ PrivateDevices=true
 ProtectKernelTunables=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
-ReadWritePaths=/var/lib/proxypanel /var/lib/proxypanel-agent/request
+ReadWritePaths=/var/lib/pk95proxy /var/lib/pk95proxy-agent/request
 ReadOnlyPaths=/var/log/caddy
 
 [Install]

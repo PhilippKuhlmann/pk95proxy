@@ -19,7 +19,7 @@ Installation holt die neueste Go-Version selbst (`GOTOOLCHAIN`), ein Go aus dem 
 2. Das Repository nach `/root/reverseproxy` klonen. Aus diesem Ordner baut der Agent später auch die
    Panel-Updates:
    ```bash
-   git clone https://github.com/PhilippKuhlmann/proxypanel.git /root/reverseproxy
+   git clone https://github.com/PhilippKuhlmann/pk95proxy.git /root/reverseproxy
    ```
 3. Installieren. Laufen auf dem Server schon eigene Seiten, bricht das Skript ohne Änderung ab, siehe
    [Installation neben bestehenden Seiten](#installation-neben-bestehenden-seiten):
@@ -27,7 +27,7 @@ Installation holt die neueste Go-Version selbst (`GOTOOLCHAIN`), ein Go aus dem 
    cd /root/reverseproxy && sh deploy/install.sh
    ```
 4. Die Oberfläche öffnen: `http://192.0.2.10:8080` (Adresse des Servers), Benutzer `admin`.
-   Das Startpasswort steht in `/var/lib/proxypanel/initial-admin-password`. Die Datei verschwindet, sobald
+   Das Startpasswort steht in `/var/lib/pk95proxy/initial-admin-password`. Die Datei verschwindet, sobald
    das Passwort unter *Einstellungen* geändert wurde.
 
 Port 8080 nur im LAN freigeben, die Oberfläche läuft über HTTP. Von außen per SSH-Tunnel:
@@ -44,21 +44,42 @@ GOFLAGS=-p=1 GOGC=50 go test -vet=off ./...
 ```
 
 ```bash
-journalctl -u caddy -u proxypanel -f
+journalctl -u caddy -u pk95proxy -f
 ```
 
 Die Installation baut und prüft das Programm im Speicherkäfig und aktualisiert die Dienste, Daten bleiben erhalten.
 Caddy wird dabei nicht neu gestartet. `go vet` ist abgeschaltet, weil es die SQLite-Bibliothek mitprüft und dabei bei
 1 GB RAM vom OOM-Killer beendet wird.
 
-**Sicherung:** `/var/lib/proxypanel` enthält alles außer den Zertifikaten. Die liegen in
+**Sicherung:** `/var/lib/pk95proxy` enthält alles außer den Zertifikaten. Die liegen in
 `/var/lib/caddy/.local/share/caddy` und lassen sich neu ausstellen.
+
+## Umstellung auf 1.12.0
+
+Bis 1.11 hieß das Programm technisch `proxypanel`. `sh deploy/install.sh` stellt eine solche Installation beim
+nächsten Update um (`deploy/migrate-name.sh`), nach dem erfolgreichen Bau:
+
+- **Dienste:** `proxypanel*.service`, `.path` und `.timer` werden angehalten, abgeschaltet und durch `pk95proxy*`
+  ersetzt. Caddy läuft durch, die Hosts bleiben erreichbar.
+- **Benutzer und Gruppen:** `proxypanel` und `proxypanel-certs` heißen danach `pk95proxy` und `pk95proxy-certs`,
+  mit denselben IDs. Alle Dateirechte passen weiter.
+- **Verzeichnisse:** `/var/lib/proxypanel` und `/var/lib/proxypanel-agent` werden umbenannt und bleiben als
+  Verweis auf die neuen bestehen. Skripte, die Zertifikate unter `/var/lib/proxypanel/acme-export` abholen,
+  funktionieren so weiter, sollten aber auf `/var/lib/pk95proxy/acme-export` umgestellt werden.
+- **Datenbank:** Das Panel benennt `proxypanel.db` beim Start in `pk95proxy.db` um.
+- **Sperren:** Ländersperre, IP-Sperre und Blocklisten laden danach neu und ersetzen die alten nftables-Tabellen
+  im selben Schritt, ohne Lücke.
+- **Variablen:** `PROXYPANEL_TAKEOVER`, `PROXYPANEL_GO` und `PROXYPANEL_UPDATE_DEPS` gelten weiter.
+- **Journal:** Einträge vor der Umstellung stehen unter `journalctl -u proxypanel`.
+
+Liegen `/var/lib/proxypanel` und `/var/lib/pk95proxy` beide als echte Verzeichnisse vor, bricht die Umstellung ab,
+ohne etwas zu verschieben. Ein zweiter Lauf von `install.sh` setzt eine abgebrochene Umstellung fort.
 
 ## Installation neben bestehenden Seiten
 
 Das Panel überträgt beim Start seine Konfiguration an Caddy und ersetzt damit alles, was dort läuft.
 `deploy/install.sh` prüft das vorab und bricht ohne Änderung ab, wenn auf dem Server bereits eigene Seiten
-laufen. Bei einem Caddy mit eigener Konfiguration gibt `PROXYPANEL_TAKEOVER=1` die Übernahme frei. Bei
+laufen. Bei einem Caddy mit eigener Konfiguration gibt `PK95PROXY_TAKEOVER=1` die Übernahme frei. Bei
 nginx, Apache, Docker auf Port 80/443 oder abgeschalteter Caddy-Verwaltung hilft das nicht, diese Dienste
 müssen vorher umziehen. Updates eines schon umgestellten Servers prüft das Skript nicht erneut.
 
@@ -72,17 +93,17 @@ Vor der Übernahme:
 Übernahme:
 
 ```bash
-PROXYPANEL_TAKEOVER=1 sh deploy/install.sh
+PK95PROXY_TAKEOVER=1 sh deploy/install.sh
 ```
 
 Die bisherigen Seiten fallen aus, sobald das Panel startet, und kommen zurück, wenn sie als Host eingetragen
 sind. Die Zertifikate bleiben im Speicher von Caddy, ein neuer Host mit derselben Domain nutzt sie weiter.
-Das Skript sichert die alte Konfiguration vorher unter `/var/backups/proxypanel-takeover-*`.
+Das Skript sichert die alte Konfiguration vorher unter `/var/backups/pk95proxy-takeover-*`.
 
 Rückweg (das Panel zuerst stoppen, sonst überträgt es seine Konfiguration erneut):
 
 ```bash
-systemctl disable --now proxypanel.service proxypanel-update.timer
+systemctl disable --now pk95proxy.service pk95proxy-update.timer
 ```
 
 ```bash
