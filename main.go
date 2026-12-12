@@ -46,8 +46,11 @@ type App struct {
 	// Stößt nach einer Änderung sofort eine Health-Prüfung an.
 	healthKick chan struct{}
 
-	telegramAPI  string
-	osvAPI       string
+	telegramAPI string
+	osvAPI      string
+	// Caddy-Binary und ihre eingebundenen Pakete für die Schwachstellenprüfung.
+	caddyBinary  string
+	caddyDeps    string
 	notifyMu     sync.Mutex
 	notifyStatus map[string]*channelStatus
 	guard        guardState
@@ -199,6 +202,8 @@ func newApp(cfg Config) *App {
 		blocklistKick: make(chan struct{}, 1),
 		telegramAPI:   strings.TrimRight(cfg.TelegramAPI, "/"),
 		osvAPI:        "https://api.osv.dev",
+		caddyBinary:   defaultCaddyBinary,
+		caddyDeps:     defaultCaddyDeps,
 	}
 	app.checks = newHostChecker(cfg.TLSProbe)
 

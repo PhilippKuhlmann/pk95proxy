@@ -121,6 +121,36 @@
                     </details>
                 </div>
 
+                <template x-if="d.caddy_go_version">
+                <div class="{{cls "panel" "p-normal"}} m-3">
+                    <div class="{{cls "h2"}}">Caddy</div>
+                    <div class="mt-2 flex items-center gap-2 text-sm">
+                        <span class="h-2 w-2 shrink-0 rounded-full" :class="pf.dot(vulnTone('caddy'))"></span>
+                        <span x-text="vulnText('caddy')"></span>
+                    </div>
+                    <template x-if="vulns('caddy').length">
+                        <div>
+                            <ul class="mt-2 list-disc pl-5 text-xs">
+                                <template x-for="(x, i) in vulns('caddy')" :key="i">
+                                    <li><a :href="'https://osv.dev/vulnerability/' + encodeURIComponent(x.id)" target="_blank" rel="noopener noreferrer" class="text-cerulean-700 hover:underline dark:text-cerulean-300" x-text="x.id"></a> <span x-text="'in ' + x.module + ' ' + x.version"></span></li>
+                                </template>
+                            </ul>
+                            <p class="mt-2 text-xs text-gray-500">Behoben wird das mit einem Neubau: im Container mit dem nächsten Image, sonst bei Caddy unter Komponenten.</p>
+                        </div>
+                    </template>
+                    <details class="mt-3">
+                        <summary class="cursor-pointer text-sm text-cerulean-700 dark:text-cerulean-300" x-text="'Gebaut mit ' + d.caddy_go_version + ', ' + (d.caddy_modules || []).length + ' Bibliotheken'"></summary>
+                        <table class="mt-2 w-full text-left text-xs">
+                            <tbody>
+                                <template x-for="m in (d.caddy_modules || [])" :key="m.path">
+                                    <tr><td class="break-all py-0.5 pr-3" x-text="m.path"></td><td class="py-0.5 font-mono" x-text="m.version"></td></tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </details>
+                </div>
+                </template>
+
                 {{/* Ab hier nur ohne Core: Pakete installieren und Automatik. */}}
                 <template x-if="agent">
                     <div class="{{cls "panel" "p-normal"}} m-3">

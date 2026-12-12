@@ -15,10 +15,13 @@ RUN go list -deps . > deps.txt \
 
 # Caddy mit Coraza (WAF) und OWASP CRS 4: Versionen in deploy/caddy/go.mod, Prüfsummen in go.sum.
 # Die CRS-Plugins für Ausschlüsse kommen mit festem Tag und SHA-256 aus deploy/waf/plugins.tsv.
+# caddy-deps.txt: die von Caddy eingebundenen Pakete für die Schwachstellenprüfung des Panels.
 FROM golang:1.26.12-trixie AS caddy
 WORKDIR /src
 COPY deploy/caddy/ ./
 RUN go mod download \
+	&& mkdir -p /out \
+	&& go list -deps . > /out/caddy-deps.txt \
 	&& CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/caddy . \
 	&& mkdir -p /out/waf \
 	&& printf '{"caddy":"%s","coraza":"%s","crs":"%s"}\n' \
@@ -41,6 +44,7 @@ RUN apt-get update \
 		--groups caddy,pk95proxy-certs pk95proxy \
 	&& usermod --append --groups pk95proxy-certs caddy
 COPY --from=caddy /out/caddy /usr/bin/caddy
+COPY --from=caddy /out/caddy-deps.txt /usr/share/pk95proxy/caddy-deps.txt
 COPY --from=caddy /out/waf/ /usr/share/pk95-waf/
 COPY --from=build /out/pk95proxy /usr/local/bin/pk95proxy
 COPY deploy/update-geoip.sh /usr/local/sbin/pk95proxy-update-geoip
