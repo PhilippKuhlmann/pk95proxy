@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -78,22 +79,30 @@ func (a *App) caddyModules() (string, []ModuleVersion, error) {
 	return info.GoVersion, moduleVersions(info.Deps), nil
 }
 
-// vulnImports fragt die betroffenen Pakete einer Schwachstelle ab.
-func (a *App) vulnImports(ctx context.Context, id string) []string {
+// vulnDetail: betroffene Pakete und andere IDs (Aliase) einer Schwachstelle laut OSV.
+type vulnDetail struct {
+	imports []string
+	aliases []string
+}
+
+// vulnDetails fragt die Einzelheiten einer Schwachstelle ab. Fehlt die Antwort, bleibt beides leer:
+// Die Schwachstelle zählt dann im Zweifel und wird mit nichts zusammengefasst.
+func (a *App) vulnDetails(ctx context.Context, id string) vulnDetail {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.osvAPI+"/v1/vulns/"+url.PathEscape(id), nil)
 	if err != nil {
-		return nil
+		return vulnDetail{}
 	}
 	client := &http.Client{Timeout: 20 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil
+		return vulnDetail{}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil
+		return vulnDetail{}
 	}
 	var doc struct {
+		Aliases  []string `json:"aliases"`
 		Affected []struct {
 			EcosystemSpecific struct {
 				Imports []struct {
@@ -103,7 +112,7 @@ func (a *App) vulnImports(ctx context.Context, id string) []string {
 		} `json:"affected"`
 	}
 	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&doc) != nil {
-		return nil
+		return vulnDetail{}
 	}
 	paths := []string{}
 	for _, af := range doc.Affected {
@@ -111,7 +120,86 @@ func (a *App) vulnImports(ctx context.Context, id string) []string {
 			paths = append(paths, i.Path)
 		}
 	}
-	return paths
+	return vulnDetail{imports: paths, aliases: doc.Aliases}
+}
+
+// vulnGroup ist eine Schwachstelle mit allen IDs, unter denen OSV sie für ein Modul führt.
+type vulnGroup struct {
+	id      string   // bevorzugte ID: die der Go-Datenbank (GO-…), sonst die kleinste
+	aliases []string // alle übrigen IDs der Gruppe samt ihren Aliasen, sortiert
+	affects bool
+}
+
+// groupVulns fasst die Funde eines Moduls zusammen, die laut "aliases" dieselbe Schwachstelle
+// sind, etwa GO-2026-6811 und GHSA-4w3g-jfj2-cw2q. Betroffen ist die Gruppe, wenn ein Eintrag mit
+// Paketangaben ein genutztes Paket nennt; hat keiner Paketangaben, zählt sie im Zweifel.
+func groupVulns(ids []string, details map[string]vulnDetail, used map[string]bool) []vulnGroup {
+	parent := map[string]string{}
+	var find func(string) string
+	find = func(x string) string {
+		if parent[x] == x {
+			return x
+		}
+		parent[x] = find(parent[x])
+		return parent[x]
+	}
+	for _, id := range ids {
+		parent[id] = id
+	}
+	// Zwei Funde gehören zusammen, wenn einer den anderen oder beide denselben Alias nennen.
+	owner := map[string]string{}
+	for _, id := range ids {
+		for _, name := range append([]string{id}, details[id].aliases...) {
+			if o, ok := owner[name]; ok {
+				parent[find(id)] = find(o)
+			} else {
+				owner[name] = id
+			}
+		}
+	}
+	members := map[string][]string{}
+	order := []string{}
+	for _, id := range ids {
+		r := find(id)
+		if _, ok := members[r]; !ok {
+			order = append(order, r)
+		}
+		members[r] = append(members[r], id)
+	}
+	groups := []vulnGroup{}
+	for _, r := range order {
+		ms := members[r]
+		best := ms[0]
+		for _, id := range ms[1:] {
+			if goID, bestGo := strings.HasPrefix(id, "GO-"), strings.HasPrefix(best, "GO-"); goID != bestGo {
+				if goID {
+					best = id
+				}
+			} else if id < best {
+				best = id
+			}
+		}
+		names := map[string]bool{}
+		withImports, affects := false, false
+		for _, id := range ms {
+			names[id] = true
+			for _, al := range details[id].aliases {
+				names[al] = true
+			}
+			if imp := details[id].imports; len(imp) > 0 {
+				withImports = true
+				affects = affects || affectsUsedPackages(imp, used)
+			}
+		}
+		delete(names, best)
+		aliases := make([]string, 0, len(names))
+		for n := range names {
+			aliases = append(aliases, n)
+		}
+		sort.Strings(aliases)
+		groups = append(groups, vulnGroup{id: best, aliases: aliases, affects: affects || !withImports})
+	}
+	return groups
 }
 
 type ModuleVersion struct {
@@ -125,15 +213,29 @@ type Vuln struct {
 	ID      string `json:"id"`
 	// Component: pk95proxy (das Panel) oder caddy.
 	Component string `json:"component,omitempty"`
+	// Aliases: weitere IDs derselben Schwachstelle (GHSA, CVE), zusammengefasst unter ID.
+	Aliases []string `json:"aliases,omitempty"`
 }
 
 // notifyKey unterscheidet dieselbe Schwachstelle in Panel und Caddy. Beim Panel bleibt es die
 // ID, wie in Berichten vor 1.12.2.
-func (v Vuln) notifyKey() string {
+func (v Vuln) notifyKey() string { return v.keyFor(v.ID) }
+
+func (v Vuln) keyFor(id string) string {
 	if v.Component == "" || v.Component == componentPanel {
-		return v.ID
+		return id
 	}
-	return v.Component + ":" + v.ID
+	return v.Component + ":" + id
+}
+
+// notifyKeys: die Schlüssel für ID und alle Aliase. Bekannt ist eine Schwachstelle, wenn einer
+// davon schon gemeldet war, so meldet das Zusammenfassen nach Aliasen nichts neu.
+func (v Vuln) notifyKeys() []string {
+	keys := []string{v.notifyKey()}
+	for _, al := range v.Aliases {
+		keys = append(keys, v.keyFor(al))
+	}
+	return keys
 }
 
 type VulnReport struct {
@@ -219,12 +321,19 @@ func (a *App) queryOSVFor(ctx context.Context, component, goVersion string, mods
 		return nil, errors.New("unvollständige Antwort von OSV")
 	}
 	vulns := []Vuln{}
+	details := map[string]vulnDetail{}
 	for i, r := range out.Results {
+		ids := []string{}
 		for _, v := range r.Vulns {
-			if !affectsUsedPackages(a.vulnImports(ctx, v.ID), used) {
-				continue
+			if _, ok := details[v.ID]; !ok {
+				details[v.ID] = a.vulnDetails(ctx, v.ID)
 			}
-			vulns = append(vulns, Vuln{Module: all[i].Path, Version: all[i].Version, ID: v.ID, Component: component})
+			ids = append(ids, v.ID)
+		}
+		for _, g := range groupVulns(ids, details, used) {
+			if g.affects {
+				vulns = append(vulns, Vuln{Module: all[i].Path, Version: all[i].Version, ID: g.id, Component: component, Aliases: g.aliases})
+			}
 		}
 	}
 	return vulns, nil
@@ -567,8 +676,12 @@ func (a *App) notifyUpdates(ctx context.Context) {
 	fresh := []Vuln{}
 	current := []string{}
 	for _, v := range report.Vulns {
-		current = append(current, v.notifyKey())
-		if !known[v.notifyKey()] {
+		seen := false
+		for _, k := range v.notifyKeys() {
+			seen = seen || known[k]
+			current = append(current, k)
+		}
+		if !seen {
 			fresh = append(fresh, v)
 		}
 	}
