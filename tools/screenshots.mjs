@@ -1,7 +1,9 @@
 // Screenshots der Oberfläche für das README, hell und dunkel, 1440 × 900.
 //
 //   go run . demo -listen 127.0.0.1:8095 &
-//   node tools/screenshots.mjs [http://127.0.0.1:8095] [docs/screenshots]
+//   node tools/screenshots.mjs [http://localhost:8095] [docs/screenshots]
+//
+// Über localhost, nicht 127.0.0.1: Nur dort gelten die Passkeys der Demo (Anmeldeseite, /account).
 //
 // Meldet sich mit den Demo-Zugangsdaten an und steuert ein Headless-Chrome über das
 // DevTools-Protokoll. Braucht nur Node (ab 22) und Chrome, keine Pakete.
@@ -10,12 +12,12 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const base = (process.argv[2] || 'http://127.0.0.1:8095').replace(/\/$/, '');
+const base = (process.argv[2] || 'http://localhost:8095').replace(/\/$/, '');
 const out = process.argv[3] || 'docs/screenshots';
 // SHOTS_PAGES="log:/log,health:/health" nimmt andere Seiten auf, etwa zum Durchsehen.
 const pages = process.env.SHOTS_PAGES
     ? Object.fromEntries(process.env.SHOTS_PAGES.split(',').map((p) => p.split(':')))
-    : { overview: '/', hosts: '/hosts', waf: '/waf', security: '/security' };
+    : { overview: '/', hosts: '/hosts', waf: '/waf', security: '/security', login: '/login', account: '/account' };
 const chrome = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const port = 9333;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -107,11 +109,15 @@ try {
         await open(base + '/');
         await send('Runtime.evaluate', { expression: `localStorage.setItem('color-theme', '${theme}')` });
         for (const [name, path] of Object.entries(pages)) {
+            // Anmeldeseite abgemeldet, mit Passkey-Knopf.
+            const signedOut = path === '/login';
+            if (signedOut) await send('Network.deleteCookies', { name: 'pk95proxy_session', url: base });
             await open(base + path);
             const shot = await capture(base + path);
             const file = join(out, `${name}-${theme}.png`);
             writeFileSync(file, Buffer.from(shot.data, 'base64'));
             console.log(file);
+            if (signedOut) await send('Network.setCookie', { name: 'pk95proxy_session', value: session, url: base, httpOnly: true, sameSite: 'Strict' });
         }
     }
     ws.close();

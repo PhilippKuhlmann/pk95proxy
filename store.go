@@ -110,7 +110,10 @@ CREATE TABLE IF NOT EXISTS ip_bans(
 CREATE INDEX IF NOT EXISTS idx_ip_bans_expires ON ip_bans(expires_at);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users(username TEXT PRIMARY KEY, pw_hash TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, expires INTEGER NOT NULL, pw_confirmed INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS passkey_users(username TEXT PRIMARY KEY, handle BLOB NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS passkeys(id TEXT PRIMARY KEY, username TEXT NOT NULL, name TEXT NOT NULL, credential TEXT NOT NULL,
+	created_at INTEGER NOT NULL, last_used_at INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS requests(
 	id INTEGER PRIMARY KEY,
 	ts INTEGER NOT NULL,
@@ -238,6 +241,8 @@ func migrate(db *sql.DB) error {
 		{"waf_hosts", "inherit", `ALTER TABLE waf_hosts ADD COLUMN inherit INTEGER NOT NULL DEFAULT 0;
 			UPDATE waf_hosts SET inherit=1 WHERE paranoia=1 AND detection_paranoia IN (0,1) AND anomaly_threshold=5 AND body_limit_kb=1024
 				AND disabled_groups='[]' AND limits IN ('{}', '` + emptyLimitsJSON + `');`},
+		// 1.14: Zeitpunkt der letzten Passwort-Bestätigung der Sitzung (Passkeys hinzufügen/entfernen).
+		{"sessions", "pw_confirmed", `ALTER TABLE sessions ADD COLUMN pw_confirmed INTEGER NOT NULL DEFAULT 0;`},
 		{"requests", "is_page", `ALTER TABLE requests ADD COLUMN is_page INTEGER NOT NULL DEFAULT 0;
 			INSERT OR REPLACE INTO settings(key,value) SELECT 'page_tracking_since', MAX(ts)+1 FROM requests HAVING COUNT(*) > 0;`},
 	} {

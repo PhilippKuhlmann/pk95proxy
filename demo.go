@@ -27,6 +27,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/go-webauthn/webauthn/webauthn"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -117,7 +118,7 @@ func runDemo(args []string) {
 		<-ctx.Done()
 		_ = srv.Close()
 	}()
-	log.Printf("Demo: http://%s  Anmeldung: admin / %s  Daten: %s", app.cfg.Listen, demoPassword, dir)
+	log.Printf("Demo: http://%s  Anmeldung: admin / %s  Daten: %s (Passkeys nur über http://localhost)", app.cfg.Listen, demoPassword, dir)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
@@ -142,6 +143,9 @@ func newDemoApp(dir, listen string) *App {
 	}
 	app := newApp(cfg)
 	app.osvAPI = "http://127.0.0.1:1"
+	if pk, err := newDemoPasskeys(listen); err == nil {
+		app.passkeys = pk
+	}
 	return app
 }
 
@@ -184,7 +188,7 @@ func seedDemo(app *App) error {
 	}
 	s := &demoSeed{app: app, handler: app.routes(), token: token, now: time.Now(),
 		rnd: rand.New(rand.NewSource(95)), hostIDs: map[string]int64{}}
-	steps := append([]func(*demoSeed) error{seedDemoHosts, seedDemoRequests, seedDemoHealth}, demoSeeders...)
+	steps := append([]func(*demoSeed) error{seedDemoHosts, seedDemoRequests, seedDemoHealth, seedDemoPasskeys}, demoSeeders...)
 	steps = append(steps, demoLateSeeders...)
 	for _, step := range steps {
 		if err := step(s); err != nil {
@@ -194,6 +198,33 @@ func seedDemo(app *App) error {
 	// Die Sitzung des Befüllens gilt nicht als Anmeldung.
 	_, err = app.db.sql.Exec(`DELETE FROM sessions WHERE token_hash=?`, hashToken(token))
 	return err
+}
+
+// seedDemoPasskeys: zwei Passkeys für die Liste unter /account (Schlüssel ohne Funktion).
+func seedDemoPasskeys(s *demoSeed) error {
+	icloud := []byte{0xfb, 0xfc, 0x30, 0x07, 0x15, 0x4e, 0x4e, 0xcc, 0x8c, 0x0b, 0x6e, 0x02, 0x05, 0x57, 0xd7, 0xbd}
+	google := []byte{0xea, 0x9b, 0x8d, 0x66, 0x4d, 0x01, 0x1d, 0x21, 0x3c, 0xe4, 0xb6, 0xb4, 0x8c, 0xb5, 0x75, 0xd4}
+	for i, p := range []struct {
+		name     string
+		aaguid   []byte
+		created  time.Duration
+		lastUsed time.Duration
+	}{
+		{"MacBook", icloud, 41 * 24 * time.Hour, 2 * time.Hour},
+		{"Pixel", google, 9 * 24 * time.Hour, 0},
+	} {
+		id := []byte(fmt.Sprintf("demo-passkey-%d", i))
+		cred := &webauthn.Credential{ID: id, PublicKey: []byte{0}, Authenticator: webauthn.Authenticator{AAGUID: p.aaguid}}
+		if _, err := s.app.db.addPasskey("admin", p.name, cred, s.now.Add(-p.created)); err != nil {
+			return err
+		}
+		if p.lastUsed > 0 {
+			if _, err := s.app.db.sql.Exec(`UPDATE passkeys SET last_used_at=? WHERE id=?`, s.now.Add(-p.lastUsed).Unix(), passkeyID(id)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // demoHosts: Reverse Proxys einer Beispielfirma, alle Ziele in 192.0.2.0/24.

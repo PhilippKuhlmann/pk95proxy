@@ -17,6 +17,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -66,7 +67,11 @@ type uiView struct {
 
 type loginView struct {
 	Version, CSRF, Username, Error, Tagline string
+	Remember                                bool
 }
+
+// accountPage: /account mit den Passkeys, im Benutzermenü statt in der Seitenleiste.
+var accountPage = uiPage{Key: "account", Label: "Passkeys", Icon: "key", Path: "/account"}
 
 // uiTemplates hält pro Seite einen fertigen Satz aus Rahmen und Seite.
 type uiTemplates struct {
@@ -166,7 +171,7 @@ func loadUITemplates(webRoot fs.FS) (*uiTemplates, error) {
 		return nil, err
 	}
 	t := &uiTemplates{pages: map[string]*template.Template{}}
-	for _, p := range uiPages() {
+	for _, p := range append(uiPages(), accountPage) {
 		pt, err := base.Clone()
 		if err != nil {
 			return nil, err
@@ -229,10 +234,22 @@ func (a *App) session(r *http.Request) (user, token string, ok bool) {
 	return user, value, true
 }
 
+// clientIP ist die Adresse, für die die Sperre nach Fehlversuchen gilt. Kommt die Anfrage vom
+// eigenen Rechner (Caddy vor der Oberfläche, etwa für PK95_UI_URL), zählt der letzte Eintrag in
+// X-Forwarded-For, den Caddy selbst setzt; sonst sperrten 8 Fehlversuche die HTTPS-Adresse für alle.
+// Von außen wird der Kopf nie gelesen.
 func clientIP(r *http.Request) string {
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		ip = r.RemoteAddr
+	}
+	if addr, err := netip.ParseAddr(ip); err == nil && addr.IsLoopback() {
+		if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+			parts := strings.Split(xff[len(xff)-1], ",")
+			if last, err := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-1])); err == nil {
+				return last.Unmap().String()
+			}
+		}
 	}
 	return ip
 }
@@ -258,6 +275,8 @@ func (a *App) uiRoutes(mux *http.ServeMux, webRoot fs.FS) {
 	})
 	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) { a.handleLoginForm(w, r, tpl) })
 	mux.HandleFunc("POST /logout", a.handleLogoutForm)
+	mux.HandleFunc("GET /account", func(w http.ResponseWriter, r *http.Request) { a.renderPage(w, r, tpl, accountPage) })
+	a.passkeyRoutes(mux)
 
 	for _, p := range uiPages() {
 		page := p
@@ -313,6 +332,10 @@ func (a *App) renderPage(w http.ResponseWriter, r *http.Request, tpl *uiTemplate
 }
 
 func (a *App) renderLogin(w http.ResponseWriter, r *http.Request, tpl *uiTemplates, status int, username, msg string) {
+	a.renderLoginView(w, r, tpl, status, loginView{Username: username, Error: msg, Remember: r.PostFormValue("remember") == "1"})
+}
+
+func (a *App) renderLoginView(w http.ResponseWriter, r *http.Request, tpl *uiTemplates, status int, view loginView) {
 	token, err := randomToken()
 	if err != nil {
 		http.Error(w, "Zufallszahlen nicht verfügbar", http.StatusInternalServerError)
@@ -324,7 +347,7 @@ func (a *App) renderLogin(w http.ResponseWriter, r *http.Request, tpl *uiTemplat
 	})
 	pageHeaders(w)
 	w.WriteHeader(status)
-	view := loginView{Version: version, CSRF: token, Username: username, Error: msg, Tagline: uiTagline}
+	view.Version, view.CSRF, view.Tagline = version, token, uiTagline
 	if err := tpl.login.Execute(w, view); err != nil {
 		log.Printf("Anmeldeseite: %v", err)
 	}
@@ -355,7 +378,7 @@ func (a *App) handleLoginForm(w http.ResponseWriter, r *http.Request, tpl *uiTem
 		return
 	}
 	a.limiter.reset(ip)
-	if err := a.startSession(w, r, username); err != nil {
+	if err := a.startSession(w, r, username, r.PostFormValue("remember") == "1", true); err != nil {
 		log.Printf("Anmeldung: %v", err)
 		a.renderLogin(w, r, tpl, http.StatusInternalServerError, username, "Die Anmeldung ist fehlgeschlagen.")
 		return
@@ -364,19 +387,37 @@ func (a *App) handleLoginForm(w http.ResponseWriter, r *http.Request, tpl *uiTem
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-func (a *App) startSession(w http.ResponseWriter, r *http.Request, username string) error {
+// startSession meldet an. remember („Angemeldet bleiben“): 30 Tage, sonst endet das Cookie mit dem
+// Browser (die Sitzung gilt dann höchstens sessionLifetime). byPassword: Die Anmeldung mit Passwort
+// zählt als Bestätigung für das Hinzufügen und Entfernen von Passkeys, die mit Passkey nicht.
+func (a *App) startSession(w http.ResponseWriter, r *http.Request, username string, remember, byPassword bool) error {
 	token, err := randomToken()
 	if err != nil {
 		return err
 	}
-	expires := time.Now().Add(sessionLifetime)
-	if _, err := a.db.sql.Exec(`INSERT INTO sessions(token_hash,username,expires) VALUES(?,?,?)`, hashToken(token), username, expires.Unix()); err != nil {
+	now := time.Now()
+	lifetime := sessionLifetime
+	if remember {
+		lifetime = rememberLifetime
+	}
+	expires := now.Add(lifetime)
+	confirmed := int64(0)
+	if byPassword {
+		confirmed = now.Unix()
+	}
+	if _, err := a.db.sql.Exec(`INSERT INTO sessions(token_hash,username,expires,pw_confirmed) VALUES(?,?,?,?)`,
+		hashToken(token), username, expires.Unix(), confirmed); err != nil {
 		return err
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: sessionCookie, Value: token, Path: "/", Expires: expires,
+	cookie := &http.Cookie{
+		Name: sessionCookie, Value: token, Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secureRequest(r),
-	})
+	}
+	if remember {
+		cookie.MaxAge = int(rememberLifetime / time.Second)
+		cookie.Expires = expires
+	}
+	http.SetCookie(w, cookie)
 	return nil
 }
 

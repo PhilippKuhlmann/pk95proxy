@@ -41,8 +41,10 @@ type App struct {
 	caddy   *CaddyClient
 	geo     *Geo
 	limiter *loginLimiter
-	cache   *statsCache
-	checks  *hostChecker
+	// Passkeys der Oberfläche (PK95_UI_URL), nur ohne Core.
+	passkeys *passkeyService
+	cache    *statsCache
+	checks   *hostChecker
 	// Stößt nach einer Änderung sofort eine Health-Prüfung an.
 	healthKick chan struct{}
 
@@ -206,6 +208,11 @@ func newApp(cfg Config) *App {
 		caddyDeps:     defaultCaddyDeps,
 	}
 	app.checks = newHostChecker(cfg.TLSProbe)
+	pk, err := newPasskeyService(os.Getenv(passkeyUIURLEnv))
+	if err != nil {
+		log.Printf("Passkeys aus: %v", err)
+	}
+	app.passkeys = pk
 
 	if err := app.ensureAdmin(); err != nil {
 		log.Fatalf("Admin-Konto: %v", err)
