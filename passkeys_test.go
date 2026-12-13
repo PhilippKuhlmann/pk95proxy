@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -15,12 +16,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
 	"github.com/go-webauthn/webauthn/protocol/webauthncose"
+	"golang.org/x/crypto/bcrypt"
 )
 
 const testUIURL = "https://proxy.example.com"
@@ -537,4 +540,70 @@ func TestPasskeyOriginFromUIURL(t *testing.T) {
 	opts = decodeOptions(t, pkRequest(h, "GET", "/login/passkey/options", nil, withLoginPage(c, csrf), otherHost))
 	wantStatus(t, "Anmeldung mit Herkunft = Host der Anfrage", pkRequest(h, "POST", "/login/passkey",
 		map[string]any{"credential": k.login(t, opts, 3)}, withLoginPage(c, csrf), otherHost), http.StatusUnprocessableEntity)
+}
+
+// „Angemeldet bleiben“ übersteht einen Neustart: Die Sitzung liegt in der Datenbank im Datenvolume,
+// gespeichert ist nur der SHA-256-Hash des Cookies. Abgelaufene räumt die stündliche Wartung weg.
+func TestRememberedSessionSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, dbFileName)
+	start := func() (*App, http.Handler) {
+		db, err := OpenDB(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := &App{cfg: Config{DataDir: dir, AccessLog: filepath.Join(dir, "access.log")}, db: db, cache: newStatsCache(), limiter: newLoginLimiter()}
+		return a, a.routes()
+	}
+
+	a, h := start()
+	hash, err := bcrypt.GenerateFromPassword([]byte(uiTestPassword), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.db.sql.Exec(`INSERT INTO users(username,pw_hash) VALUES('admin',?)`, string(hash)); err != nil {
+		t.Fatal(err)
+	}
+	c, csrf := loginPage(t, h)
+	form := url.Values{"username": {"admin"}, "password": {uiTestPassword}, "csrf_token": {csrf}, "remember": {"1"}}
+	r := httptest.NewRequest("POST", "/login", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.AddCookie(c)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	s := cookieNamed(w, sessionCookie)
+	if s == nil || s.MaxAge != int(rememberLifetime/time.Second) {
+		t.Fatalf("Anmeldung mit remember: %d %+v", w.Code, s)
+	}
+	// Nur der Hash steht in der Datenbank, nie der Wert des Cookies.
+	var stored string
+	if err := a.db.sql.QueryRow(`SELECT token_hash FROM sessions`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(s.Value))
+	if stored != hex.EncodeToString(sum[:]) || strings.Contains(stored, s.Value) {
+		t.Errorf("gespeichert ist nicht der SHA-256-Hash: %s", stored)
+	}
+	a.db.Close()
+
+	// Neustart: neue App, dieselbe Datenbank.
+	a, h = start()
+	defer a.db.Close()
+	if w := get(h, "/", s.Value); w.Code != 200 {
+		t.Fatalf("Sitzung nach Neustart: %d", w.Code)
+	}
+
+	// Wartung: abgelaufene Sitzungen fallen weg, gültige bleiben.
+	if _, err := a.db.sql.Exec(`INSERT INTO sessions(token_hash,username,expires) VALUES('abgelaufen','admin',?)`, time.Now().Add(-time.Minute).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	a.prune(context.Background())
+	var n int
+	_ = a.db.sql.QueryRow(`SELECT COUNT(*) FROM sessions WHERE token_hash='abgelaufen'`).Scan(&n)
+	if n != 0 {
+		t.Error("abgelaufene Sitzung nicht weggeräumt")
+	}
+	if w := get(h, "/", s.Value); w.Code != 200 {
+		t.Errorf("gültige Sitzung nach der Wartung: %d", w.Code)
+	}
 }
