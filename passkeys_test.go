@@ -512,3 +512,29 @@ func TestClientIPBehindLocalCaddy(t *testing.T) {
 		}
 	}
 }
+
+// Die Origin-Prüfung nimmt die Adresse aus PK95_UI_URL, nie Host oder X-Forwarded-Host der Anfrage.
+func TestPasskeyOriginFromUIURL(t *testing.T) {
+	_, h := passkeyApp(t)
+	token := login(t, h)
+	otherHost := func(r *http.Request) {
+		r.Host = "intern.example.net:8090"
+		r.Header.Set("X-Forwarded-Host", "intern.example.net")
+	}
+	// Antwort mit der Herkunft aus PK95_UI_URL: angenommen, egal welcher Host anfragt.
+	k := newTestAuthenticator(t)
+	opts := decodeOptions(t, pkRequest(h, "GET", "/account/passkeys/options", nil, withSession(token), otherHost))
+	wantStatus(t, "Herkunft aus PK95_UI_URL", pkRequest(h, "POST", "/account/passkeys",
+		map[string]any{"name": "MacBook", "credential": k.register(t, opts)}, withSession(token), otherHost), http.StatusCreated)
+	// Antwort mit dem Host der Anfrage als Herkunft: abgewiesen, bei Registrierung und Anmeldung.
+	spoof := newTestAuthenticator(t)
+	spoof.origin = "https://intern.example.net"
+	opts = decodeOptions(t, pkRequest(h, "GET", "/account/passkeys/options", nil, withSession(token), otherHost))
+	wantStatus(t, "Herkunft = Host der Anfrage", pkRequest(h, "POST", "/account/passkeys",
+		map[string]any{"name": "X", "credential": spoof.register(t, opts)}, withSession(token), otherHost), http.StatusUnprocessableEntity)
+	k.origin = "https://intern.example.net"
+	c, csrf := loginPage(t, h)
+	opts = decodeOptions(t, pkRequest(h, "GET", "/login/passkey/options", nil, withLoginPage(c, csrf), otherHost))
+	wantStatus(t, "Anmeldung mit Herkunft = Host der Anfrage", pkRequest(h, "POST", "/login/passkey",
+		map[string]any{"credential": k.login(t, opts, 3)}, withLoginPage(c, csrf), otherHost), http.StatusUnprocessableEntity)
+}
