@@ -336,6 +336,10 @@ func (a *App) prewarmStats(ctx context.Context) {
 // pruneRollups passt die Verdichtung an gelöschte Rohdaten an: Stunden vor der ältesten
 // verbliebenen Zeile fallen weg, eine teilweise gelöschte Stunde wird wieder aus Rohdaten gerechnet.
 func (a *App) pruneRollups(ctx context.Context) {
+	// Demo: Ältere Tage gibt es nur verdichtet (Rohzeilen 2 Tage, backfillDemoStats).
+	if a.demo {
+		return
+	}
 	var minTS sql.NullInt64
 	if err := a.db.sql.QueryRowContext(ctx, `SELECT MIN(ts) FROM requests`).Scan(&minTS); err != nil {
 		return

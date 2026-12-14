@@ -42,7 +42,7 @@ async function login() {
             Cookie: 'pk95proxy_login=' + cookie(page, 'pk95proxy_login'),
             Origin: base,
         },
-        body: new URLSearchParams({ username: 'admin', password: 'demo-passwort', csrf_token: csrf }),
+        body: new URLSearchParams({ username: 'demo', password: 'pk95-demo-2026', csrf_token: csrf }),
     });
     const session = cookie(res, 'pk95proxy_session');
     if (!session) throw new Error('Anmeldung fehlgeschlagen: ' + res.status);

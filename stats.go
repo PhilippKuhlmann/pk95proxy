@@ -661,6 +661,9 @@ func (c *hostChecker) checkDomain(ctx context.Context, domain string) DomainChec
 		// Nur zum Auslesen des Zertifikats; es werden keine Daten übertragen.
 		Config: &tls.Config{ServerName: domain, InsecureSkipVerify: true},
 	}
+	if guardCheck(c.probe) != nil {
+		return dc
+	}
 	conn, err := dialer.DialContext(ctx, "tcp", c.probe)
 	if err != nil {
 		return dc

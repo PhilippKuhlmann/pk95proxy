@@ -555,6 +555,9 @@ func (a *App) sendEmail(ctx context.Context, cfg EmailConfig, msg notifyMessage)
 		return err
 	}
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	if err := guardCheck(addr); err != nil {
+		return err
+	}
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	tlsConfig := &tls.Config{ServerName: cfg.Host, MinVersion: tls.VersionTLS12}
 	var conn net.Conn

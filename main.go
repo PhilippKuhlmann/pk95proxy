@@ -43,8 +43,12 @@ type App struct {
 	limiter *loginLimiter
 	// Passkeys der Oberfläche (PK95_UI_URL), nur ohne Core.
 	passkeys *passkeyService
-	cache    *statsCache
-	checks   *hostChecker
+	// demo: Demo-Modus (PK95_DEMO): Beispieldaten, nichts nach außen, einige Aktionen gesperrt.
+	demo bool
+	// healthProbe ersetzt im Demo-Modus die echte Prüfung der Upstreams.
+	healthProbe func(ctx context.Context, h Host) HealthResult
+	cache       *statsCache
+	checks      *hostChecker
 	// Stößt nach einer Änderung sofort eine Health-Prüfung an.
 	healthKick chan struct{}
 
@@ -77,6 +81,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "paths" {
 		// Für den Container-Start: welche Verzeichnisse gelten (neue oder die bisherigen).
 		fmt.Printf("DATA=%s\nAGENT=%s\n", defaultDataDir, defaultAgentDir)
+		// DEMO=1 nur im Demo-Modus (PK95_DEMO ohne Core): Der Container legt dann nichts im Datenvolume an.
+		if demoMode() {
+			fmt.Println("DEMO=1")
+		}
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "agent" {
@@ -122,6 +130,11 @@ func main() {
 	flag.StringVar(&cfg.AgentDir, "agent-dir", defaultAgentDir, "Verzeichnis des Update-Agenten")
 	flag.StringVar(&cfg.WafDir, "waf-dir", defaultWafDir, "Regelwerk der WAF (nur im Container-Image)")
 	flag.Parse()
+	// PK95_DEMO (ohne Core): Demo mit Beispieldaten in einem temporären Verzeichnis statt des Panels.
+	if demoMode() {
+		runDemo([]string{"-listen", cfg.Listen})
+		return
+	}
 	if cfg.CaddyConfig == "" {
 		cfg.CaddyConfig = filepath.Join(cfg.DataDir, "caddy", "caddy.json")
 	}

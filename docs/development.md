@@ -40,7 +40,7 @@ Internet → Caddy (:80, :443) → Dienste im Netz
 | `ui.go` | Oberfläche ohne Core: Seiten, Anmeldung (Formular, Sitzung, CSRF) |
 | `web/ui/` | UI-Kit aus PK95 Core (fertig gebaut, nicht von Hand ändern) |
 | `web/templates/`, `web/js/` | Seitenrahmen, Anmeldung und eine Vorlage plus ein Skript pro Seite |
-| `demo.go` | `pk95proxy demo`: Panel mit Beispieldaten für Entwicklung und Screenshots |
+| `demo_mode.go`, `demo*.go` | Demo-Modus (`PK95_DEMO=1`, `pk95proxy demo`): Schalter, Sperre nach außen, gesperrte Aktionen; Beispieldaten der Muster GmbH (`demo_traffic.go`: Zugriffe und WAF-Treffer wie ProxyDemo.php in Core) |
 | `deploy/` | systemd-Dienste, `install.sh` und die Umstellung `migrate-name.sh` |
 | `tools/` | Erzeugung der Kartendaten, Screenshots für das README, Update-Test von 1.11 (`upgrade-test.sh`) |
 | `core.go`, `container.go` | Core-Modus und Container-Betrieb unter PK95 Core |
@@ -49,18 +49,22 @@ Internet → Caddy (:80, :443) → Dienste im Netz
 
 ## Oberfläche
 
-Die Oberfläche hat das Design von PK95 Core und nutzt dessen UI-Kit (`web/ui/`, Stand Core v1.38.3).
+Die Oberfläche hat das Design von PK95 Core und nutzt dessen UI-Kit (`web/ui/`, Stand Core v1.39.0).
 Aktualisieren: `git -C <PK95Core> archive <tag> ui-kit/dist | tar -x --strip-components=2 -C web/ui`.
 Die Seiten entsprechen den Proxy-Seiten in Core (`app/Modules/Proxy`, `resources/views/modules/proxy`).
 `pk95.css` ist fertig gebaut: Es wirken nur Klassen, die dort vorkommen; `TestUIClassesExistInKit` prüft das.
 
-Zum Ausprobieren ohne Caddy und ohne echte Daten:
+Zum Ausprobieren ohne Caddy und ohne echte Daten, wie `PK95_DEMO=1` ([Demo](../README.md#demo)):
 
 ```bash
 go run . demo -listen 127.0.0.1:8095
 ```
 
-Anmeldung `admin` / `demo-passwort`. Die Beispieldaten nutzen nur `example.com` und Dokumentationsadressen.
+Anmeldung `demo` / `pk95-demo-2026`. Die Beispieldaten sind die der Muster GmbH aus der Demo von PK95 Core v1.39.0
+(`app/Demo/Apps/ProxyDemo.php`): Hosts unter `muster.example`, das LAN 192.168.10.0/24 und Dokumentationsadressen.
+Zugriffe und WAF-Treffer kommen aus einem Generator (`demo_traffic.go`), beim Start 2 Tage roh und 30 Tage verdichtet,
+danach jede Minute neu. `TestDemoModeEndToEnd` prüft, dass keine Verbindung nach außen geht und nichts im Datenvolume
+landet.
 Die Screenshots im README entstehen daraus mit `node tools/screenshots.mjs` (Headless-Chrome, hell und dunkel).
 
 ## Hinweise für Tests

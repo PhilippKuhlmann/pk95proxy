@@ -242,6 +242,13 @@ func runContainer(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Demo-Modus: nur die Oberfläche mit Beispieldaten. Kein Caddy, kein Agent, keine Downloads,
+	// nichts im Datenvolume (die Daten liegen in einem temporären Verzeichnis).
+	if demoMode() {
+		runContainerDemo(ctx, listen)
+		return
+	}
+
 	// Konfiguration bis 1.12 mit lokaler CA: vor dem Start von Caddy bereinigen.
 	if err := cleanCaddyConfigFile(filepath.Join(defaultDataDir, "caddy", "caddy.json")); err != nil {
 		log.Printf("Caddy-Konfiguration: %v", err)
@@ -366,4 +373,23 @@ func parseID(s string) (uint32, error) {
 		n = n*10 + uint32(c-'0')
 	}
 	return n, nil
+}
+
+// runContainerDemo startet nur „pk95proxy demo“ als pk95proxy, ohne die übrigen Dienste.
+func runContainerDemo(ctx context.Context, listen string) {
+	log.Printf("Demo-Modus (PK95_DEMO): nur die Oberfläche auf %s, ohne Caddy, Agent und Downloads", listen)
+	demo := &service{name: "demo", user: "pk95proxy", scope: envPlain, restarts: make(chan struct{}, 1),
+		args: []string{containerBinary, "demo", "-listen", listen}}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go demo.run(ctx, &wg)
+	<-ctx.Done()
+	demo.signal(syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		demo.signal(syscall.SIGKILL)
+	}
 }

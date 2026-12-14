@@ -63,11 +63,15 @@ type uiView struct {
 	CSRF     string
 	// MustChangePassword: Das Startpasswort ist noch aktiv.
 	MustChangePassword bool
+	// Demo: Demo-Modus (PK95_DEMO), zeigt das Banner aus dem UI-Kit.
+	Demo bool
 }
 
 type loginView struct {
 	Version, CSRF, Username, Error, Tagline string
 	Remember                                bool
+	// Demo: Hinweis mit Benutzer und Passwort der Demo.
+	Demo bool
 }
 
 // accountPage: /account mit den Passkeys, im Benutzermenü statt in der Seitenleiste.
@@ -234,24 +238,68 @@ func (a *App) session(r *http.Request) (user, token string, ok bool) {
 	return user, value, true
 }
 
-// clientIP ist die Adresse, für die die Sperre nach Fehlversuchen gilt. Kommt die Anfrage vom
-// eigenen Rechner (Caddy vor der Oberfläche, etwa für PK95_UI_URL), zählt der letzte Eintrag in
-// X-Forwarded-For, den Caddy selbst setzt; sonst sperrten 8 Fehlversuche die HTTPS-Adresse für alle.
-// Von außen wird der Kopf nie gelesen.
+// trustedProxies: Absender, deren X-Forwarded-For gilt (PK95_TRUSTED_PROXIES, IPs oder CIDRs,
+// durch Komma oder Leerzeichen getrennt). Ohne Angabe nur der eigene Rechner (Caddy vor der
+// Oberfläche, etwa für PK95_UI_URL).
+var trustedProxies = parseTrustedProxies(os.Getenv("PK95_TRUSTED_PROXIES"))
+
+func parseTrustedProxies(raw string) []netip.Prefix {
+	if strings.TrimSpace(raw) == "" {
+		return []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
+	}
+	var out []netip.Prefix
+	for _, f := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' || r == '\n' }) {
+		if p, err := netip.ParsePrefix(f); err == nil {
+			out = append(out, p.Masked())
+		} else if a, err := netip.ParseAddr(f); err == nil {
+			a = a.Unmap()
+			out = append(out, netip.PrefixFrom(a, a.BitLen()))
+		} else {
+			log.Printf("PK95_TRUSTED_PROXIES: %q ist keine IP und kein CIDR, ignoriert", f)
+		}
+	}
+	return out
+}
+
+func trustedProxy(a netip.Addr) bool {
+	a = a.Unmap()
+	for _, p := range trustedProxies {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientIP ist die Besucheradresse, etwa für die Sperre nach Fehlversuchen. Kommt die Anfrage von
+// einem vertrauenswürdigen Proxy (PK95_TRUSTED_PROXIES, sonst dem eigenen Rechner), zählt der
+// hinterste Eintrag in X-Forwarded-For, der nicht selbst ein solcher Proxy ist; sonst sperrten
+// 8 Fehlversuche die Adresse des Proxys für alle. Von anderen Absendern wird der Kopf nie gelesen.
 func clientIP(r *http.Request) string {
 	ip, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		ip = r.RemoteAddr
 	}
-	if addr, err := netip.ParseAddr(ip); err == nil && addr.IsLoopback() {
-		if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
-			parts := strings.Split(xff[len(xff)-1], ",")
-			if last, err := netip.ParseAddr(strings.TrimSpace(parts[len(parts)-1])); err == nil {
-				return last.Unmap().String()
-			}
+	addr, err := netip.ParseAddr(ip)
+	if err != nil || !trustedProxy(addr) {
+		return ip
+	}
+	client := addr.Unmap()
+	var hops []string
+	for _, v := range r.Header.Values("X-Forwarded-For") {
+		hops = append(hops, strings.Split(v, ",")...)
+	}
+	for i := len(hops) - 1; i >= 0; i-- {
+		hop, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			break
+		}
+		client = hop.Unmap()
+		if !trustedProxy(client) {
+			break
 		}
 	}
-	return ip
+	return client.String()
 }
 
 // uiRoutes: Oberfläche, Anmeldung und Abmeldung. Nur ohne Core.
@@ -323,7 +371,7 @@ func (a *App) renderPage(w http.ResponseWriter, r *http.Request, tpl *uiTemplate
 	_, err := os.Stat(a.initialPasswordPath())
 	view := uiView{
 		Page: page, Pages: uiPages(), Version: version, User: user, Initials: initials(user),
-		CSRF: csrfFor(token), MustChangePassword: err == nil,
+		CSRF: csrfFor(token), MustChangePassword: err == nil && !a.demo, Demo: a.demo,
 	}
 	pageHeaders(w)
 	if err := tpl.pages[page.Key].ExecuteTemplate(w, "layout.html", view); err != nil {
@@ -347,7 +395,7 @@ func (a *App) renderLoginView(w http.ResponseWriter, r *http.Request, tpl *uiTem
 	})
 	pageHeaders(w)
 	w.WriteHeader(status)
-	view.Version, view.CSRF, view.Tagline = version, token, uiTagline
+	view.Version, view.CSRF, view.Tagline, view.Demo = version, token, uiTagline, a.demo
 	if err := tpl.login.Execute(w, view); err != nil {
 		log.Printf("Anmeldeseite: %v", err)
 	}

@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -634,5 +635,36 @@ func TestPasskeyOnlyBelowForm(t *testing.T) {
 		if strings.Contains(js.Body.String(), banned) {
 			t.Errorf("pk95.js startet noch die Conditional UI (%s)", banned)
 		}
+	}
+}
+
+// PK95_TRUSTED_PROXIES: X-Forwarded-For gilt nur von den genannten Proxys; Proxys in der Kette werden übersprungen.
+func TestTrustedProxies(t *testing.T) {
+	old := trustedProxies
+	t.Cleanup(func() { trustedProxies = old })
+	trustedProxies = parseTrustedProxies("192.0.2.10, 198.51.100.0/24 ::1 kein-cidr")
+	if len(trustedProxies) != 3 {
+		t.Fatalf("Liste: %v", trustedProxies)
+	}
+	for _, tc := range []struct{ remote, xff, want string }{
+		{"192.0.2.10:5000", "203.0.113.7", "203.0.113.7"},
+		{"192.0.2.10:5000", "203.0.113.7, 198.51.100.4", "203.0.113.7"},
+		{"198.51.100.4:5000", "2001:db8::5", "2001:db8::5"},
+		{"192.0.2.11:5000", "203.0.113.7", "192.0.2.11"},
+		{"127.0.0.1:5000", "203.0.113.7", "127.0.0.1"},
+		{"[::1]:5000", "203.0.113.8", "203.0.113.8"},
+		{"192.0.2.10:5000", "", "192.0.2.10"},
+	} {
+		r := httptest.NewRequest("GET", "/login", nil)
+		r.RemoteAddr = tc.remote
+		if tc.xff != "" {
+			r.Header.Set("X-Forwarded-For", tc.xff)
+		}
+		if got := clientIP(r); got != tc.want {
+			t.Errorf("%s / %q: %s statt %s", tc.remote, tc.xff, got, tc.want)
+		}
+	}
+	if def := parseTrustedProxies(""); len(def) != 2 || !def[0].Contains(netip.MustParseAddr("127.0.0.1")) {
+		t.Errorf("Standard: %v", def)
 	}
 }

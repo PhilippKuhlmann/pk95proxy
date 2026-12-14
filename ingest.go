@@ -438,6 +438,8 @@ type Geo struct {
 	// Zugriffe, WAF-Protokoll und Sperren fragen gleichzeitig nach.
 	mu    sync.Mutex
 	cache map[string]string
+	// fixed: feste Zuordnung ohne Datenbank, nur im Demo-Modus (Adressen des Generators).
+	fixed map[string]string
 }
 
 func OpenGeo(path string) *Geo {
@@ -461,7 +463,13 @@ func (g *Geo) Country(raw string) string {
 	if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 		return "LAN"
 	}
-	if g == nil || g.reader == nil {
+	if g == nil {
+		return ""
+	}
+	if c, ok := g.fixed[raw]; ok {
+		return c
+	}
+	if g.reader == nil {
 		return ""
 	}
 	g.mu.Lock()
