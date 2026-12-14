@@ -80,12 +80,11 @@ type App struct {
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "paths" {
 		// Für den Container-Start: welche Verzeichnisse gelten (neue oder die bisherigen).
-		// DEMO=1: Demo-Modus (PK95_DEMO ohne Core), der Container legt dann nichts im Datenvolume an.
-		demo := ""
+		fmt.Printf("DATA=%s\nAGENT=%s\n", defaultDataDir, defaultAgentDir)
+		// DEMO=1 nur im Demo-Modus (PK95_DEMO ohne Core): Der Container legt dann nichts im Datenvolume an.
 		if demoMode() {
-			demo = "1"
+			fmt.Println("DEMO=1")
 		}
-		fmt.Printf("DATA=%s\nAGENT=%s\nDEMO=%s\n", defaultDataDir, defaultAgentDir, demo)
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "agent" {

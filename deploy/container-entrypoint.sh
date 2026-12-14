@@ -10,7 +10,7 @@ eval "$(/usr/local/bin/pk95proxy paths)"
 
 # Demo-Modus (PK95_DEMO ohne Core): nichts im Datenvolume anlegen oder ändern. Die Demo legt ihre
 # Daten bei jedem Start neu in einem temporären Verzeichnis an.
-if [ "$DEMO" = 1 ]; then
+if [ "${DEMO:-}" = 1 ]; then
 	exec /usr/local/bin/pk95proxy container
 fi
 
