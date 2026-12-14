@@ -103,7 +103,7 @@ Ohne Core bringt der Container seine eigene Oberfläche mit Anmeldung mit, sonst
 ```yaml
 services:
   proxy:
-    image: ghcr.io/philippkuhlmann/pk95-proxy:1.14.0
+    image: ghcr.io/philippkuhlmann/pk95-proxy:1.14.1
     container_name: pk95-proxy
     restart: unless-stopped
     # Caddy belegt 80/443 des Hosts, Ländersperre, IP-Sperre und Blocklisten wirken im Netz des Hosts.
@@ -193,7 +193,7 @@ docker compose exec -T proxy pk95proxy export -o - > pk95-proxy-backup.tar.gz
 Zurückspielen bei gestopptem Container (`docker compose stop`), danach `docker compose start`:
 
 ```bash
-docker run --rm -i --network none --entrypoint /usr/local/bin/pk95proxy -v pk95-proxy-data:/var/lib/pk95proxy -v pk95-proxy-caddy:/var/lib/caddy ghcr.io/philippkuhlmann/pk95-proxy:1.14.0 import -force - < pk95-proxy-backup.tar.gz
+docker run --rm -i --network none --entrypoint /usr/local/bin/pk95proxy -v pk95-proxy-data:/var/lib/pk95proxy -v pk95-proxy-caddy:/var/lib/caddy ghcr.io/philippkuhlmann/pk95-proxy:1.14.1 import -force - < pk95-proxy-backup.tar.gz
 ```
 
 Was dabei mitkommt und was nicht, steht unter [Umzug in den Container](docs/core.md#umzug-einer-bestehenden-installation-in-den-container).
@@ -284,5 +284,5 @@ Alle Dateien liegen im Panel selbst, die Oberfläche lädt nichts von außen.
 | Daten | Quelle | Lizenz |
 |---|---|---|
 | Karte (`web/world.json`, erzeugt mit `tools/gen_world.py`) | [Natural Earth](https://www.naturalearthdata.com) über `world-atlas` 2.0.2 | gemeinfrei, ISC |
-| UI-Kit (`web/ui/`) aus PK95 Core v1.38.0: Alpine.js, Tailwind CSS, Heroicons, SimpleWebAuthn (Browser), Schrift Space Grotesk | PK95 Core | MIT; Space Grotesk: SIL OFL 1.1 |
+| UI-Kit (`web/ui/`) aus PK95 Core v1.38.3: Alpine.js, Tailwind CSS, Heroicons, SimpleWebAuthn (Browser), Schrift Space Grotesk | PK95 Core | MIT; Space Grotesk: SIL OFL 1.1 |
 | Länder-Erkennung (`geoip.mmdb`) | [DB-IP Country Lite](https://db-ip.com) | CC BY 4.0 |

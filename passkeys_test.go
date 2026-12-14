@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -466,13 +467,13 @@ func TestRememberMe(t *testing.T) {
 	}
 }
 
-// Anmeldeseite und Benutzermenü wie in Core v1.38.0.
+// Anmeldeseite und Benutzermenü wie in Core v1.38.3.
 func TestLoginAndAccountMarkup(t *testing.T) {
 	_, h := uiApp(t)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/login", nil))
 	body := w.Body.String()
-	for _, want := range []string{`autocomplete="username webauthn"`, `name="remember" value="1"`, "Angemeldet bleiben", "Anmelden",
+	for _, want := range []string{`autocomplete="username"`, `name="remember" value="1"`, "Angemeldet bleiben", "Anmelden",
 		`x-data="pk95PasskeyLogin"`, "Mit Passkey anmelden", ">oder<"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Anmeldeseite ohne %q", want)
@@ -605,5 +606,33 @@ func TestRememberedSessionSurvivesRestart(t *testing.T) {
 	}
 	if w := get(h, "/", s.Value); w.Code != 200 {
 		t.Errorf("gültige Sitzung nach der Wartung: %d", w.Code)
+	}
+}
+
+// Seit Core v1.38.3 steht der Passkey nur unten („Mit Passkey anmelden“), nicht mehr als Vorschlag
+// im Feld Benutzername: kein "webauthn" im autocomplete, keine Conditional UI in pk95.js.
+func TestPasskeyOnlyBelowForm(t *testing.T) {
+	_, h := passkeyApp(t)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/login", nil))
+	field := regexp.MustCompile(`<input[^>]*id="username"[^>]*>`).FindString(w.Body.String())
+	if field == "" {
+		t.Fatal("Feld Benutzername fehlt")
+	}
+	if strings.Contains(field, "webauthn") || !strings.Contains(field, `autocomplete="username"`) {
+		t.Errorf("Feld Benutzername: %s", field)
+	}
+	if !strings.Contains(w.Body.String(), "Mit Passkey anmelden") {
+		t.Error("Passkey-Knopf unter dem Formular fehlt")
+	}
+	js := httptest.NewRecorder()
+	h.ServeHTTP(js, httptest.NewRequest("GET", "/ui/pk95.js", nil))
+	if js.Code != 200 {
+		t.Fatalf("pk95.js: %d", js.Code)
+	}
+	for _, banned := range []string{"vorschlagen", "useBrowserAutofill:!0", "useBrowserAutofill:true"} {
+		if strings.Contains(js.Body.String(), banned) {
+			t.Errorf("pk95.js startet noch die Conditional UI (%s)", banned)
+		}
 	}
 }
