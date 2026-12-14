@@ -8,6 +8,12 @@ set -eu
 # (legacy.go), damit Entrypoint und Dienste dieselben Verzeichnisse nehmen.
 eval "$(/usr/local/bin/pk95proxy paths)"
 
+# Demo-Modus (PK95_DEMO ohne Core): nichts im Datenvolume anlegen oder ändern. Die Demo legt ihre
+# Daten bei jedem Start neu in einem temporären Verzeichnis an.
+if [ "$DEMO" = 1 ]; then
+	exec /usr/local/bin/pk95proxy container
+fi
+
 # certs-gid:begin
 # Gruppen-ID für die Zertifikate anderer Anwendungen (acme-export). Core bindet den Ordner auch auf
 # dem Host ein (/srv/pk95/certs), dort muss die Gruppe dieselbe Nummer haben. Ohne Angabe bleibt die

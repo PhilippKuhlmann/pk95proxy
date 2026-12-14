@@ -44,6 +44,7 @@ func probeHost(ctx context.Context, h Host) HealthResult {
 		serverName = h.Domains[0]
 	}
 	transport := &http.Transport{
+		DialContext:       guardedDial(&net.Dialer{}),
 		DisableKeepAlives: true,
 		TLSClientConfig:   &tls.Config{ServerName: serverName, InsecureSkipVerify: h.SkipVerify},
 	}
@@ -185,8 +186,16 @@ func (a *App) recordHealth(ctx context.Context, hostID int64, r HealthResult, no
 	return next, tx.Commit()
 }
 
+// probe prüft einen Upstream; im Demo-Modus antwortet die Attrappe.
+func (a *App) probe(ctx context.Context, h Host) HealthResult {
+	if a.healthProbe != nil {
+		return a.healthProbe(ctx, h)
+	}
+	return probeHost(ctx, h)
+}
+
 func (a *App) checkHost(ctx context.Context, h Host) error {
-	state, err := a.recordHealth(ctx, h.ID, probeHost(ctx, h), time.Now().UnixMilli())
+	state, err := a.recordHealth(ctx, h.ID, a.probe(ctx, h), time.Now().UnixMilli())
 	if err != nil {
 		return err
 	}
@@ -197,7 +206,7 @@ func (a *App) checkHost(ctx context.Context, h Host) error {
 			return nil
 		case <-time.After(healthRetry):
 		}
-		_, err = a.recordHealth(ctx, h.ID, probeHost(ctx, h), time.Now().UnixMilli())
+		_, err = a.recordHealth(ctx, h.ID, a.probe(ctx, h), time.Now().UnixMilli())
 	}
 	return err
 }

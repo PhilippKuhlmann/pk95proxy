@@ -451,6 +451,10 @@ func (a *App) handleDownloadAcme(w http.ResponseWriter, r *http.Request, user st
 		return
 	}
 	file := r.PathValue("file")
+	// Private Schlüssel gibt die Demo nicht heraus.
+	if file == acmeKeyFile && a.demoLocked(w) {
+		return
+	}
 	if file != acmeChainFile && file != acmeKeyFile {
 		writeError(w, http.StatusNotFound, "Nicht gefunden")
 		return
@@ -465,7 +469,7 @@ func (a *App) handleDownloadAcme(w http.ResponseWriter, r *http.Request, user st
 		return
 	}
 	if file == acmeKeyFile {
-		log.Printf("Zertifikate: %s hat den privaten Schlüssel von %s heruntergeladen (%s)", user, c.Domain, r.RemoteAddr)
+		log.Printf("Zertifikate: %s hat den privaten Schlüssel von %s heruntergeladen (%s)", user, c.Domain, clientIP(r))
 	}
 	h := w.Header()
 	h.Set("Content-Type", "application/x-pem-file")

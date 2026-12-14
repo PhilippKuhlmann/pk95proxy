@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -52,8 +51,6 @@ const (
 // passkeyService hält die WebAuthn-Einstellungen und die offenen Challenges.
 type passkeyService struct {
 	wa *webauthn.WebAuthn // nil: keine Passkeys (PK95_UI_URL fehlt oder ist ungültig)
-	// allowHTTP: nur die Demo unter http://localhost (Browser erlauben Passkeys dort ohne HTTPS).
-	allowHTTP bool
 
 	mu         sync.Mutex
 	challenges map[string]passkeyChallenge
@@ -84,20 +81,6 @@ func newPasskeyService(rawURL string) (*passkeyService, error) {
 	}
 	s.wa = wa
 	return s, nil
-}
-
-// newDemoPasskeys: Passkeys für die Demo unter http://localhost:<Port>. Im Betrieb gibt es diese
-// Ausnahme nicht, dort gilt nur PK95_UI_URL mit HTTPS.
-func newDemoPasskeys(listen string) (*passkeyService, error) {
-	_, port, err := net.SplitHostPort(listen)
-	if err != nil {
-		return nil, err
-	}
-	wa, err := newWebAuthn("localhost", "http://localhost:"+port)
-	if err != nil {
-		return nil, err
-	}
-	return &passkeyService{wa: wa, allowHTTP: true, challenges: map[string]passkeyChallenge{}, now: time.Now}, nil
 }
 
 // newWebAuthn: Relying Party „PK95 Proxy“, auffindbare Passkeys, Nutzerprüfung bevorzugt, ohne Attestation.
@@ -151,7 +134,7 @@ func (s *passkeyService) off(w http.ResponseWriter, r *http.Request) bool {
 	switch {
 	case s == nil || s.wa == nil:
 		writeError(w, http.StatusNotFound, msgPasskeysOff)
-	case !s.allowHTTP && !secureRequest(r):
+	case !secureRequest(r):
 		writeError(w, http.StatusNotFound, msgPasskeysHTTP)
 	default:
 		return false
@@ -407,6 +390,17 @@ type accountHandler func(w http.ResponseWriter, r *http.Request, user, token str
 // account: Passkey-Pfad (404 ohne Passkeys), Sitzung (401) und CSRF-Token bei Änderungen (403).
 func (a *App) account(next accountHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Demo: Die Liste ist leer, alles andere gesperrt (vor der Prüfung auf PK95_UI_URL).
+		if a.demo {
+			if _, _, ok := a.session(r); !ok {
+				writeError(w, http.StatusUnauthorized, "Bitte anmelden")
+			} else if r.Method == http.MethodGet && r.URL.Path == "/account/passkeys" {
+				writeJSON(w, http.StatusOK, []passkeyItem{})
+			} else {
+				writeError(w, http.StatusForbidden, msgDemo)
+			}
+			return
+		}
 		if a.passkeys.off(w, r) {
 			return
 		}
@@ -568,8 +562,8 @@ func (a *App) handleConfirmPassword(w http.ResponseWriter, r *http.Request, user
 
 // passkeyRoutes: nur ohne Core, wie die übrige Oberfläche.
 func (a *App) passkeyRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /login/passkey/options", a.handlePasskeyLoginOptions)
-	mux.HandleFunc("POST /login/passkey", a.handlePasskeyLogin)
+	mux.HandleFunc("GET /login/passkey/options", a.demoLock(a.handlePasskeyLoginOptions))
+	mux.HandleFunc("POST /login/passkey", a.demoLock(a.handlePasskeyLogin))
 	mux.HandleFunc("GET /account/passkeys", a.account(a.handleListPasskeys))
 	mux.HandleFunc("GET /account/passkeys/options", a.account(a.handlePasskeyRegisterOptions))
 	mux.HandleFunc("POST /account/passkeys", a.account(a.handleAddPasskey))

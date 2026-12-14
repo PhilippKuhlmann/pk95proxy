@@ -1,11 +1,9 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"time"
 )
@@ -14,56 +12,32 @@ func init() {
 	demoSeeders = append(demoSeeders, seedDemoWaf)
 }
 
-// demoWafRule: eine CRS-Regel, wie sie im Protokoll erscheint, mit Pfad und Methode des Angriffs.
-type demoWafRule struct {
-	rule   WafRule
-	method string
-	paths  []string
+// demoWafCentral: die zentralen Einstellungen der Web-Firewall wie im Demo von PK95 Core (central()).
+func demoWafCentral() WafTuning {
+	return WafTuning{Paranoia: 1, DetectionParanoia: intp(2), AnomalyThreshold: 5, BodyLimitKB: 2048,
+		DisabledGroups: []string{"java", "ruby", "windows", "internet-explorer"}}
 }
 
-// demoWafAttacks: typische Treffer aus dem Internet, Regeln und Texte von OWASP CRS 4.
-var demoWafAttacks = []demoWafRule{
-	{WafRule{ID: 930130, Msg: "Restricted File Access Attempt", Severity: "CRITICAL", Target: "REQUEST_FILENAME", Paranoia: 1}, "GET",
-		[]string{"/.env", "/.git/config", "/.env.backup", "/config/.env"}},
-	{WafRule{ID: 930120, Msg: "OS File Access Attempt", Severity: "CRITICAL", Target: "ARGS:file", Paranoia: 1}, "GET",
-		[]string{"/index.php?file=../../etc/passwd", "/download?file=/etc/shadow"}},
-	{WafRule{ID: 913100, Msg: "Found User-Agent associated with security scanner", Severity: "CRITICAL", Target: "REQUEST_HEADERS:User-Agent", Paranoia: 1}, "GET",
-		[]string{"/wp-login.php", "/xmlrpc.php", "/wp-admin/setup-config.php", "/phpmyadmin/index.php"}},
-	{WafRule{ID: 942100, Msg: "SQL Injection Attack Detected via libinjection", Severity: "CRITICAL", Target: "ARGS:id", Paranoia: 1}, "GET",
-		[]string{"/index.php?id=1' OR '1'='1", "/item?id=1 UNION SELECT username,password FROM users"}},
-	{WafRule{ID: 941100, Msg: "XSS Attack Detected via libinjection", Severity: "CRITICAL", Target: "ARGS:q", Paranoia: 1}, "GET",
-		[]string{"/search?q=<script>alert(1)</script>", "/search?q=<img src=x onerror=alert(1)>"}},
-	{WafRule{ID: 932160, Msg: "Remote Command Execution: Unix Shell Code Found", Severity: "CRITICAL", Target: "ARGS:cmd", Paranoia: 1}, "POST",
-		[]string{"/cgi-bin/luci", "/admin/exec.php"}},
-	{WafRule{ID: 920440, Msg: "URL file extension is restricted by policy", Severity: "CRITICAL", Target: "REQUEST_BASENAME", Paranoia: 1}, "GET",
-		[]string{"/backup.sql.bak", "/wp-config.php.bak", "/db.old"}},
-	{WafRule{ID: 920350, Msg: "Host header is a numeric IP address", Severity: "WARNING", Target: "REQUEST_HEADERS:Host", Paranoia: 1}, "GET",
-		[]string{"/", "/robots.txt"}},
-	{WafRule{ID: 942430, Msg: "Restricted SQL Character Anomaly Detection (args): # of special characters exceeded (12)", Severity: "WARNING", Target: "ARGS:filter", Paranoia: 2}, "GET",
-		[]string{"/api/search?filter=a;b;c;d", "/files?filter=(x|y)"}},
+// demoWafExclusion: eine Ausnahme mit fester id; created ist ihr Alter.
+type demoWafExclusion struct {
+	id     int64
+	hostID int64 // 0: zentral
+	WafExclusion
+	created time.Duration
 }
 
-// demoWafData: der gefundene Wert, nur wo das Panel ihn speichert (wafDataAllowed).
-func demoWafData(r WafRule, path string) string {
-	switch r.Target {
-	case "REQUEST_FILENAME":
-		return path
-	case "REQUEST_BASENAME":
-		return filepath.Base(path)
-	case "REQUEST_HEADERS:User-Agent":
-		return "sqlmap/1.8.11#stable (https://sqlmap.org)"
-	}
-	return ""
-}
-
-var demoWafScore = map[string]int{"CRITICAL": 5, "ERROR": 4, "WARNING": 3, "NOTICE": 2}
-
-// seedDemoWaf: Regelwerk im Demo-Verzeichnis, WAF-Modus für einige Hosts, eine Ausnahme pro Host und
-// eine zentrale, eigene Netze und Treffer der letzten 14 Tage aus 203.0.113.0/24.
+// seedDemoWaf: Regelwerk im Demo-Verzeichnis, zentrale Einstellungen samt Ausnahmen, und je Reverse
+// Proxy Modus, Übernahme der zentralen Einstellungen, Profile, Ausnahmen und eigene Umgehung, wie
+// hostWaf() in PK95 Core. Treffer liefert der Generator der Zugriffe.
 func seedDemoWaf(s *demoSeed) error {
+	dir := s.app.wafDir()
+	// Versionen wie im Demo von PK95 Core (Coraza v2.6.2, CRS 4.25.0).
+	if err := os.WriteFile(filepath.Join(dir, "versions.json"), []byte(`{"caddy":"v2.11.4","coraza":"v2.6.2","crs":"4.25.0"}`+"\n"), 0o640); err != nil {
+		return err
+	}
 	// Ohne die Dateien der Profile meldet der Status „Im Regelwerk fehlt“.
 	for _, p := range wafProfiles {
-		file := wafPluginFile(s.app.wafDir(), p.ID, "config")
+		file := wafPluginFile(dir, p.ID, "config")
 		if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
 			return err
 		}
@@ -72,145 +46,59 @@ func seedDemoWaf(s *demoSeed) error {
 		}
 	}
 
-	modes := []struct {
-		domain, mode string
-		profiles     []string
-	}{
-		{"cloud.example.com", wafModeBlock, []string{"nextcloud"}},
-		{"vault.example.com", wafModeBlock, nil},
-		{"wiki.example.com", wafModeDetect, []string{"dokuwiki"}},
-		{"status.example.com", wafModeOff, nil},
-		{"home.example.com", wafModeOff, nil},
-		{"media.example.com", wafModeOff, nil},
+	if _, err := s.call("PUT", "/api/waf/settings", map[string]any{
+		"use_internal_networks": true, "bypass_cidrs": []string{"10.8.0.0/24"}, "new_host_mode": wafModeDetect,
+		"central": demoWafCentral(),
+	}); err != nil {
+		return err
 	}
-	mode := map[int64]string{}
+
+	day := 24 * time.Hour
 	for _, h := range demoHosts {
-		mode[s.hostIDs[h.domain]] = wafModeDetect // neue Hosts starten mit „Nur erkennen“
-	}
-	for _, m := range modes {
-		id := s.hostIDs[m.domain]
-		body := map[string]any{"mode": m.mode}
-		if m.profiles != nil {
-			body["profiles"] = m.profiles
+		if h.kind != kindProxy {
+			continue
 		}
-		if _, err := s.call("PUT", "/api/hosts/"+strconv.FormatInt(id, 10)+"/waf", body); err != nil {
-			return err
+		cfg := WafConfig{Mode: h.waf, WafTuning: demoWafCentral(), Profiles: []string{}, BypassCIDRs: []string{}, Inherit: h.wafInherit}
+		switch h.id {
+		case 1:
+			cfg.Profiles = []string{"nextcloud"}
+		case 3:
+			// Gitea behält eigene Werte: Methoden für die API, größere Bodies für Pushes.
+			cfg.WafTuning = WafTuning{Paranoia: 1, DetectionParanoia: intp(1), AnomalyThreshold: 7, BodyLimitKB: 8192,
+				DisabledGroups: []string{"java", "ruby", "windows", "internet-explorer", "php"},
+				Limits:         WafLimits{AllowedMethods: []string{"GET", "HEAD", "POST", "OPTIONS", "PUT", "PATCH", "DELETE"}}}
+		case 7:
+			cfg.BypassCIDRs = []string{"192.168.10.60/32"}
 		}
-		mode[id] = m.mode
-	}
-
-	cloud := strconv.FormatInt(s.hostIDs["cloud.example.com"], 10)
-	if _, err := s.post("/api/hosts/"+cloud+"/waf/exceptions", map[string]any{
-		"rule_id": 941100, "path_prefix": "/apps/text", "target": "ARGS:content", "note": "Editor sendet HTML"}); err != nil {
-		return err
-	}
-	if _, err := s.post("/api/waf/settings/exceptions", map[string]any{
-		"rule_id": 920350, "path_prefix": "/healthz", "note": "Überwachung ruft per IP-Adresse auf"}); err != nil {
-		return err
-	}
-	if _, err := s.call("PUT", "/api/waf/settings", map[string]any{"bypass_cidrs": []string{"192.0.2.0/24"}}); err != nil {
-		return err
-	}
-
-	// Treffer: einige laute Angreifer und viele einzelne, nur auf Hosts mit WAF.
-	var targets []struct {
-		id     int64
-		domain string
-		weight int
-	}
-	for _, h := range demoHosts {
-		if id := s.hostIDs[h.domain]; mode[id] != wafModeOff {
-			targets = append(targets, struct {
-				id     int64
-				domain string
-				weight int
-			}{id, h.domain, h.weight})
-		}
-	}
-	total := 0
-	for _, t := range targets {
-		total += t.weight
-	}
-	countries := []string{"CN", "RU", "US", "NL", "BR", "VN", "IN", "DE", "SG", "KR"}
-	type attacker struct{ ip, country string }
-	loud := []attacker{{"203.0.113.66", "CN"}, {"203.0.113.17", "RU"}, {"203.0.113.201", "NL"}}
-
-	var events []WafEvent
-	r := s.rnd
-	start := s.now.Add(-14 * 24 * time.Hour)
-	for t := start; t.Before(s.now); t = t.Add(time.Hour) {
-		n := r.Intn(4)
-		if r.Intn(30) == 0 {
-			n += 10 + r.Intn(15) // ein Scanner auf einen Schlag
-		}
-		for i := 0; i < n; i++ {
-			ts := t.Add(time.Duration(r.Int63n(int64(time.Hour))))
-			if ts.After(s.now) {
-				continue
-			}
-			pick := r.Intn(total)
-			host := targets[0]
-			for _, h := range targets {
-				if pick < h.weight {
-					host = h
-					break
-				}
-				pick -= h.weight
-			}
-			a := attacker{fmt.Sprintf("203.0.113.%d", 1+r.Intn(254)), countries[r.Intn(len(countries))]}
-			if r.Intn(3) == 0 {
-				a = loud[r.Intn(len(loud))]
-			}
-			attack := demoWafAttacks[r.Intn(len(demoWafAttacks))]
-			path := attack.paths[r.Intn(len(attack.paths))]
-			rules := []WafRule{attack.rule}
-			// Scanner treffen oft zwei Regeln auf einmal.
-			if attack.rule.ID != 913100 && r.Intn(4) == 0 {
-				rules = append(rules, demoWafAttacks[2].rule)
-			}
-			score, minLevel := 0, 4
-			for k := range rules {
-				rules[k].Data = demoWafData(rules[k], path)
-				score += demoWafScore[rules[k].Severity]
-				minLevel = min(minLevel, rules[k].Paranoia)
-			}
-			blocking := 0
-			for _, rule := range rules {
-				if rule.Paranoia <= 1 {
-					blocking += demoWafScore[rule.Severity]
-				}
-			}
-			action := wafActionDetected
-			if mode[host.id] == wafModeBlock && blocking >= 5 {
-				action = wafActionBlocked
-			}
-			events = append(events, WafEvent{TS: ts.UnixMilli(), HostID: host.id, Host: host.domain, Method: attack.method, Path: path,
-				IP: a.ip, Country: a.country, Score: blocking, Action: action, Rules: rules, DetectionScore: score, MinParanoia: minLevel, BlockParanoia: 1})
-		}
-	}
-	// Das Protokoll sortiert nach id: in zeitlicher Reihenfolge einfügen wie beim Einlesen des Logs.
-	sort.Slice(events, func(i, j int) bool { return events[i].TS < events[j].TS })
-	tx, err := s.app.db.sql.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	stmt, err := tx.Prepare(`INSERT INTO waf_events(ts,host_id,host,method,path,ip,country,score,action,rules,rule_ids,detection_score,min_paranoia,block_paranoia)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-	for _, ev := range events {
-		raw, _ := json.Marshal(ev.Rules)
-		ids := ","
-		for _, rule := range ev.Rules {
-			ids += strconv.Itoa(rule.ID) + ","
-		}
-		if _, err := stmt.Exec(ev.TS, ev.HostID, ev.Host, ev.Method, ev.Path, ev.IP, ev.Country, ev.Score, ev.Action,
-			string(raw), ids, ev.DetectionScore, ev.MinParanoia, ev.BlockParanoia); err != nil {
+		body := map[string]any{"mode": cfg.Mode, "inherit": cfg.Inherit, "profiles": cfg.Profiles, "bypass_cidrs": cfg.BypassCIDRs,
+			"paranoia": cfg.Paranoia, "detection_paranoia": cfg.DetectionParanoia, "anomaly_threshold": cfg.AnomalyThreshold,
+			"body_limit_kb": cfg.BodyLimitKB, "disabled_groups": cfg.DisabledGroups, "limits": cfg.Limits}
+		if _, err := s.call("PUT", "/api/hosts/"+strconv.FormatInt(s.hostIDs[h.domain], 10)+"/waf", body); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+
+	// Ausnahmen über die API (prüft sie), danach ids und Alter wie in PK95 Core. Die Reihenfolge hält
+	// die vergebenen ids frei von Überschneidungen.
+	created := func(hostID int64) time.Duration { return time.Duration(demoHosts[hostID-1].createdDays-2) * day }
+	for _, e := range []demoWafExclusion{
+		{1, 0, WafExclusion{RuleID: 920350, Comment: "Monitoring ruft per IP-Adresse auf"}, 26 * day},
+		{2, 0, WafExclusion{RuleID: 942100, PathPrefix: "/api/documents/", Comment: "Volltextsuche in Paperless", Target: "ARGS:query"}, 23 * day},
+		{31, 1, WafExclusion{RuleID: 920420, PathPrefix: "/apps/richdocuments/", Comment: "Collabora sendet eigenen Content-Type"}, created(1)},
+		{11, 3, WafExclusion{RuleID: 941160, PathPrefix: "/muster/", Comment: "Markdown-Editor sendet HTML", Target: "ARGS_POST:content"}, created(3)},
+		{21, 4, WafExclusion{RuleID: 941100, PathPrefix: "/ajax/page/", Comment: "BookStack-Editor speichert HTML", Target: "ARGS:html"}, created(4)},
+	} {
+		path := "/api/waf/settings/exceptions"
+		if e.hostID != 0 {
+			path = fmt.Sprintf("/api/hosts/%d/waf/exceptions", s.hostIDs[demoHosts[e.hostID-1].domain])
+		}
+		id, err := s.post(path, e.WafExclusion)
+		if err != nil {
+			return err
+		}
+		if err := s.exec(`UPDATE waf_exclusions SET id=?, created_at=? WHERE id=?`, e.id, s.ms(e.created), id); err != nil {
+			return err
+		}
+	}
+	return nil
 }

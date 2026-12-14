@@ -1,8 +1,9 @@
 package main
 
 // Beispieldaten der Seite Zertifikate: Zertifikate der Hosts (ein kleiner TLS-Dienst im Prozess, den die
-// Zertifikatsprüfung statt Caddy fragt), Let's-Encrypt-Einträge für andere Anwendungen samt Export-Ordner
-// und ein hochgeladenes eigenes Zertifikat. Alles mit einer erfundenen Demo-CA, nur *.example.com.
+// Zertifikatsprüfung statt Caddy fragt), Let's-Encrypt-Zertifikate für die Proxmox-Knoten samt
+// Export-Ordner und ein hochgeladenes Zertifikat der internen Firmen-CA. Alle Zertifikate stellen
+// erfundene CAs im Prozess aus, nur für *.muster.example, wie im Demo von PK95 Core.
 
 import (
 	"crypto/ecdsa"
@@ -26,20 +27,22 @@ func init() {
 	demoSeeders = append(demoSeeders, seedDemoCertificates)
 }
 
-const demoIssuer = "Demo-CA"
+// demoIssuer: Aussteller der Zertifikate von Hosts und Proxmox-Knoten, wie die Seite ihn zeigt.
+const demoIssuer = "Let's Encrypt"
 
 type demoCA struct {
 	cert *x509.Certificate
 	key  *ecdsa.PrivateKey
 }
 
-func newDemoCA(org string, now time.Time) (*demoCA, error) {
+// newDemoCA: eine CA, die nur im Prozess existiert; org ist der Aussteller, den die Seite zeigt.
+func newDemoCA(org, cn string, now time.Time) (*demoCA, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
 	tpl := &x509.Certificate{
-		SerialNumber: big.NewInt(now.UnixNano()), Subject: pkix.Name{Organization: []string{org}, CommonName: org + " Root"},
+		SerialNumber: big.NewInt(now.UnixNano()), Subject: pkix.Name{Organization: []string{org}, CommonName: cn},
 		NotBefore: now.Add(-365 * 24 * time.Hour), NotAfter: now.Add(5 * 365 * 24 * time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 	}
@@ -51,8 +54,8 @@ func newDemoCA(org string, now time.Time) (*demoCA, error) {
 	return &demoCA{cert: cert, key: key}, err
 }
 
-// issue stellt ein Zertifikat für names aus, gültig 90 Tage bis notAfter.
-func (ca *demoCA) issue(names []string, notAfter time.Time) (chainPEM, keyPEM []byte, leaf *x509.Certificate, err error) {
+// issue stellt ein Zertifikat für names aus, gültig von notBefore bis notAfter.
+func (ca *demoCA) issue(names []string, notBefore, notAfter time.Time) (chainPEM, keyPEM []byte, leaf *x509.Certificate, err error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, nil, nil, err
@@ -63,7 +66,7 @@ func (ca *demoCA) issue(names []string, notAfter time.Time) (chainPEM, keyPEM []
 	}
 	tpl := &x509.Certificate{
 		SerialNumber: serial, Subject: pkix.Name{CommonName: names[0]}, DNSNames: names,
-		NotBefore: notAfter.Add(-90 * 24 * time.Hour), NotAfter: notAfter,
+		NotBefore: notBefore, NotAfter: notAfter,
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tpl, ca.cert, &key.PublicKey, ca.key)
@@ -107,53 +110,52 @@ func demoTLSProbe(certs map[string]*tls.Certificate) (string, error) {
 	return ln.Addr().String(), nil
 }
 
+// demoAcmeCerts: Let's-Encrypt-Zertifikate für andere Anwendungen (ids 1–2): angelegt vor age Tagen,
+// noch left Tage gültig.
+var demoAcmeCerts = []struct {
+	domain, note string
+	age, left    int
+}{
+	{"pve1.muster.example", "Proxmox-Knoten pve1 (Weboberfläche)", 52, 74},
+	{"pve2.muster.example", "Proxmox-Knoten pve2 (Weboberfläche)", 52, 74},
+}
+
 func seedDemoCertificates(s *demoSeed) error {
-	ca, err := newDemoCA(demoIssuer, s.now)
-	if err != nil {
-		return err
-	}
 	day := 24 * time.Hour
+	le, err := newDemoCA(demoIssuer, "R12", s.now)
+	if err != nil {
+		return err
+	}
+
+	// Eigenes Zertifikat: Wildcard der internen Firmen-CA, vor 125 Tagen hochgeladen, noch 240 Tage gültig.
+	internal, err := newDemoCA("Muster GmbH Root CA", "Muster GmbH Root CA", s.now.Add(-200*day))
+	if err != nil {
+		return err
+	}
+	chain, key, _, err := internal.issue([]string{"*.intern.muster.example"}, s.now.Add(-125*day), s.now.Add(240*day))
+	if err != nil {
+		return err
+	}
+	if _, err := s.call("POST", "/api/certificates", map[string]any{"name": "Firmen-CA intern", "certificate": string(chain), "key": string(key)}); err != nil {
+		return err
+	}
+	if err := s.exec(`UPDATE custom_certs SET created_at=?`, s.ms(125*day)); err != nil {
+		return err
+	}
+
+	// Zertifikate der Hosts: was die Prüfung per Handshake sieht; Ablauf je Host wie certExpiry() in PK95 Core.
 	serve := map[string]*tls.Certificate{}
-
-	// Eigenes Zertifikat: selbstsigniertes Wildcard einer internen CA, läuft in 25 Tagen ab.
-	internal, err := newDemoCA("Beispiel GmbH", s.now)
-	if err != nil {
-		return err
-	}
-	chain, key, _, err := internal.issue([]string{"*.example.com", "example.com"}, s.now.Add(25*day))
-	if err != nil {
-		return err
-	}
-	if _, err := s.call("POST", "/api/certificates", map[string]any{"name": "Wildcard intern", "certificate": string(chain), "key": string(key)}); err != nil {
-		return err
-	}
-	wildcard, err := tls.X509KeyPair(chain, key)
-	if err != nil {
-		return err
-	}
-
-	// Zertifikate der Hosts: was die Prüfung per Handshake sieht. home und media liefern das eigene.
-	hosts, err := s.app.db.ListHosts(s.app.db.sql)
-	if err != nil {
-		return err
-	}
-	left := []int{71, 64, 58, 52, 45, 39, 33, 77, 61, 68}
-	for i, h := range hosts {
-		for _, d := range h.Domains {
-			if d == "home.example.com" || d == "media.example.com" {
-				serve[d] = &wildcard
-				continue
-			}
-			chain, key, _, err := ca.issue([]string{d}, s.now.Add(time.Duration(left[i%len(left)])*day+3*time.Hour))
-			if err != nil {
-				return err
-			}
-			pair, err := tls.X509KeyPair(chain, key)
-			if err != nil {
-				return err
-			}
-			serve[d] = &pair
+	for _, h := range demoHosts {
+		notAfter := s.now.Add(time.Duration(h.certDays)*day + time.Duration(h.id+2)*time.Hour)
+		chain, key, _, err := le.issue([]string{h.domain}, notAfter.Add(-90*day), notAfter)
+		if err != nil {
+			return err
 		}
+		pair, err := tls.X509KeyPair(chain, key)
+		if err != nil {
+			return err
+		}
+		serve[h.domain] = &pair
 	}
 	addr, err := demoTLSProbe(serve)
 	if err != nil {
@@ -161,27 +163,15 @@ func seedDemoCertificates(s *demoSeed) error {
 	}
 	s.app.checks.probe = addr
 
-	// Let's Encrypt für andere Anwendungen: drei ausgestellt (eines läuft bald ab), eines wird gerade geholt.
-	acme := []struct {
-		domain, note string
-		days         int
-		age          time.Duration
-	}{
-		{"mail.example.com", "Mailserver", 47, 43 * day},
-		{"nas.example.com", "NAS im Keller", 9, 81 * day},
-		{"vpn.example.com", "", 78, 12 * day},
-		{"printer.example.com", "Drucker im Büro", 0, 2 * time.Minute},
-	}
+	// Let's Encrypt für die Proxmox-Knoten, mit Dateien im Export-Ordner.
 	exportDir := s.app.acmeExportDir()
 	status := map[string]AcmeStatus{}
-	for _, c := range acme {
-		if err := s.exec(`INSERT INTO acme_certs(domain,note,created_at) VALUES(?,?,?)`, c.domain, c.note, s.ms(c.age)); err != nil {
+	for _, c := range demoAcmeCerts {
+		if err := s.exec(`INSERT INTO acme_certs(domain,note,created_at) VALUES(?,?,?)`, c.domain, c.note, s.ms(time.Duration(c.age)*day)); err != nil {
 			return err
 		}
-		if c.days == 0 {
-			continue
-		}
-		chain, key, leaf, err := ca.issue([]string{c.domain}, s.now.Add(time.Duration(c.days)*day+5*time.Hour))
+		notBefore := s.now.Add(-time.Duration(90-c.left) * day)
+		chain, key, leaf, err := le.issue([]string{c.domain}, notBefore, s.now.Add(time.Duration(c.left)*day))
 		if err != nil {
 			return err
 		}
@@ -197,7 +187,7 @@ func seedDemoCertificates(s *demoSeed) error {
 		}
 		sum := sha256.Sum256(leaf.Raw)
 		status[c.domain] = AcmeStatus{NotBefore: leaf.NotBefore.Unix(), NotAfter: leaf.NotAfter.Unix(), Issuer: demoIssuer,
-			Fingerprint: hex.EncodeToString(sum[:]), UpdatedAt: s.ms(time.Duration(90-c.days) * day)}
+			Fingerprint: hex.EncodeToString(sum[:]), UpdatedAt: notBefore.UnixMilli()}
 	}
 	raw, err := json.Marshal(status)
 	if err != nil {

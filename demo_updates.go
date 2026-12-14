@@ -7,40 +7,42 @@ import (
 	"time"
 )
 
-// Demo der Wartung: ein Prüfergebnis des Update-Dienstes mit ausstehenden Paketen und ein paar
-// Läufen im Verlauf. Ohne Datei zeigte die Seite nur „Noch kein Stand vorhanden“. Einen Dienst,
-// der Aufträge abarbeitet, gibt es im Demo nicht: Angestoßene Aufträge bleiben in der Warteschlange.
+// Demo der Wartung wie im Demo von PK95 Core (updates()): Prüfergebnis des Update-Dienstes mit Caddy,
+// Coraza und CRS ohne ausstehende Updates, vier Läufe im Verlauf, automatische Updates aus und ein
+// Schwachstellenbericht ohne Funde. Einen Dienst, der Aufträge abarbeitet, gibt es im Demo nicht:
+// Angestoßene Aufträge bleiben in der Warteschlange.
 func init() { demoSeeders = append(demoSeeders, seedDemoUpdates) }
 
+// demoGeoIPLoaded: Die Länder-Datenbank kommt am Monatsersten um 4:12 Uhr; vorher gilt die des Vormonats.
+func demoGeoIPLoaded(now time.Time) time.Time {
+	y, m, _ := now.Date()
+	t := time.Date(y, m, 1, 4, 12, 0, 0, now.Location())
+	if !t.Before(now) {
+		t = t.AddDate(0, -1, 0)
+	}
+	return t
+}
+
 func seedDemoUpdates(s *demoSeed) error {
-	at := func(d time.Duration) int64 { return s.ms(d) }
+	geoip := demoGeoIPLoaded(s.now)
+	run := func(ago time.Duration, action, trigger, log string) AgentRun {
+		started := s.ms(ago)
+		return AgentRun{ID: started, Started: started, Finished: started + 41_000, Action: action, Trigger: trigger, OK: true, Changes: []Upgrade{}, Log: log}
+	}
 	status := AgentStatus{
-		CheckedAt: at(2 * time.Hour), Debian: "13.1", Kernel: "6.8.12-15-pve",
+		CheckedAt: s.ms(3*time.Hour + 12*time.Minute), Debian: "13.2", Kernel: "6.17.2-1-pve",
 		Components: []Component{
-			{Name: "Caddy", Package: "caddy", Installed: "2.10.0", Available: "2.10.2", Action: actionCaddy},
-			{Name: "OpenSSL", Package: "libssl3t64", Installed: "3.5.1-1", Available: "3.5.4-1~deb13u1", Security: true},
-			{Name: "OpenSSH-Server", Package: "openssh-server", Installed: "1:10.0p1-7"},
-			{Name: "systemd", Package: "systemd", Installed: "257.8-1~deb13u2"},
-			{Name: "glibc", Package: "libc6", Installed: "2.41-12"},
-			{Name: "curl", Package: "curl", Installed: "8.14.1-2", Available: "8.14.1-2+deb13u1"},
-			{Name: "Go (PK95 Proxy)", Package: "pk95proxy", Action: actionPanel},
+			{Name: "Caddy", Package: "caddy", Installed: "v2.11.4"},
+			{Name: "PK95 Proxy", Package: "pk95proxy"}, // Version setzt withRunningVersion
+			{Name: "Coraza (WAF)", Package: "coraza", Installed: "v2.6.2"},
+			{Name: "OWASP CRS", Package: "crs", Installed: "4.25.0"},
 		},
-		Upgrades: []Upgrade{
-			{Package: "libssl3t64", From: "3.5.1-1", To: "3.5.4-1~deb13u1", Security: true},
-			{Package: "openssl", From: "3.5.1-1", To: "3.5.4-1~deb13u1", Security: true},
-			{Package: "curl", From: "8.14.1-2", To: "8.14.1-2+deb13u1"},
-			{Package: "libcurl4t64", From: "8.14.1-2", To: "8.14.1-2+deb13u1"},
-			{Package: "tzdata", From: "2025b-4", To: "2025b-4+deb13u1"},
-		},
+		Upgrades: []Upgrade{},
 		Runs: []AgentRun{
-			{ID: 4, Started: at(26 * time.Hour), Finished: at(26*time.Hour - 40*time.Second), Action: actionSecurity, Trigger: triggerAuto, OK: true,
-				Changes: []Upgrade{{Package: "libexpat1", From: "2.7.1-2", To: "2.7.1-2+deb13u1", Security: true}},
-				Log:     "Paketlisten werden gelesen…\nlibexpat1 (2.7.1-2+deb13u1) wird eingerichtet …"},
-			{ID: 3, Started: at(50 * time.Hour), Finished: at(50*time.Hour - 15*time.Second), Action: actionCheck, Trigger: triggerManual, OK: true, Changes: []Upgrade{}},
-			{ID: 2, Started: at(74 * time.Hour), Finished: at(74*time.Hour - 90*time.Second), Action: actionCaddy, Trigger: triggerAuto, OK: false, RolledBack: true,
-				Error: "Die neue Version startete nicht, die alte wurde wiederhergestellt", Changes: []Upgrade{},
-				Log: "caddy 2.10.2 wird geladen …\nStart fehlgeschlagen, Rückfall auf 2.10.0"},
-			{ID: 1, Started: at(98 * time.Hour), Finished: at(98*time.Hour - time.Minute), Action: actionGeoIP, Trigger: triggerAuto, OK: true, Changes: []Upgrade{}},
+			run(3*time.Hour+12*time.Minute, actionCheck, triggerAuto, "Komponenten geprüft\nCaddy v2.11.4, Coraza v2.6.2, CRS 4.25.0"),
+			run(2*24*time.Hour+90*time.Minute, actionFirewall, triggerAuto, "Ländersperre neu geladen: 4 Länder, 9.843 Netzbereiche"),
+			run(s.now.Sub(geoip), actionGeoIP, triggerAuto, "Länder-Datenbank geladen (DB-IP Lite, "+geoip.Format("01/2006")+")"),
+			run(9*24*time.Hour+50*time.Minute, actionCheck, triggerManual, "Komponenten geprüft"),
 		},
 	}
 	// Den Stand der Ländersperre (demo_security.go) übernehmen statt ihn zu überschreiben.
@@ -50,9 +52,20 @@ func seedDemoUpdates(s *demoSeed) error {
 		_ = json.Unmarshal(raw, &current)
 	}
 	status.Firewall = current.Firewall
-	raw, err := json.Marshal(status)
+	if err := writeSecurityDemoJSON(path, status); err != nil {
+		return err
+	}
+	// Direkt in die Datei: Unter PK95 Core lehnt die API das Ändern ab.
+	policy, err := json.Marshal(AutoPolicy{OS: "off"})
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, raw, 0o640)
+	if err := writeFileAtomic(s.app.policyPath(), policy, 0o600); err != nil {
+		return err
+	}
+	report, err := json.Marshal(VulnReport{CheckedAt: s.ms(5*time.Hour + 21*time.Minute), CaddyChecked: true, Vulns: []Vuln{}})
+	if err != nil {
+		return err
+	}
+	return setSetting(s.app.db.sql, "vuln_report", string(report))
 }

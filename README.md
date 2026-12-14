@@ -103,7 +103,7 @@ Ohne Core bringt der Container seine eigene Oberfläche mit Anmeldung mit, sonst
 ```yaml
 services:
   proxy:
-    image: ghcr.io/philippkuhlmann/pk95-proxy:1.14.1
+    image: ghcr.io/philippkuhlmann/pk95-proxy:1.15.0
     container_name: pk95-proxy
     restart: unless-stopped
     # Caddy belegt 80/443 des Hosts, Ländersperre, IP-Sperre und Blocklisten wirken im Netz des Hosts.
@@ -150,7 +150,7 @@ CSRF-Token, und nach 8 Fehlversuchen ist die Anmeldung für die Adresse 15 Minut
 gilt die Sitzung 30 Tage, sonst endet sie mit dem Browser (spätestens nach 7 Tagen).
 
 **Passkeys:** Wie in Core meldest du dich auch mit Fingerabdruck, Gesicht oder Geräte-PIN an („Mit Passkey anmelden“
-unter dem Formular, der Browser schlägt den Passkey auch im Feld Benutzername vor). Angelegt und entfernt werden sie im
+unter dem Formular). Angelegt und entfernt werden sie im
 Benutzermenü unter *Passkeys*, dafür fragt die Oberfläche das Passwort ab, wenn die letzte Eingabe länger als 15 Minuten
 her ist. Das Passwort bleibt als Ersatz gültig. Passkeys brauchen eine Adresse mit HTTPS:
 
@@ -193,7 +193,7 @@ docker compose exec -T proxy pk95proxy export -o - > pk95-proxy-backup.tar.gz
 Zurückspielen bei gestopptem Container (`docker compose stop`), danach `docker compose start`:
 
 ```bash
-docker run --rm -i --network none --entrypoint /usr/local/bin/pk95proxy -v pk95-proxy-data:/var/lib/pk95proxy -v pk95-proxy-caddy:/var/lib/caddy ghcr.io/philippkuhlmann/pk95-proxy:1.14.1 import -force - < pk95-proxy-backup.tar.gz
+docker run --rm -i --network none --entrypoint /usr/local/bin/pk95proxy -v pk95-proxy-data:/var/lib/pk95proxy -v pk95-proxy-caddy:/var/lib/caddy ghcr.io/philippkuhlmann/pk95-proxy:1.15.0 import -force - < pk95-proxy-backup.tar.gz
 ```
 
 Was dabei mitkommt und was nicht, steht unter [Umzug in den Container](docs/core.md#umzug-einer-bestehenden-installation-in-den-container).
@@ -211,6 +211,35 @@ WAF und mit Updates über die Oberfläche: [docs/installation.md](docs/installat
 Seiten, bricht `deploy/install.sh` ab: Vorgehen und Rückweg unter
 [Installation neben bestehenden Seiten](docs/installation.md#installation-neben-bestehenden-seiten).
 
+## Demo
+
+Zum Anschauen ohne Installation: die Oberfläche mit den Beispieldaten der Muster GmbH, wie in der Demo von PK95 Core,
+ohne Caddy und ohne Verbindung nach außen.
+
+```bash
+docker run --rm -p 8090:8090 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-proxy:1.15.0
+```
+
+Dann `http://localhost:8090` öffnen, Anmeldung `demo` / `pk95-demo-2026` (steht auch auf der Anmeldeseite).
+
+- **Nur Beispieldaten:** Sie entstehen bei jedem Start neu in einem temporären Verzeichnis, nie im Datenvolume.
+  Ändern ist erlaubt, ein Neustart setzt alles zurück.
+- **Läuft weiter:** Jede Minute kommen neue Zugriffe dazu. Statistik, IP-Sperre und Web-Firewall werten sie aus wie
+  im Betrieb.
+- **Nichts verlässt die App:**
+  - kein Caddy, kein Let's Encrypt, keine Ländersperre;
+  - keine Downloads (GeoIP, Blocklisten, Regelwerk, Schwachstellen), keine Benachrichtigungen.
+  - Hosts, Zertifikate, Prüfungen und Updates werden nur vorgetäuscht.
+- **Gesperrt:**
+  - Passwort ändern;
+  - Passkeys (die Liste ist leer);
+  - private Schlüssel herunterladen;
+  - Telegram und Testnachrichten;
+  - Blocklisten von einer Adresse laden.
+
+  Die Sperre nach Fehlversuchen bleibt an.
+- **Unter Core** hat `PK95_DEMO` keine Wirkung.
+
 ## Konfiguration
 
 | Variable | Standard | Bedeutung |
@@ -218,6 +247,8 @@ Seiten, bricht `deploy/install.sh` ab: Vorgehen und Rückweg unter
 | `PK95PROXY_LISTEN` | `0.0.0.0:8090` | Adresse der Oberfläche bzw. der API für Core |
 | `TZ` | UTC | Zeitzone für Tagesgrenzen der Statistik (Core setzt sie selbst) |
 | `PK95_UI_URL` | leer | HTTPS-Adresse der Oberfläche, z. B. `https://proxy.example.com`. Nur damit gibt es Passkeys (Relying Party ist ihr Hostname). Ohne Container: `systemctl edit pk95proxy`, dort `Environment=PK95_UI_URL=…` |
+| `PK95_TRUSTED_PROXIES` | `127.0.0.0/8, ::1` | Proxys vor der Oberfläche, deren `X-Forwarded-For` als Besucheradresse gilt (Sperre nach Fehlversuchen, Protokoll). IPs oder CIDRs mit Komma, z. B. `192.0.2.10`. Nötig, wenn der Proxy vor der Oberfläche auf einem anderen Rechner läuft; sonst sperren Fehlversuche ihn für alle. Gilt nicht für die Hosts: Deren vertrauenswürdige Proxys stehen unter *Einstellungen* |
+| `PK95_DEMO` | leer | `1`: [Demo](#demo) mit Beispieldaten statt des Betriebs, ohne Core |
 | `PK95PROXY_CERTS_GID` | aus dem Image | Gruppen-ID von `pk95proxy-certs` für `acme-export/`, damit sie zu einem Bind-Mount auf dem Host passt (Core: 2001) |
 | `PK95_CORE_MODE`, `PK95_CORE_URL`, `PK95_CORE_TOKEN` | leer | Setzt nur Core: API nur mit Core-Token, keine eigene Anmeldung |
 
@@ -264,8 +295,8 @@ docker build --build-arg VERSION=dev -t pk95-proxy:dev .
 Die CI führt bei jedem Pull Request und Push auf `main` die Tests, den WAF-Test gegen den echten Caddy und die
 Statistik-Messung aus. Ein Image mit `latest` entsteht nur aus einem Release-Tag `vX.Y.Z`.
 
-Die Oberfläche mit Beispieldaten, ohne Caddy und ohne Netz (Anmeldung `admin` / `demo-passwort`), und daraus die
-Screenshots oben:
+Die [Demo](#demo) ohne Docker (wie `PK95_DEMO=1`, Anmeldung `demo` / `pk95-demo-2026`), und daraus die Screenshots
+oben:
 
 ```bash
 go run . demo -listen 127.0.0.1:8095
@@ -284,5 +315,5 @@ Alle Dateien liegen im Panel selbst, die Oberfläche lädt nichts von außen.
 | Daten | Quelle | Lizenz |
 |---|---|---|
 | Karte (`web/world.json`, erzeugt mit `tools/gen_world.py`) | [Natural Earth](https://www.naturalearthdata.com) über `world-atlas` 2.0.2 | gemeinfrei, ISC |
-| UI-Kit (`web/ui/`) aus PK95 Core v1.38.3: Alpine.js, Tailwind CSS, Heroicons, SimpleWebAuthn (Browser), Schrift Space Grotesk | PK95 Core | MIT; Space Grotesk: SIL OFL 1.1 |
+| UI-Kit (`web/ui/`) aus PK95 Core v1.39.0: Alpine.js, Tailwind CSS, Heroicons, SimpleWebAuthn (Browser), Schrift Space Grotesk | PK95 Core | MIT; Space Grotesk: SIL OFL 1.1 |
 | Länder-Erkennung (`geoip.mmdb`) | [DB-IP Country Lite](https://db-ip.com) | CC BY 4.0 |
