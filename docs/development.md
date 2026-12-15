@@ -49,7 +49,7 @@ Internet → Caddy (:80, :443) → Dienste im Netz
 
 ## Oberfläche
 
-Die Oberfläche hat das Design von PK95 Core und nutzt dessen UI-Kit (`web/ui/`, Stand Core v1.39.0).
+Die Oberfläche hat das Design von PK95 Core und nutzt dessen UI-Kit (`web/ui/`, Stand Core v1.40.1).
 Aktualisieren: `git -C <PK95Core> archive <tag> ui-kit/dist | tar -x --strip-components=2 -C web/ui`.
 Die Seiten entsprechen den Proxy-Seiten in Core (`app/Modules/Proxy`, `resources/views/modules/proxy`).
 `pk95.css` ist fertig gebaut: Es wirken nur Klassen, die dort vorkommen; `TestUIClassesExistInKit` prüft das.
@@ -63,8 +63,13 @@ go run . demo -listen 127.0.0.1:8095
 Anmeldung `demo` / `pk95-demo-2026`. Die Beispieldaten sind die der Muster GmbH aus der Demo von PK95 Core v1.39.0
 (`app/Demo/Apps/ProxyDemo.php`): Hosts unter `muster.example`, das LAN 192.168.10.0/24 und Dokumentationsadressen.
 Zugriffe und WAF-Treffer kommen aus einem Generator (`demo_traffic.go`), beim Start 2 Tage roh und 30 Tage verdichtet,
-danach jede Minute neu. `TestDemoModeEndToEnd` prüft, dass keine Verbindung nach außen geht und nichts im Datenvolume
-landet.
+danach jede Minute neu.
+
+Die Demo ist schreibgeschützt: `demoReadOnly` (`demo_mode.go`) weist jede Anfrage außer GET und HEAD ab, auch auf neuen
+Routen. Ausnahmen stehen nur in `demoAllowedWrites`, jeweils mit Begründung. `TestDemoReadOnlyRoutes` geht die Routen aus
+dem Router durch und vergleicht Datenbank und Dateien vorher und nachher. `TestDemoModeEndToEnd` prüft, dass keine
+Verbindung nach außen geht und nichts im Datenvolume landet.
+
 Die Screenshots im README entstehen daraus mit `node tools/screenshots.mjs` (Headless-Chrome, hell und dunkel).
 
 ## Hinweise für Tests

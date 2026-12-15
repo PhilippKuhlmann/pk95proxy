@@ -94,7 +94,7 @@ func coreManifest() map[string]any {
 }
 
 // coreRoutes: /core/health ohne Anmeldung, der Rest mit dem Token von Core.
-func (a *App) coreRoutes(mux *http.ServeMux) {
+func (a *App) coreRoutes(mux *routeTable) {
 	mux.HandleFunc("GET /core/health", func(w http.ResponseWriter, _ *http.Request) {
 		if err := a.db.sql.Ping(); err != nil {
 			writeError(w, http.StatusServiceUnavailable, "Datenbank nicht erreichbar")

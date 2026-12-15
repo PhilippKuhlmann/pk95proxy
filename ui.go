@@ -303,7 +303,7 @@ func clientIP(r *http.Request) string {
 }
 
 // uiRoutes: Oberfläche, Anmeldung und Abmeldung. Nur ohne Core.
-func (a *App) uiRoutes(mux *http.ServeMux, webRoot fs.FS) {
+func (a *App) uiRoutes(mux *routeTable, webRoot fs.FS) {
 	tpl, err := loadUITemplates(webRoot)
 	if err != nil {
 		panic(err)

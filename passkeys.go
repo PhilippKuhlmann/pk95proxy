@@ -561,9 +561,9 @@ func (a *App) handleConfirmPassword(w http.ResponseWriter, r *http.Request, user
 }
 
 // passkeyRoutes: nur ohne Core, wie die übrige Oberfläche.
-func (a *App) passkeyRoutes(mux *http.ServeMux) {
+func (a *App) passkeyRoutes(mux *routeTable) {
 	mux.HandleFunc("GET /login/passkey/options", a.demoLock(a.handlePasskeyLoginOptions))
-	mux.HandleFunc("POST /login/passkey", a.demoLock(a.handlePasskeyLogin))
+	mux.HandleFunc("POST /login/passkey", a.handlePasskeyLogin)
 	mux.HandleFunc("GET /account/passkeys", a.account(a.handleListPasskeys))
 	mux.HandleFunc("GET /account/passkeys/options", a.account(a.handlePasskeyRegisterOptions))
 	mux.HandleFunc("POST /account/passkeys", a.account(a.handleAddPasskey))
