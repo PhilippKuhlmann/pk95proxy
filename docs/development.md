@@ -49,7 +49,7 @@ Internet → Caddy (:80, :443) → Dienste im Netz
 
 ## Oberfläche
 
-Die Oberfläche hat das Design von PK95 Core und nutzt dessen UI-Kit (`web/ui/`, Stand Core v1.40.1).
+Die Oberfläche hat das Design von PK95 Core und nutzt dessen UI-Kit (`web/ui/`, Stand Core v1.41.0).
 Aktualisieren: `git -C <PK95Core> archive <tag> ui-kit/dist | tar -x --strip-components=2 -C web/ui`.
 Die Seiten entsprechen den Proxy-Seiten in Core (`app/Modules/Proxy`, `resources/views/modules/proxy`).
 `pk95.css` ist fertig gebaut: Es wirken nur Klassen, die dort vorkommen; `TestUIClassesExistInKit` prüft das.
