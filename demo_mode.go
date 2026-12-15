@@ -2,7 +2,8 @@ package main
 
 // Demo-Modus nach ui-kit/README.md → „Demo mode“ (PK95 Core v1.39.0): PK95_DEMO=1 startet statt
 // des Panels die Demo (runDemo) mit Beispieldaten in einem temporären Verzeichnis. Nichts verlässt
-// die App: kein Caddy, kein Agent, keine Downloads, keine Benachrichtigungen. Unter Core ohne Wirkung.
+// die App: kein Caddy, kein Agent, keine Downloads, keine Benachrichtigungen.
+// Besucher können nur lesen (demoReadOnly). Unter Core ohne Wirkung.
 
 import (
 	"context"
@@ -107,7 +108,7 @@ func (a *App) demoLocked(w http.ResponseWriter) bool {
 	return true
 }
 
-// demoLock: Handler, der im Demo-Modus gesperrt ist.
+// demoLock: Abfrage (GET), die im Demo-Modus gesperrt ist. Schreibende Routen sperrt demoReadOnly.
 func (a *App) demoLock(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if a.demoLocked(w) {
@@ -117,12 +118,31 @@ func (a *App) demoLock(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// demoLockUser: wie demoLock, für Handler hinter a.auth.
-func (a *App) demoLockUser(h func(http.ResponseWriter, *http.Request, string)) func(http.ResponseWriter, *http.Request, string) {
-	return func(w http.ResponseWriter, r *http.Request, user string) {
-		if a.demoLocked(w) {
-			return
+// demoAllowedWrites: die einzigen Routen außer GET und HEAD, die in der Demo antworten. Alles andere
+// sperrt demoReadOnly, auch jede neue Route. Hier steht nur, was nichts speichert, was andere
+// Besucher sehen.
+var demoAllowedWrites = map[string]bool{
+	// Anmelden legt nur die eigene Sitzung an; die Sperre nach Fehlversuchen gilt weiter.
+	"POST /login": true,
+	// Abmelden löscht nur die eigene Sitzung.
+	"POST /logout":     true,
+	"POST /api/logout": true,
+	// Probelauf der IP-Sperre: liest die Zugriffe und zeigt, wen die gespeicherten Regeln träfen.
+	// Mit "apply" legte er Sperren an, das weist handleGuardScan in der Demo ab.
+	"POST /api/security/guard/scan": true,
+}
+
+// demoReadOnly macht die Demo schreibgeschützt: Jede Anfrage außer GET und HEAD bekommt 403 mit
+// msgDemo, wenn ihre Route nicht in demoAllowedWrites steht. Das gilt vor Anmeldung und Prüfung der
+// Eingaben.
+func demoReadOnly(table *routeTable, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if _, pattern := table.Handler(r); !demoAllowedWrites[pattern] {
+				writeError(w, http.StatusForbidden, msgDemo)
+				return
+			}
 		}
-		h(w, r, user)
-	}
+		next.ServeHTTP(w, r)
+	})
 }

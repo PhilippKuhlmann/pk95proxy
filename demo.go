@@ -157,7 +157,6 @@ func startDemo(ctx context.Context, dir, listen string) (*App, error) {
 	go app.runHealthChecks(ctx)
 	go app.runNotifier(ctx)
 	go runDemoStreamReport(ctx, app)
-	go runDemoAgent(ctx, app)
 	return app, nil
 }
 
@@ -203,38 +202,6 @@ func runDemoStreamReport(ctx context.Context, a *App) {
 	}
 }
 
-// runDemoAgent spielt den Update-Agenten: Ein Auftrag aus Wartung wird als Lauf ohne Änderung
-// verbucht, ohne das System anzufassen.
-func runDemoAgent(ctx context.Context, a *App) {
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(2 * time.Second):
-		}
-		raw, err := os.ReadFile(a.requestPath())
-		if err != nil {
-			continue
-		}
-		_ = os.Remove(a.requestPath())
-		path := filepath.Join(a.cfg.AgentDir, "status.json")
-		var st AgentStatus
-		if b, err := os.ReadFile(path); err == nil {
-			_ = json.Unmarshal(b, &st)
-		}
-		now := time.Now().UnixMilli()
-		run := AgentRun{ID: now, Started: now - 3_000, Finished: now, Action: strings.TrimSpace(string(raw)), Trigger: triggerManual,
-			OK: true, Changes: []Upgrade{}, Log: "Demo: nichts geändert, keine Verbindung nach außen."}
-		if run.Action == actionCheck {
-			st.CheckedAt = now
-		}
-		st.Runs = append([]AgentRun{run}, st.Runs...)
-		if err := writeSecurityDemoJSON(path, st); err != nil {
-			log.Printf("Demo-Agent: %v", err)
-		}
-	}
-}
-
 // demoCaddy nimmt jede Konfiguration an und meldet sich gesund.
 func demoCaddy() string {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -276,7 +243,8 @@ func seedDemo(app *App, now time.Time) error {
 		hashToken(token), demoUser, now.Add(time.Hour).Unix()); err != nil {
 		return err
 	}
-	s := &demoSeed{app: app, handler: app.routes(), token: token, now: now,
+	// Ohne demoReadOnly: Die Beispieldaten entstehen über dieselben Routen, bevor der Server lauscht.
+	s := &demoSeed{app: app, handler: sameOrigin(app.routeTable()), token: token, now: now,
 		rnd: rand.New(rand.NewSource(95)), hostIDs: map[string]int64{}}
 	steps := append([]func(*demoSeed) error{seedDemoHosts, seedDemoHealth}, demoSeeders...)
 	steps = append(steps, demoLateSeeders...)

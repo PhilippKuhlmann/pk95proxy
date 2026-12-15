@@ -1047,6 +1047,10 @@ func (a *App) handleGuardScan(w http.ResponseWriter, r *http.Request, _ string) 
 	if !readJSON(w, r, &in) {
 		return
 	}
+	// In der Demo nur der Probelauf (demoAllowedWrites): apply legt Sperren an.
+	if in.Apply && a.demoLocked(w) {
+		return
+	}
 	cfg, err := a.db.loadGuardConfig(a.db.sql)
 	if err != nil {
 		writeErr(w, err)

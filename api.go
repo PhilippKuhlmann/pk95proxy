@@ -66,8 +66,34 @@ func (a *App) ensureAdmin() error {
 
 // --- Routing -------------------------------------------------------------
 
+// routeTable ist ein ServeMux, der sich seine Routen merkt: Der Test der Demo geht sie alle durch
+// und findet so auch neue.
+type routeTable struct {
+	*http.ServeMux
+	patterns []string
+}
+
+func (t *routeTable) Handle(pattern string, h http.Handler) {
+	t.patterns = append(t.patterns, pattern)
+	t.ServeMux.Handle(pattern, h)
+}
+
+func (t *routeTable) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	t.Handle(pattern, http.HandlerFunc(h))
+}
+
 func (a *App) routes() http.Handler {
-	mux := http.NewServeMux()
+	table := a.routeTable()
+	h := sameOrigin(table)
+	if a.demo {
+		h = demoReadOnly(table, h)
+	}
+	return securityHeaders(h)
+}
+
+// routeTable: alle Routen, noch ohne die Prüfungen aus routes.
+func (a *App) routeTable() *routeTable {
+	mux := &routeTable{ServeMux: http.NewServeMux()}
 	if a.core.Enabled {
 		// Core-Modus: Anmeldung nur noch über den Token von Core, keine eigene Oberfläche.
 		a.coreRoutes(mux)
@@ -76,7 +102,7 @@ func (a *App) routes() http.Handler {
 	// Ohne Core meldet man sich über das Formular unter /login an (ui.go).
 	mux.Handle("POST /api/logout", a.auth(a.handleLogout))
 	mux.Handle("GET /api/me", a.auth(a.handleMe))
-	mux.Handle("POST /api/password", a.auth(a.demoLockUser(a.handlePassword)))
+	mux.Handle("POST /api/password", a.auth(a.handlePassword))
 	mux.Handle("GET /api/hosts", a.auth(a.handleListHosts))
 	mux.Handle("POST /api/hosts", a.auth(a.handleCreateHost))
 	mux.Handle("PUT /api/hosts/{id}", a.auth(a.handleUpdateHost))
@@ -85,8 +111,8 @@ func (a *App) routes() http.Handler {
 	mux.Handle("GET /api/health", a.auth(a.handleHealth))
 	mux.Handle("GET /api/notifications", a.auth(a.handleGetNotify))
 	mux.Handle("PUT /api/notifications", a.auth(a.handlePutNotify))
-	mux.Handle("POST /api/notifications/test", a.auth(a.demoLockUser(a.handleNotifyTest)))
-	mux.Handle("POST /api/notifications/telegram/chats", a.auth(a.demoLockUser(a.handleTelegramChats)))
+	mux.Handle("POST /api/notifications/test", a.auth(a.handleNotifyTest))
+	mux.Handle("POST /api/notifications/telegram/chats", a.auth(a.handleTelegramChats))
 	mux.Handle("GET /api/security", a.auth(a.handleGetSecurity))
 	mux.Handle("PUT /api/security/countries", a.auth(a.handlePutSecurity))
 	mux.Handle("PUT /api/security/guard", a.auth(a.handlePutGuard))
@@ -95,7 +121,7 @@ func (a *App) routes() http.Handler {
 	mux.Handle("DELETE /api/security/bans", a.auth(a.handleDeleteBan))
 	mux.Handle("PUT /api/security/hide-server", a.auth(a.handlePutHideServer))
 	mux.Handle("GET /api/blocklists", a.auth(a.handleGetBlocklists))
-	mux.Handle("POST /api/blocklists", a.auth(a.demoLockUser(a.handleAddBlocklist)))
+	mux.Handle("POST /api/blocklists", a.auth(a.handleAddBlocklist))
 	mux.Handle("PUT /api/blocklists/{id}", a.auth(a.handlePutBlocklist))
 	mux.Handle("DELETE /api/blocklists/{id}", a.auth(a.handleDeleteBlocklist))
 	mux.Handle("GET /api/acme-certs", a.auth(a.handleListAcme))
@@ -150,7 +176,7 @@ func (a *App) routes() http.Handler {
 	} else {
 		a.uiRoutes(mux, sub)
 	}
-	return securityHeaders(sameOrigin(mux))
+	return mux
 }
 
 // cacheAssets lässt große, unveränderliche Dateien im Browser liegen: die Karte und die Schriften.

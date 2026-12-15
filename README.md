@@ -103,7 +103,7 @@ Ohne Core bringt der Container seine eigene Oberfläche mit Anmeldung mit, sonst
 ```yaml
 services:
   proxy:
-    image: ghcr.io/philippkuhlmann/pk95-proxy:1.15.0
+    image: ghcr.io/philippkuhlmann/pk95-proxy:1.16.0
     container_name: pk95-proxy
     restart: unless-stopped
     # Caddy belegt 80/443 des Hosts, Ländersperre, IP-Sperre und Blocklisten wirken im Netz des Hosts.
@@ -193,7 +193,7 @@ docker compose exec -T proxy pk95proxy export -o - > pk95-proxy-backup.tar.gz
 Zurückspielen bei gestopptem Container (`docker compose stop`), danach `docker compose start`:
 
 ```bash
-docker run --rm -i --network none --entrypoint /usr/local/bin/pk95proxy -v pk95-proxy-data:/var/lib/pk95proxy -v pk95-proxy-caddy:/var/lib/caddy ghcr.io/philippkuhlmann/pk95-proxy:1.15.0 import -force - < pk95-proxy-backup.tar.gz
+docker run --rm -i --network none --entrypoint /usr/local/bin/pk95proxy -v pk95-proxy-data:/var/lib/pk95proxy -v pk95-proxy-caddy:/var/lib/caddy ghcr.io/philippkuhlmann/pk95-proxy:1.16.0 import -force - < pk95-proxy-backup.tar.gz
 ```
 
 Was dabei mitkommt und was nicht, steht unter [Umzug in den Container](docs/core.md#umzug-einer-bestehenden-installation-in-den-container).
@@ -217,27 +217,24 @@ Zum Anschauen ohne Installation: die Oberfläche mit den Beispieldaten der Muste
 ohne Caddy und ohne Verbindung nach außen.
 
 ```bash
-docker run --rm -p 8090:8090 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-proxy:1.15.0
+docker run --rm -p 8090:8090 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95-proxy:1.16.0
 ```
 
 Dann `http://localhost:8090` öffnen, Anmeldung `demo` / `pk95-demo-2026` (steht auch auf der Anmeldeseite).
 
 - **Nur Beispieldaten:** Sie entstehen bei jedem Start neu in einem temporären Verzeichnis, nie im Datenvolume.
-  Ändern ist erlaubt, ein Neustart setzt alles zurück.
+  Ein Neustart beginnt von vorn.
+- **Nur lesen:** Ansehen, filtern, suchen und Formulare öffnen geht. Jedes Speichern, Ändern und Löschen wird mit
+  „In der Demo nicht möglich.“ abgewiesen. Erlaubt sind nur Anmelden, Abmelden und der Probelauf der IP-Sperre, der
+  nichts speichert.
 - **Läuft weiter:** Jede Minute kommen neue Zugriffe dazu. Statistik, IP-Sperre und Web-Firewall werten sie aus wie
   im Betrieb.
 - **Nichts verlässt die App:**
   - kein Caddy, kein Let's Encrypt, keine Ländersperre;
   - keine Downloads (GeoIP, Blocklisten, Regelwerk, Schwachstellen), keine Benachrichtigungen.
-  - Hosts, Zertifikate, Prüfungen und Updates werden nur vorgetäuscht.
-- **Gesperrt:**
-  - Passwort ändern;
-  - Passkeys (die Liste ist leer);
-  - private Schlüssel herunterladen;
-  - Telegram und Testnachrichten;
-  - Blocklisten von einer Adresse laden.
-
-  Die Sperre nach Fehlversuchen bleibt an.
+  - Hosts, Zertifikate und Prüfungen werden nur vorgetäuscht.
+- **Auch beim Lesen gesperrt:** private Schlüssel herunterladen. Die Liste der Passkeys ist leer.
+- **Die Sperre nach Fehlversuchen** beim Anmelden bleibt an.
 - **Unter Core** hat `PK95_DEMO` keine Wirkung.
 
 ## Konfiguration
@@ -315,5 +312,5 @@ Alle Dateien liegen im Panel selbst, die Oberfläche lädt nichts von außen.
 | Daten | Quelle | Lizenz |
 |---|---|---|
 | Karte (`web/world.json`, erzeugt mit `tools/gen_world.py`) | [Natural Earth](https://www.naturalearthdata.com) über `world-atlas` 2.0.2 | gemeinfrei, ISC |
-| UI-Kit (`web/ui/`) aus PK95 Core v1.39.0: Alpine.js, Tailwind CSS, Heroicons, SimpleWebAuthn (Browser), Schrift Space Grotesk | PK95 Core | MIT; Space Grotesk: SIL OFL 1.1 |
+| UI-Kit (`web/ui/`) aus PK95 Core v1.40.1: Alpine.js, Tailwind CSS, Heroicons, SimpleWebAuthn (Browser), Schrift Space Grotesk | PK95 Core | MIT; Space Grotesk: SIL OFL 1.1 |
 | Länder-Erkennung (`geoip.mmdb`) | [DB-IP Country Lite](https://db-ip.com) | CC BY 4.0 |

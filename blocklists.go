@@ -559,9 +559,10 @@ func (a *App) readBlocklistStatus() (*BlocklistStatus, error) {
 	return &st, json.Unmarshal(raw, &st)
 }
 
-// askBlocklistCounter lässt den Agenten den Zähler lesen, aber nur wenn jemand hinsieht.
+// askBlocklistCounter lässt den Agenten den Zähler lesen, aber nur wenn jemand hinsieht. In der
+// Demo gibt es keinen Agenten, und Lesen legt dort auch keinen Auftrag ab.
 func (a *App) askBlocklistCounter(cfg BlocklistConfig) {
-	if len(cfg.Enabled) == 0 || a.cfg.AgentDir == "" {
+	if a.demo || len(cfg.Enabled) == 0 || a.cfg.AgentDir == "" {
 		return
 	}
 	a.blocklists.mu.Lock()
