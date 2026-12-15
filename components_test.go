@@ -42,7 +42,7 @@ func takeRequest(t *testing.T, a *App) string {
 	return strings.TrimSpace(string(raw))
 }
 
-// Der Befund von .50: Prüfung vom 08.11., damals 1.0.0, angezeigt über alle Updates hinweg.
+// Alter Stand einer Prüfung, noch mit Version 1.0.0: Er darf nicht über alle Updates hinweg stehen bleiben.
 func oldCoreStatus(at time.Time) AgentStatus {
 	return AgentStatus{CheckedAt: at.UnixMilli(), Runs: []AgentRun{}, Upgrades: []Upgrade{}, Components: []Component{
 		{Name: "Caddy", Package: "caddy", Installed: "v2.10.0"},
@@ -86,7 +86,7 @@ func TestRefreshComponentsOnStartAndWhenStale(t *testing.T) {
 	if !a.refreshComponents(now, false) || takeRequest(t, a) != actionCheck {
 		t.Fatal("Ohne Status keine Prüfung angefordert")
 	}
-	// Alter Stand vom 08.11.: veraltet, auch ohne Start.
+	// Alter Stand: veraltet, auch ohne Start.
 	writeAgentStatus(t, a, oldCoreStatus(now.Add(-time.Hour)))
 	if !a.refreshComponents(now, false) || takeRequest(t, a) != actionCheck {
 		t.Fatal("Alte Version nicht erkannt")

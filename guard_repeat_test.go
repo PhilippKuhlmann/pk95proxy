@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Der Scanner vom 16.11.: WordPress-Benutzersuche auf einer Anwendung, die jede unbekannte Adresse
+// Muster eines Scanners: WordPress-Benutzersuche auf einer Anwendung, die jede unbekannte Adresse
 // mit 302 zur Anmeldung schickt, dazu jedes Mal die Anmeldeseite mit 200.
 var dmsWordPressProbe = []string{
 	"/wp-json/wp/v2/users", "/wp-json/buddypress/v1/members", "/wp-json/profilepress/v1/users", "/wp-sitemap-users-1.xml",
@@ -57,8 +57,8 @@ func TestGuardBansDMSScanner(t *testing.T) {
 	}
 	// Mit allen Regeln: Die WordPress-Pfade mit 302 sperren schon nach dreien.
 	d := testDetector()
-	got := feedAll(d, dmsRows("103.110.49.172", 1000)...)
-	if len(got) != 1 || got[0].Reason != banReasonScan || got[0].Key != "103.110.49.172" {
+	got := feedAll(d, dmsRows("203.0.113.77", 1000)...)
+	if len(got) != 1 || got[0].Reason != banReasonScan || got[0].Key != "203.0.113.77" {
 		t.Fatalf("Scanner nicht gesperrt: %+v", got)
 	}
 	if !strings.HasPrefix(got[0].Detail, "3 Scan-Pfade") {
@@ -69,7 +69,7 @@ func TestGuardBansDMSScanner(t *testing.T) {
 	cfg := defaultGuardConfig()
 	cfg.ScanHits = 0
 	d = newDetector(cfg, map[string]bool{"app.example.de": true}, nil, nil)
-	got = feedAll(d, dmsRows("103.110.49.172", 1000)...)
+	got = feedAll(d, dmsRows("203.0.113.77", 1000)...)
 	if len(got) != 1 || got[0].Reason != banReasonRepeat {
 		t.Fatalf("Wiederholung nicht erkannt: %+v", got)
 	}
@@ -225,7 +225,7 @@ func TestGuardPreviewFindsRepeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	if err := a.db.insertRequests(context.Background(), dmsRows("103.110.49.172", now.Add(-time.Hour).UnixMilli()), 1, 1); err != nil {
+	if err := a.db.insertRequests(context.Background(), dmsRows("203.0.113.77", now.Add(-time.Hour).UnixMilli()), 1, 1); err != nil {
 		t.Fatal(err)
 	}
 	cfg := defaultGuardConfig()
