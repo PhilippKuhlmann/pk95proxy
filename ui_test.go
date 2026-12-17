@@ -330,6 +330,29 @@ func TestUIStaticAssets(t *testing.T) {
 	}
 }
 
+// Die Grafik neben der Anmeldung: hell und dunkel, ohne Anmeldung abrufbar und als SVG ausgeliefert.
+func TestUILoginDrawing(t *testing.T) {
+	_, h := uiApp(t)
+	page := get(h, "/login", "")
+	for _, path := range []string{"/ui/plans/proxy.svg", "/ui/plans/proxy-dark.svg"} {
+		if n := strings.Count(page.Body.String(), `<img src="`+path+`"`); n != 1 {
+			t.Errorf("Anmeldeseite: %d × %s", n, path)
+		}
+		w := get(h, path, "")
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/svg+xml" || !strings.Contains(w.Body.String(), "<svg") {
+			t.Errorf("%s: %d %q", path, w.Code, w.Header().Get("Content-Type"))
+		}
+	}
+	if csp := page.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "style-src 'self';") {
+		t.Errorf("CSP der Anmeldeseite gelockert: %s", csp)
+	}
+	// Nur die eigenen Grafiken, nicht die der anderen Apps aus dem UI-Kit.
+	plans, err := fs.ReadDir(webFS, "web/ui/plans")
+	if err != nil || len(plans) != 2 {
+		t.Errorf("Grafiken: %v %v", plans, err)
+	}
+}
+
 // Das UI-Kit kommt fertig gebaut; Klassen, die pk95.css nicht kennt, wirken nicht.
 // Geprüft werden die gerenderten Seiten: class="..." und die Zweige von :class-Ausdrücken.
 func TestUIClassesExistInKit(t *testing.T) {
