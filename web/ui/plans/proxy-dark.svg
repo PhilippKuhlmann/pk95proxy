@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 16 760 596" width="760" height="596">
+<!-- proxy: requests pass the gate with TLS, sign-in and WAF, a scanner is blocked. Names and addresses are examples. -->
+<style>svg{--bg:#111827;--f:#16294a;--l:#28558f;--m:#3d7fcf;--t:#8ab8ec;--d:#5f94d6;--p:#59b0ff;--hi:#3391f0;--w:#f0a13a} text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; } .l { stroke: var(--l); stroke-width: 1.7; fill: none; } .m { stroke: var(--m); stroke-width: 2; fill: none; } .w { stroke: var(--w); stroke-width: 1.8; fill: none; } .h { fill: var(--hi); } .s { fill: var(--f); } .o { fill: var(--bg); } .wf { fill: var(--w); } .ph { stroke: var(--p); } .dash { stroke-dasharray: 7 5; } .t { font-size: 15px; font-weight: 500; fill: var(--t); } .d { font-size: 12.5px; fill: var(--d); } .wt { font-size: 12.5px; font-weight: 500; fill: var(--w); } .c { text-anchor: middle; } .e { text-anchor: end; } .p { stroke: var(--p); stroke-width: 3; stroke-linecap: round; fill: none; stroke-dasharray: 3 100; animation: run 6s linear infinite; } .pw { stroke: var(--w); } .k { fill: var(--p); animation: blink 4s ease-in-out infinite; } .on { animation: on 10s ease-in-out infinite; } .grow { transform-box: fill-box; transform-origin: left center; animation: grow 10s ease-in-out infinite; } .ping { transform-box: fill-box; transform-origin: center; animation: ping 4.5s ease-out infinite; } .x1 { animation: x1 9s ease-in-out infinite; } .x2 { animation: x2 9s ease-in-out infinite; opacity: 0; } .alt { animation: alt 10s ease-in-out infinite; opacity: 0; } .neu { animation: neu 10s ease-in-out infinite; } .fill { transform-box: fill-box; transform-origin: left center; animation: fill 10s ease-in-out infinite; } @keyframes run { from { stroke-dashoffset: 103; } to { stroke-dashoffset: 0; } } @keyframes blink { 50% { opacity: .25; } } @keyframes on { 0%, 100% { opacity: .16; } 12%, 80% { opacity: 1; } } @keyframes grow { 0% { transform: scaleX(0); } 25%, 90% { transform: scaleX(1); } 100% { transform: scaleX(0); } } @keyframes ping { from { transform: scale(.35); opacity: .9; } to { transform: scale(1); opacity: 0; } } @keyframes x1 { 0%, 44% { opacity: 1; } 50%, 94% { opacity: 0; } 100% { opacity: 1; } } @keyframes x2 { 0%, 44% { opacity: 0; } 50%, 94% { opacity: 1; } 100% { opacity: 0; } } @keyframes spin { to { transform: rotate(360deg); } } @keyframes slide { to { transform: translateX(-200px); } } @keyframes pull { 0%, 100% { transform: translateX(0); } 30%, 60% { transform: translateX(34px); } } @keyframes ecg { from { stroke-dashoffset: 100; } 60%, 100% { stroke-dashoffset: 0; } } @keyframes sway { 0%, 100% { transform: rotate(-14deg); } 50% { transform: rotate(16deg); } } @keyframes drop { 0% { transform: translateY(-34px); opacity: 0; } 18%, 90% { transform: none; opacity: 1; } 100% { transform: none; opacity: 0; } } @keyframes alt { 0%, 24% { opacity: 1; } 30%, 94% { opacity: 0; } 100% { opacity: 1; } } @keyframes neu { 0%, 24% { opacity: 0; } 30%, 94% { opacity: 1; } 100% { opacity: 0; } } @keyframes fill { 0% { transform: scaleX(0); } 26%, 94% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } } @media (prefers-reduced-motion: reduce) { * { animation: none !important; } .p, .ping { opacity: 0; } }</style>
+<rect x="6" y="70" width="190" height="48" rx="24" class="l s"/>
+<text x="24" y="99.0" class="t">cloud.example.com</text>
+<rect x="566" y="62" width="186" height="64" class="l s"/>
+<text x="580" y="88" class="t">nextcloud</text>
+<text x="580" y="108" class="d">192.0.2.21:443</text>
+<path d="M196 94 H320" class="l"/>
+<path d="M440 94 H566" class="l"/>
+<path d="M196 94 H566" pathLength="100" class="p" style="animation-duration:4.1s;animation-delay:-0.0s"/>
+<path d="M566 94 H196" pathLength="100" class="p" style="animation-duration:6.3s;animation-delay:-0.0s"/>
+<rect x="6" y="180" width="190" height="48" rx="24" class="l s"/>
+<text x="24" y="209.0" class="t">fotos.example.com</text>
+<rect x="566" y="172" width="186" height="64" class="l s"/>
+<text x="580" y="198" class="t">immich</text>
+<text x="580" y="218" class="d">192.0.2.22:2283</text>
+<path d="M196 204 H320" class="l"/>
+<path d="M440 204 H566" class="l"/>
+<path d="M196 204 H566" pathLength="100" class="p" style="animation-duration:5.0s;animation-delay:-1.3s"/>
+<path d="M566 204 H196" pathLength="100" class="p" style="animation-duration:7.0s;animation-delay:-2.1s"/>
+<rect x="6" y="290" width="190" height="48" rx="24" class="l s"/>
+<text x="24" y="319.0" class="t">git.example.com</text>
+<rect x="566" y="282" width="186" height="64" class="l s"/>
+<text x="580" y="308" class="t">gitea</text>
+<text x="580" y="328" class="d">192.0.2.23:3000</text>
+<path d="M196 314 H320" class="l"/>
+<path d="M440 314 H566" class="l"/>
+<path d="M196 314 H566" pathLength="100" class="p" style="animation-duration:5.8999999999999995s;animation-delay:-2.6s"/>
+<path d="M566 314 H196" pathLength="100" class="p" style="animation-duration:7.699999999999999s;animation-delay:-4.2s"/>
+<rect x="6" y="400" width="190" height="48" rx="24" class="l s"/>
+<text x="24" y="429.0" class="t">docs.example.com</text>
+<rect x="566" y="392" width="186" height="64" class="l s"/>
+<text x="580" y="418" class="t">paperless</text>
+<text x="580" y="438" class="d">192.0.2.24:8000</text>
+<path d="M196 424 H320" class="l"/>
+<path d="M440 424 H566" class="l"/>
+<path d="M196 424 H566" pathLength="100" class="p" style="animation-duration:6.8s;animation-delay:-3.9000000000000004s"/>
+<path d="M566 424 H196" pathLength="100" class="p" style="animation-duration:8.399999999999999s;animation-delay:-6.300000000000001s"/>
+<g>
+<rect x="6" y="510" width="190" height="48" rx="24" class="w dash"/>
+<text x="24" y="539" class="wt">Scanner</text></g>
+<path d="M196 534 H300" class="w dash"/>
+<path d="M196 534 H300" pathLength="100" class="p pw" style="animation-duration:3.2s;animation-delay:0s"/>
+<path d="M301 525 L319 543 M319 525 L301 543" class="w" style="stroke-width:3"/>
+<rect x="320" y="30" width="120" height="560" class="m o"/>
+<path d="M320 70 H440" class="l"/>
+<path d="M320 128 H440" class="l"/>
+<path d="M320 186 H440" class="l"/>
+<path d="M320 244 H440" class="l"/>
+<path d="M320 302 H440" class="l"/>
+<path d="M320 360 H440" class="l"/>
+<path d="M320 418 H440" class="l"/>
+<path d="M320 476 H440" class="l"/>
+<path d="M320 534 H440" class="l"/>
+<rect x="332" y="232" width="96" height="130" rx="8" class="m o"/>
+<path d="M358 290 V272 a22 22 0 0 1 44 0 V290" class="m" style="stroke-width:4"/>
+<rect x="350" y="290" width="60" height="48" rx="5" class="h"/>
+<circle cx="380" cy="310" r="6" class="o"/>
+<path d="M380 312 V324" class="m" style="stroke:var(--bg);stroke-width:4"/>
+<text x="380" y="58" class="t c">PROXY</text>
+<text x="380" y="104" class="d c">TLS 1.3</text>
+<text x="380" y="162" class="d c">HTTP/3</text>
+<text x="380" y="452" class="d c">Anmeldung</text>
+<text x="380" y="510" class="d c">WAF</text>
+<text x="380" y="568" class="d c">Sperrliste</text>
+<text x="566" y="540" class="d">Zertifikate</text>
+<text x="566" y="560" class="d">erneuern sich selbst</text>
+</svg>
