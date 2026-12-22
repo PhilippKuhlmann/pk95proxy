@@ -245,6 +245,7 @@ Dann `http://localhost:8090` öffnen, Anmeldung `demo` / `pk95-demo-2026` (steht
 | `TZ` | UTC | Zeitzone für Tagesgrenzen der Statistik (Core setzt sie selbst) |
 | `PK95_UI_URL` | leer | HTTPS-Adresse der Oberfläche, z. B. `https://proxy.example.com`. Nur damit gibt es Passkeys (Relying Party ist ihr Hostname). Ohne Container: `systemctl edit pk95proxy`, dort `Environment=PK95_UI_URL=…` |
 | `PK95_TRUSTED_PROXIES` | `127.0.0.0/8, ::1` | Proxys vor der Oberfläche, deren `X-Forwarded-For` als Besucheradresse gilt (Sperre nach Fehlversuchen, Protokoll). IPs oder CIDRs mit Komma, z. B. `192.0.2.10`. Nötig, wenn der Proxy vor der Oberfläche auf einem anderen Rechner läuft; sonst sperren Fehlversuche ihn für alle. Gilt nicht für die Hosts: Deren vertrauenswürdige Proxys stehen unter *Einstellungen* |
+| `PK95PROXY_DB_MAX_GB` | `4` | Obergrenze der Datenbank in GB. Darüber löscht das Panel die ältesten Zugriffe und WAF-Treffer, eine Stunde nach der anderen, bis es knapp darunter ist. Ein Zugriff braucht etwa 400 Byte, 4 GB reichen also für rund 10 Millionen. `0` schaltet die Grenze ab |
 | `PK95_DEMO` | leer | `1`: [Demo](#demo) mit Beispieldaten statt des Betriebs, ohne Core |
 | `PK95PROXY_CERTS_GID` | aus dem Image | Gruppen-ID von `pk95proxy-certs` für `acme-export/`, damit sie zu einem Bind-Mount auf dem Host passt (Core: 2001) |
 | `PK95_CORE_MODE`, `PK95_CORE_URL`, `PK95_CORE_TOKEN` | leer | Setzt nur Core: API nur mit Core-Token, keine eigene Anmeldung |
@@ -272,7 +273,8 @@ die Go-Bibliotheken.
 ## Datenschutz
 
 Die Datenbank enthält IP-Adressen, Pfade und User-Agents für die eingestellte Aufbewahrungszeit
-(Standard 30 Tage). Query-Strings werden nicht gespeichert, weil darin oft Tokens stehen. Das rohe
+(Standard 30 Tage), höchstens aber so viele, wie in die Obergrenze der Datenbank passen (`PK95PROXY_DB_MAX_GB`,
+Standard 4 GB). Query-Strings werden nicht gespeichert, weil darin oft Tokens stehen. Das rohe
 `access.log` enthält sie allerdings: Es wird bei 100 MB rotiert und höchstens 7 Tage aufbewahrt.
 
 ## Entwicklung

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/url"
 	"regexp"
@@ -671,6 +672,11 @@ type Settings struct {
 	// Haben eine eigene Seite und ein eigenes Speichern, darum nicht Teil der Einstellungs-API.
 	// GeoCountries ist die Liste des aktiven Modus, gesperrt oder freigegeben.
 	GeoCountries []string `json:"-"`
+	// GeoAllow: GeoCountries are the allowed countries, not the blocked ones.
+	GeoAllow bool `json:"-"`
+	// GeoHTTPRanges: the networks of GeoCountries as prefixes, for the hosts served over plain HTTP
+	// (port 80 stays open in nftables for certificate validation). Filled by caddySettings.
+	GeoHTTPRanges []string `json:"-"`
 	// WAF je Host, wie Caddy sie bekommt (nur aktive Reverse Proxys mit Modus detect oder block).
 	Waf    map[int64]WafConfig `json:"-"`
 	WafDir string              `json:"-"`
@@ -773,6 +779,7 @@ func (d *DB) GetSettings(q querier) (Settings, error) {
 	s.GeoCountries = geoBlock
 	if geoMode == geoModeAllow {
 		s.GeoCountries = geoAllow
+		s.GeoAllow = true
 	}
 	if err := rows.Err(); err != nil {
 		return s, err
@@ -829,7 +836,9 @@ func getSetting(q querier, key string) (string, error) {
 func (a *App) applyChange(ctx context.Context, mutate func(tx *sql.Tx) error) error {
 	a.applyMu.Lock()
 	defer a.applyMu.Unlock()
-	tx, err := a.db.sql.BeginTx(ctx, nil)
+	// Not bound to the request: once Caddy has the new configuration, a client that disconnects
+	// must not roll the database back behind Caddy's back.
+	tx, err := a.db.sql.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return err
 	}
@@ -848,7 +857,18 @@ func (a *App) applyChange(ctx context.Context, mutate func(tx *sql.Tx) error) er
 	if err := a.pushConfig(hosts, settings); err != nil {
 		return fmt.Errorf("Caddy hat die Änderung nicht übernommen: %w", err)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		// Caddy already runs the change: give it the stored state again.
+		if hosts, serr := a.db.ListHosts(a.db.sql); serr == nil {
+			if settings, serr := a.caddySettings(a.db.sql); serr == nil {
+				if perr := a.pushConfig(hosts, settings); perr != nil {
+					log.Printf("Caddy: gespeicherter Stand nicht wiederhergestellt: %v", perr)
+				}
+			}
+		}
+		return err
+	}
+	return nil
 }
 
 // hostnameOf entfernt einen eventuellen Port aus einem Host-Header.

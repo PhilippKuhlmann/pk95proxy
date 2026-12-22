@@ -4,7 +4,9 @@ package main
 // Ländern filtern, und Kernel-Sets bleiben auch bei Hunderttausenden Netzen schnell.
 //
 // Gesperrt wird nur Port 443. Port 80 bleibt offen, weil Let's Encrypt von Servern in
-// mehreren Ländern aus prüft, dort gibt es ohnehin nur die Weiterleitung auf HTTPS.
+// mehreren Ländern aus prüft, dort gibt es meist nur die Weiterleitung auf HTTPS. Hosts, die
+// Caddy über Port 80 selbst ausliefert (HTTP erlaubt, interne Namen), bekommen dieselben Netze
+// in Caddy (geoHTTPRanges); die Prüfungen von Let's Encrypt beantwortet Caddy vor allen Routen.
 //
 // Zwei Modi: "block" sperrt die gewählten Länder, "allow" lässt nur sie zu. Adressen, die in
 // keiner Datenbank stehen, kommen im Modus "allow" also nicht mehr durch.
@@ -463,4 +465,68 @@ func (a *App) handlePutSecurity(w http.ResponseWriter, r *http.Request, _ string
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"mode": in.Mode, "countries": countries})
+}
+
+// rangePrefixes splits an address range into the fewest prefixes that cover it exactly.
+func rangePrefixes(r addrRange) []netip.Prefix {
+	var out []netip.Prefix
+	from, to := r.from, r.to
+	for from.IsValid() && from.Compare(to) <= 0 {
+		bits := from.BitLen()
+		// Largest prefix that starts at from and does not reach past to.
+		for bits > 0 {
+			p := netip.PrefixFrom(from, bits-1).Masked()
+			if p.Addr() != from || prefixRange(p).to.Compare(to) > 0 {
+				break
+			}
+			bits--
+		}
+		p := netip.PrefixFrom(from, bits)
+		out = append(out, p)
+		last := prefixRange(p).to
+		if last == to {
+			break
+		}
+		from = last.Next()
+	}
+	return out
+}
+
+// countryNetworks reads the networks of countries from the GeoIP database (replaced in tests).
+var countryNetworks = loadCountryNetworks
+
+// geoHTTPRanges: the networks of the country rule as prefixes for Caddy, the same ones the agent
+// loads into nftables. Cached until mode, countries or the database change.
+func (a *App) geoHTTPRanges(allow bool, countries []string) []string {
+	path := filepath.Join(a.cfg.DataDir, "geoip.mmdb")
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	key := fmt.Sprintf("%v|%s|%d|%d", allow, strings.Join(countries, ","), fi.Size(), fi.ModTime().UnixNano())
+	a.geoHTTP.mu.Lock()
+	defer a.geoHTTP.mu.Unlock()
+	if a.geoHTTP.key == key {
+		return a.geoHTTP.ranges
+	}
+	v4, v6, err := countryNetworks(path, countries)
+	if err != nil {
+		log.Printf("Ländersperre für HTTP: %v", err)
+		return nil
+	}
+	// Like the agent: an allow list without networks would lock everybody out.
+	if allow && len(v4)+len(v6) == 0 {
+		return nil
+	}
+	if allow {
+		v4, v6 = addNeverBlocked(v4, v6)
+	}
+	out := []string{}
+	for _, r := range append(v4, v6...) {
+		for _, p := range rangePrefixes(r) {
+			out = append(out, p.String())
+		}
+	}
+	a.geoHTTP.key, a.geoHTTP.ranges = key, out
+	return out
 }

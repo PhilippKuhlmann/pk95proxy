@@ -30,7 +30,9 @@ Für Namen auf `.local`, `.internal`, `.localhost` und `.home.arpa` stellt Let's
 `http://` erreichbar, ohne Weiterleitung auf HTTPS. Das Formular weist beim Eintragen darauf hin, Host-Liste und
 *Zertifikate* zeigen „Nur HTTP (interne Domain)“. Mit HTTPS geht es, wenn unter *Zertifikate* ein eigenes Zertifikat
 für den Namen liegt, etwa von einer eigenen CA im Heimnetz. Öffentliche Domains im selben Host sind davon nicht
-betroffen.
+betroffen. Eine Zugriffsliste mit Benutzern lässt sich hier nicht wählen, das Passwort ginge unverschlüsselt durchs
+Netz. Bestehende Hosts mit einer solchen Liste zeigen über `http://` statt des Anmeldeformulars einen Hinweis; Adressen,
+die die Liste erlaubt, kommen weiter durch.
 
 ## Fehlerseiten
 

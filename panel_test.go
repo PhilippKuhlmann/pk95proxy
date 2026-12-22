@@ -3472,20 +3472,20 @@ func TestAccessListAPI(t *testing.T) {
 		return c
 	}
 	first := readConfig().Lists[0].Users[0]
-	if first.Version != 1 || bcrypt.CompareHashAndPassword([]byte(first.Hash), []byte("langesPasswort")) != nil {
+	if first.Version <= 0 || bcrypt.CompareHashAndPassword([]byte(first.Hash), []byte("langesPasswort")) != nil {
 		t.Errorf("%+v", first)
 	}
-	// Ohne neues Passwort bleibt alles, mit neuem steigt die Version.
+	// Ohne neues Passwort bleibt alles, mit neuem wechselt die Version.
 	if w := do(a.handleUpdateAccess, http.MethodPut, idStr, `{"name":"Familie","mode":"any","users":[{"username":"anna"}],"allow":["192.168.1.5"]}`); w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	if u := readConfig().Lists[0].Users[0]; u.Hash != first.Hash || u.Version != 1 {
+	if u := readConfig().Lists[0].Users[0]; u.Hash != first.Hash || u.Version != first.Version {
 		t.Errorf("%+v", u)
 	}
 	if w := do(a.handleUpdateAccess, http.MethodPut, idStr, `{"name":"Familie","mode":"any","users":[{"username":"anna","password":"anderesPasswort"}]}`); w.Code != http.StatusOK {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	if u := readConfig().Lists[0].Users[0]; u.Hash == first.Hash || u.Version != 2 {
+	if u := readConfig().Lists[0].Users[0]; u.Hash == first.Hash || u.Version == first.Version || u.Version <= 0 {
 		t.Errorf("%+v", u)
 	}
 	// Eine Liste in Verwendung lässt sich nicht löschen.

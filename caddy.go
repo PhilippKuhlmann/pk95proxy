@@ -25,6 +25,7 @@ func BuildCaddyConfig(hosts []Host, settings Settings, accessLog string) ([]byte
 	skipCerts := []any{}
 	tlsPolicies := []any{}
 	plainRoutes := []any{}
+	plainDomains := []any{}
 	for _, h := range hosts {
 		if !h.Enabled {
 			continue
@@ -62,6 +63,14 @@ func BuildCaddyConfig(hosts []Host, settings Settings, accessLog string) ([]byte
 			plain := h
 			plain.Domains = httpOnly
 			plainRoutes = append(plainRoutes, hostRoute(plain, settings))
+			for _, d := range httpOnly {
+				plainDomains = append(plainDomains, d)
+			}
+		}
+		if h.AllowHTTP {
+			for _, d := range h.Domains {
+				plainDomains = append(plainDomains, d)
+			}
 		}
 	}
 	// Unbekannte Hostnamen bekommen die Standardseite und erscheinen in den Zugriffen.
@@ -73,6 +82,16 @@ func BuildCaddyConfig(hosts []Host, settings Settings, accessLog string) ([]byte
 	if settings.HideServer {
 		httpsRoutes = append([]any{hideServerRoute()}, httpsRoutes...)
 		httpRoutes = append(httpRoutes, hideServerRoute())
+	}
+	// Country rules: nftables drops port 443 only, port 80 stays open for certificate validation
+	// (Caddy answers it before any route). Hosts served over plain HTTP get the same rule here.
+	if len(plainDomains) > 0 && len(settings.GeoHTTPRanges) > 0 {
+		ranges := obj{"remote_ip": obj{"ranges": settings.GeoHTTPRanges}}
+		if settings.GeoAllow {
+			ranges = obj{"not": []any{ranges}}
+		}
+		ranges["host"] = plainDomains
+		httpRoutes = append(httpRoutes, obj{"match": []any{ranges}, "handle": []any{errorHandler(403, "Forbidden")}, "terminal": true})
 	}
 	httpRoutes = append(httpRoutes, plainRoutes...)
 	if len(allDomains) > 0 {
@@ -327,8 +346,9 @@ func ipRuleRoutes(r accessRule) []any {
 func accessListRoutes(h Host) []any {
 	identity := func() obj {
 		return obj{
-			headerAuthList: []any{strconv.FormatInt(h.AccessListID, 10)},
-			headerAuthIP:   []any{"{http.vars.client_ip}"},
+			headerAuthList:   []any{strconv.FormatInt(h.AccessListID, 10)},
+			headerAuthIP:     []any{"{http.vars.client_ip}"},
+			headerAuthScheme: []any{"{http.request.scheme}"},
 		}
 	}
 	upstreams := []any{obj{"dial": authListen}}
@@ -526,6 +546,17 @@ func wrapHostRoute(h Host, inner []any) obj {
 		"handle":   []any{obj{"handler": "subroute", "routes": inner}},
 		"terminal": true,
 	}
+}
+
+// httpOnlyDomain: the first name Caddy serves only over HTTP (internal name without an uploaded
+// certificate), or "".
+func httpOnlyDomain(domains []string, files []certFile) string {
+	for _, d := range domains {
+		if !qualifiesForPublicCert(d) && !coveredByFile(files, d) {
+			return d
+		}
+	}
+	return ""
 }
 
 // qualifiesForPublicCert entspricht Caddys eigener Regel: Für interne Namen stellt Let's Encrypt

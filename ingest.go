@@ -365,14 +365,101 @@ func (d *DB) insertRequests(ctx context.Context, rows []RequestRow, inode uint64
 // --- Wartung -------------------------------------------------------------
 
 func (a *App) runMaintenance(ctx context.Context) {
+	last := time.Time{}
 	for {
-		a.prune(ctx)
+		if time.Since(last) >= time.Hour {
+			a.prune(ctx)
+			last = time.Now()
+		}
+		// More often than the rest: a flood of requests must not fill the disk within the hour.
+		a.enforceDBLimit(ctx)
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Hour):
+		case <-time.After(dbLimitCheckEvery):
 		}
 	}
+}
+
+const (
+	// defaultDBMaxBytes: upper limit for the database (PK95PROXY_DB_MAX_GB). A stored request takes
+	// about 400 bytes with its indexes, so this holds around 10 million requests.
+	defaultDBMaxBytes = 4 << 30
+	dbLimitCheckEvery = 10 * time.Minute
+)
+
+// dbMaxBytes: the configured limit in bytes; 0 switches it off.
+func dbMaxBytes() int64 {
+	v := strings.TrimSpace(envValue("DB_MAX_GB"))
+	if v == "" {
+		return defaultDBMaxBytes
+	}
+	gb, err := strconv.ParseFloat(v, 64)
+	if err != nil || gb < 0 {
+		log.Printf("PK95PROXY_DB_MAX_GB: %q ist keine Zahl, es gilt der Standard", v)
+		return defaultDBMaxBytes
+	}
+	return int64(gb * (1 << 30))
+}
+
+// usedBytes: pages in use. Deleted rows free pages for new ones, the file itself does not shrink.
+func (d *DB) usedBytes() (int64, error) {
+	var pages, free, size int64
+	if err := d.sql.QueryRow(`PRAGMA page_count`).Scan(&pages); err != nil {
+		return 0, err
+	}
+	if err := d.sql.QueryRow(`PRAGMA freelist_count`).Scan(&free); err != nil {
+		return 0, err
+	}
+	if err := d.sql.QueryRow(`PRAGMA page_size`).Scan(&size); err != nil {
+		return 0, err
+	}
+	return (pages - free) * size, nil
+}
+
+// enforceDBLimit deletes the oldest requests and WAF events, one hour at a time, until the database
+// is back below its limit (with 5 % room, so it does not run again right away). Only when the limit
+// is exceeded; the retention days stay as they are.
+func (a *App) enforceDBLimit(ctx context.Context) {
+	limit := a.dbMaxBytes
+	if limit <= 0 {
+		return
+	}
+	used, err := a.db.usedBytes()
+	if err != nil || used <= limit {
+		return
+	}
+	target := limit / 20 * 19
+	log.Printf("Wartung: Die Datenbank belegt %d MB, Obergrenze %d MB. Die ältesten Zugriffe werden gelöscht.", used>>20, limit>>20)
+	deleted := int64(0)
+	for used > target && ctx.Err() == nil {
+		var oldest sql.NullInt64
+		if err := a.db.sql.QueryRow(`SELECT MIN(ts) FROM (SELECT MIN(ts) AS ts FROM requests UNION ALL SELECT MIN(ts) FROM waf_events)`).Scan(&oldest); err != nil || !oldest.Valid {
+			break
+		}
+		cutoff := oldest.Int64 + time.Hour.Milliseconds()
+		for _, q := range []string{
+			`DELETE FROM requests WHERE id IN (SELECT id FROM requests WHERE ts < ? LIMIT 10000)`,
+			`DELETE FROM waf_events WHERE id IN (SELECT id FROM waf_events WHERE ts < ? LIMIT 10000)`,
+		} {
+			for ctx.Err() == nil {
+				res, err := a.db.sql.Exec(q, cutoff)
+				if err != nil {
+					log.Printf("Wartung: %v", err)
+					return
+				}
+				n, _ := res.RowsAffected()
+				deleted += n
+				if n == 0 {
+					break
+				}
+			}
+		}
+		if used, err = a.db.usedBytes(); err != nil {
+			return
+		}
+	}
+	log.Printf("Wartung: %d ältere Einträge gelöscht, die Datenbank belegt jetzt %d MB.", deleted, used>>20)
 }
 
 // prune löscht in kleinen Stücken, damit das Einlesen nicht lange blockiert.
