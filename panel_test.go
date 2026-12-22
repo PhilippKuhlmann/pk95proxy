@@ -86,7 +86,7 @@ func TestBuildCaddyConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	for _, want := range []string{`"a.example.de"`, `"10.0.0.5:8443"`, `"[fd00::1]:80"`, `insecure_skip_verify`, `Strict-Transport-Security`, `client_ip`, `trusted_proxies`, `"x@example.de"`, `X-Forwarded-Scheme`, `X-Real-IP`, `"server_name": "a.example.de"`} {
+	for _, want := range []string{`"a.example.de"`, `"10.0.0.5:8443"`, `"[fd00::1]:80"`, `insecure_skip_verify`, `Strict-Transport-Security`, `client_ip`, `trusted_proxies`, `"x@example.de"`, `X-Forwarded-Scheme`, `X-Real-IP`, `"server_name": "a.example.de"`, `"trusted_proxies_strict": 1`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("%s fehlt in der Konfiguration", want)
 		}
