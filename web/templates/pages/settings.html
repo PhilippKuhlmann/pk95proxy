@@ -54,7 +54,7 @@
                 <div class="{{cls "field"}}">
                     <label class="{{cls "label"}}" for="s-proxies">Vertrauenswürdige Proxys</label>
                     <textarea id="s-proxies" rows="2" spellcheck="false" x-model="trustedProxies" placeholder="Leer lassen, wenn kein weiterer Proxy davor sitzt" class="{{cls "textarea"}}"></textarea>
-                    <span class="{{cls "hilfe"}}">Nur nötig hinter Cloudflare oder einem anderen Proxy. Dann wird die echte Client-IP aus X-Forwarded-For übernommen.</span>
+                    <span class="{{cls "hilfe"}}">Nur nötig hinter Cloudflare oder einem anderen Proxy. Dann wird die echte Client-IP aus X-Forwarded-For übernommen. Bei mehreren Proxys hintereinander alle eintragen.</span>
                 </div>
                 <div><button type="submit" :disabled="busy || !loaded" class="{{cls "btn" "md" "blue"}}">Speichern</button></div>
             </form>

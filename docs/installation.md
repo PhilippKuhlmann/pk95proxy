@@ -131,7 +131,9 @@ Router-Weiterleitungen und DNS-Umschreibungen (etwa in AdGuard) wieder auf `192.
    `trusted_proxies` von Home Assistant entfernen.
 
 Hinter Cloudflare oder einem anderen vorgeschalteten Proxy dessen IP-Bereiche unter *Einstellungen →
-Vertrauenswürdige Proxys* eintragen. Sonst erscheint in der Statistik die IP des Proxys. Geräte, die
+Vertrauenswürdige Proxys* eintragen. Sonst erscheint in der Statistik die IP des Proxys. Sitzen mehrere Proxys
+hintereinander, gehören alle in die Liste: Als Besucher gilt der hinterste Eintrag in X-Forwarded-For, der kein
+eingetragener Proxy ist. Was davor steht, kann der Besucher selbst setzen und zählt nicht. Geräte, die
 den Router statt des internen DNS nutzen, kommen über die öffentliche IP (Hairpin-NAT) und erscheinen
 mit der Adresse des Routers, hier `192.0.2.1`.
 

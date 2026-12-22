@@ -111,11 +111,8 @@ func BuildCaddyConfig(hosts []Host, settings Settings, accessLog string) ([]byte
 		httpsServer["errors"] = errorRoutes
 		httpServer["errors"] = errorRoutes
 	}
-	if len(settings.TrustedProxies) > 0 {
-		trusted := obj{"source": "static", "ranges": settings.TrustedProxies}
-		httpsServer["trusted_proxies"] = trusted
-		httpServer["trusted_proxies"] = trusted
-	}
+	setTrustedProxies(httpsServer, settings)
+	setTrustedProxies(httpServer, settings)
 
 	// Keine lokale CA (pki, Issuer "internal"): Unbekannte Namen und Aufrufe per IP-Adresse scheitern
 	// auf Port 443 schon beim Verbindungsaufbau, weil es für sie kein Zertifikat gibt. Die
@@ -288,6 +285,19 @@ func tlsBindingRoute(h Host) obj {
 		"handle":   []any{errorHandler(421, "Misdirected Request")},
 		"terminal": true,
 	}
+}
+
+// setTrustedProxies: Requests from these proxies carry the visitor's address in X-Forwarded-For.
+// Caddy reads the header from the right and takes the first address that is not a trusted proxy
+// itself (trusted_proxies_strict). Entries to the left of it come from the client and are ignored.
+// This address is client_ip everywhere: access lists, WAF bypass, error pages, X-Real-IP, the login
+// service of access lists and the access log (statistics, IP bans).
+func setTrustedProxies(server obj, settings Settings) {
+	if len(settings.TrustedProxies) == 0 {
+		return
+	}
+	server["trusted_proxies"] = obj{"source": "static", "ranges": settings.TrustedProxies}
+	server["trusted_proxies_strict"] = 1
 }
 
 // accessRule ist das, was die Caddy-Konfiguration von einer Zugriffsliste braucht.
