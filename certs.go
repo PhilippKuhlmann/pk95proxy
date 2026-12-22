@@ -239,6 +239,15 @@ func (a *App) caddySettings(q querier) (Settings, error) {
 			s.CertFiles = append(s.CertFiles, certFile{Cert: cert, Key: key, Domains: c.Domains})
 		}
 	}
+	// Country rule for hosts served over plain HTTP (see BuildCaddyConfig), only when there are any.
+	if len(s.GeoCountries) > 0 {
+		for _, h := range hosts {
+			if h.Enabled && (h.AllowHTTP || httpOnlyDomain(h.Domains, s.CertFiles) != "") {
+				s.GeoHTTPRanges = a.geoHTTPRanges(s.GeoAllow, s.GeoCountries)
+				break
+			}
+		}
+	}
 	return s, nil
 }
 

@@ -48,6 +48,9 @@ const (
 
 	headerAuthList = "X-Pp-List"
 	headerAuthIP   = "X-Pp-Client-Ip"
+	// Scheme of the visitor's request, set by Caddy. Configurations from before 1.18 do not send
+	// it; then the request counts as HTTPS as before.
+	headerAuthScheme = "X-Pp-Scheme"
 
 	authMaxForm = 64 << 10
 	// bcrypt ist absichtlich teuer. Mehr gleichzeitige Prüfungen würden den Proxy bremsen.
@@ -316,7 +319,8 @@ button:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
 <h1>{{.Title}}</h1>
 <p class="host">{{.Host}}</p>
 {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
-{{if .Logout}}<p class="note">{{if .LoggedIn}}Du bist angemeldet.{{else}}Du bist abgemeldet.{{end}}</p>
+{{if .NoTLS}}<p class="note">Anmeldung nur über HTTPS. Diese Adresse hat kein Zertifikat, das Passwort ginge unverschlüsselt durchs Netz.</p>
+{{else if .Logout}}<p class="note">{{if .LoggedIn}}Du bist angemeldet.{{else}}Du bist abgemeldet.{{end}}</p>
 {{if .LoggedIn}}<button type="submit">Abmelden</button>{{end}}
 {{else}}<input type="hidden" name="next" value="{{.Next}}">
 <label>Benutzername<input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></label>
@@ -330,7 +334,12 @@ button:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
 type authPageData struct {
 	Title, Host, Action, Next, Error string
 	Logout, LoggedIn                 bool
+	// NoTLS: plain HTTP, no password form. The session cookie needs HTTPS anyway.
+	NoTLS bool
 }
+
+// plainHTTP: the visitor reached the host without TLS (an internal name without a certificate).
+func plainHTTP(r *http.Request) bool { return r.Header.Get(headerAuthScheme) == "http" }
 
 func (s *authServer) renderPage(w http.ResponseWriter, code int, d authPageData) {
 	h := w.Header()
@@ -375,6 +384,12 @@ func (s *authServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page := authPageData{Title: listTitle(l), Host: requestHost(r), Action: authLoginPath}
+	// No password over plain HTTP, neither as a form nor as a submitted one.
+	if plainHTTP(r) {
+		page.NoTLS = true
+		s.renderPage(w, http.StatusForbidden, page)
+		return
+	}
 	if r.Method != http.MethodPost {
 		page.Next = safeNext(r.URL.Query().Get("next"))
 		// Schon drin: Keine Login-Seite zeigen. Bei "eine Bedingung genügt" reicht auch die Adresse.

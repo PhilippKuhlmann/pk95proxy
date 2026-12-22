@@ -24,7 +24,9 @@ Verbindungen werden per `nftables` auf Port 443 verworfen (TCP und UDP), bevor s
 Hosts. Die Länderzuordnung stammt aus der DB-IP-Datenbank und ist nicht perfekt.
 
 - **Port 80 bleibt offen:** Let's Encrypt prüft von Servern in mehreren Ländern aus, dort gibt es nur die Weiterleitung
-  auf HTTPS. Mit aktiver Sperre ist die Prüfung über Port 443 (`tls-alpn`) abgeschaltet.
+  auf HTTPS. Mit aktiver Sperre ist die Prüfung über Port 443 (`tls-alpn`) abgeschaltet. Hosts, die auch über HTTP
+  antworten („HTTPS erzwingen“ aus oder interne Namen), weist Caddy auf Port 80 nach denselben Ländern ab. Die Prüfung
+  von Let's Encrypt kommt trotzdem durch, Caddy beantwortet sie vor allen Regeln.
 - **Keine Selbstaussperrung im LAN:** Private Adressbereiche können nie gesperrt werden.
 - **Grenzen:** Eine Sperre hält keine gezielten Angreifer auf (VPN, Cloud-Server im erlaubten Land). Gesperrte Verbindungen
   erscheinen nicht in den Zugriffen, die Seite zeigt nur einen Zähler (Stand der letzten Prüfung).

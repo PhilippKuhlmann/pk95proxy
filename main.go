@@ -64,11 +64,19 @@ type App struct {
 	// Stößt nach einer Änderung sofort einen Abgleich an.
 	blocklistKick chan struct{}
 	blocklistHTTP *http.Client
-	lookupHost    func(ctx context.Context, host string) ([]string, error)
-	statusKick    chan struct{}
-	waf           wafRuntime
-	wafStats      wafStatsState
-	wafBypass     wafBypassState
+	// dbMaxBytes: upper limit for the database, see enforceDBLimit.
+	dbMaxBytes int64
+	// geoHTTP caches the country networks for plain HTTP hosts (geoHTTPRanges).
+	geoHTTP struct {
+		mu     sync.Mutex
+		key    string
+		ranges []string
+	}
+	lookupHost func(ctx context.Context, host string) ([]string, error)
+	statusKick chan struct{}
+	waf        wafRuntime
+	wafStats   wafStatsState
+	wafBypass  wafBypassState
 	// Nur für Tests: fängt WAF-Ereignisse ab, statt sie auszuliefern.
 	wafEventHook func(notifyMessage)
 
@@ -215,6 +223,7 @@ func newApp(cfg Config) *App {
 		healthKick:    make(chan struct{}, 1),
 		statusKick:    make(chan struct{}, 1),
 		blocklistKick: make(chan struct{}, 1),
+		dbMaxBytes:    dbMaxBytes(),
 		telegramAPI:   strings.TrimRight(cfg.TelegramAPI, "/"),
 		osvAPI:        "https://api.osv.dev",
 		caddyBinary:   defaultCaddyBinary,

@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -278,7 +279,25 @@ const (
 
 func newLoginLimiter() *loginLimiter { return &loginLimiter{entries: map[string]*loginAttempts{}} }
 
+// limiterKey: one entry per IPv4 address and per IPv6 /64, the smallest network a provider hands
+// out. Otherwise each address of the same network would get its own attempts.
+func limiterKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	if a = a.Unmap().WithZone(""); a.Is4() {
+		return a.String()
+	}
+	p, err := a.Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
+}
+
 func (l *loginLimiter) blocked(ip string) bool {
+	ip = limiterKey(ip)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	e := l.entries[ip]
@@ -293,6 +312,7 @@ func (l *loginLimiter) blocked(ip string) bool {
 }
 
 func (l *loginLimiter) fail(ip string) {
+	ip = limiterKey(ip)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.entries) > 10000 {
@@ -308,6 +328,7 @@ func (l *loginLimiter) fail(ip string) {
 }
 
 func (l *loginLimiter) reset(ip string) {
+	ip = limiterKey(ip)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.entries, ip)
@@ -478,6 +499,13 @@ func (a *App) saveHost(ctx context.Context, id int64, in HostInput) (Host, error
 			if users != "[]" {
 				if in.AllowHTTP {
 					return invalid("Diese Zugriffsliste hat Benutzer und braucht HTTPS, sonst ginge das Passwort unverschlüsselt durchs Netz")
+				}
+				settings, err := a.caddySettings(tx)
+				if err != nil {
+					return err
+				}
+				if d := httpOnlyDomain(in.Domains, settings.CertFiles); d != "" {
+					return invalid("Diese Zugriffsliste hat Benutzer und braucht HTTPS. %s hat kein Zertifikat, das Passwort ginge unverschlüsselt durchs Netz", d)
 				}
 			}
 		}

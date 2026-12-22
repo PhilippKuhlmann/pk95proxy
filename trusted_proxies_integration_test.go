@@ -174,3 +174,87 @@ func TestTrustedProxiesIntegration(t *testing.T) {
 		})
 	}
 }
+
+// Country rule on port 80 with the real Caddy: hosts served over plain HTTP refuse the networks of
+// the rule, other hosts keep redirecting to HTTPS (blocked there by nftables).
+//
+//	CADDY_BIN=/path/caddy go test -tags wafintegration -run GeoPlainHTTPIntegration -v .
+func TestGeoPlainHTTPIntegration(t *testing.T) {
+	bin := os.Getenv("CADDY_BIN")
+	if bin == "" {
+		t.Skip("CADDY_BIN fehlt")
+	}
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	defer backend.Close()
+	backendPort, _ := strconv.Atoi(backend.URL[strings.LastIndex(backend.URL, ":")+1:])
+	free := func() int {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		return l.Addr().(*net.TCPAddr).Port
+	}
+	dir := t.TempDir()
+	port := free()
+	c := &wafCaddy{t: t, bin: bin, dir: dir, admin: "127.0.0.1:" + strconv.Itoa(free())}
+	hosts := []Host{
+		{ID: 1, Kind: kindProxy, Enabled: true, Domains: []string{"plain.example.com"}, Scheme: "http", UpstreamHost: "127.0.0.1", UpstreamPort: backendPort, AllowHTTP: true},
+		{ID: 2, Kind: kindProxy, Enabled: true, Domains: []string{"nas.internal"}, Scheme: "http", UpstreamHost: "127.0.0.1", UpstreamPort: backendPort},
+		{ID: 3, Kind: kindProxy, Enabled: true, Domains: []string{"tls.example.com"}, Scheme: "http", UpstreamHost: "127.0.0.1", UpstreamPort: backendPort},
+	}
+	// Only the port-80 server of the real configuration, on a free port.
+	config := func(s Settings) []byte {
+		raw, err := BuildCaddyConfig(hosts, s, filepath.Join(dir, "access.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cfg map[string]any
+		_ = json.Unmarshal(raw, &cfg)
+		server := cfg["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)["http"].(map[string]any)
+		server["listen"] = []any{"127.0.0.1:" + strconv.Itoa(port)}
+		server["automatic_https"] = obj{"disable": true}
+		raw, _ = json.Marshal(obj{"admin": obj{"listen": c.admin}, "apps": obj{"http": obj{"servers": obj{"http": server}}}})
+		return raw
+	}
+	status := func(host string) int {
+		t.Helper()
+		req, _ := http.NewRequest("GET", "http://127.0.0.1:"+strconv.Itoa(port)+"/", nil)
+		req.Host = host
+		client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	// The test client is 127.0.0.1; here it stands for a visitor from a country of the rule.
+	for _, tc := range []struct {
+		name  string
+		s     Settings
+		plain int
+	}{
+		{"ohne Länderregel", Settings{}, http.StatusOK},
+		{"Sperrliste trifft", Settings{GeoCountries: []string{"XX"}, GeoHTTPRanges: []string{"127.0.0.0/8"}}, http.StatusForbidden},
+		{"Sperrliste trifft nicht", Settings{GeoCountries: []string{"XX"}, GeoHTTPRanges: []string{"198.51.100.0/24"}}, http.StatusOK},
+		{"Freigabeliste ohne Besucher", Settings{GeoCountries: []string{"XX"}, GeoAllow: true, GeoHTTPRanges: []string{"198.51.100.0/24"}}, http.StatusForbidden},
+		{"Freigabeliste mit Besucher", Settings{GeoCountries: []string{"XX"}, GeoAllow: true, GeoHTTPRanges: []string{"198.51.100.0/24", "127.0.0.0/8"}}, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if c.cmd == nil {
+				c.start(config(tc.s))
+			} else {
+				c.load(config(tc.s))
+			}
+			for _, h := range []string{"plain.example.com", "nas.internal"} {
+				if got := status(h); got != tc.plain {
+					t.Errorf("%s: %d, erwartet %d", h, got, tc.plain)
+				}
+			}
+			if got := status("tls.example.com"); got != http.StatusPermanentRedirect {
+				t.Errorf("tls.example.com: %d, erwartet Weiterleitung auf HTTPS", got)
+			}
+		})
+	}
+}

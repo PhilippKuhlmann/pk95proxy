@@ -3,7 +3,9 @@ package main
 // Verwaltung der Zugriffslisten im Panel. Eine Liste lässt sich mehreren Hosts zuweisen.
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"log"
@@ -214,9 +216,18 @@ func (a *App) saveAccessList(w http.ResponseWriter, r *http.Request, id int64, c
 			writeErr(w, err)
 			return
 		}
+		settings, err := a.caddySettings(a.db.sql)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
 		for _, h := range hosts {
 			if h.AccessListID == id && h.AllowHTTP {
 				writeErr(w, invalid("Benutzer gehen hier nicht: %s erlaubt HTTP, das Passwort ginge unverschlüsselt durchs Netz", h.Domains[0]))
+				return
+			}
+			if d := httpOnlyDomain(h.Domains, settings.CertFiles); h.AccessListID == id && d != "" {
+				writeErr(w, invalid("Benutzer gehen hier nicht: %s hat kein Zertifikat, das Passwort ginge unverschlüsselt durchs Netz", d))
 				return
 			}
 		}
@@ -232,8 +243,9 @@ func (a *App) saveAccessList(w http.ResponseWriter, r *http.Request, id int64, c
 				return
 			}
 			next.Hash = string(hash)
-			// Beendet bestehende Sitzungen dieses Benutzers.
-			next.Version++
+			// Ends existing sessions of this user. Random, not counted up: a user deleted and created
+			// again under the same name (or a reused list ID) must not revive old sessions.
+			next.Version = newSessionVersion()
 		}
 		users = append(users, next)
 	}
@@ -594,4 +606,13 @@ func (a *App) logPublishAuth() {
 	if err := a.publishAuth(); err != nil {
 		log.Printf("Zugriffslisten: %v", err)
 	}
+}
+
+// newSessionVersion: random version for a user's sessions, below 2^53 so it stays exact in JSON.
+func newSessionVersion() int {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
+	return int(binary.BigEndian.Uint64(b[:])>>12) + 1
 }
