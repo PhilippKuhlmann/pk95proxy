@@ -1,260 +1,109 @@
+{{/* Wartung (Core: internal/modules/webproxy/maintenance.templ): components with their versions, the
+   vulnerability report of PK95 Proxy and Caddy and the runs of the update service. Without Core the
+   update service also installs packages, Caddy and the panel itself; for that the operating system
+   packages and the automatic updates come along (from the earlier interface). Under Core these are
+   taken over by PK95 Core (core_mode). Refreshed every 30 s, every 3 s while a job runs; the content
+   comes from web/static/pages/updates.js. */}}
+{{define "scripts"}}
+    <link rel="stylesheet" href="{{asset "/static/pages/updates.css"}}">
+{{- end}}
 {{define "content"}}
-{{/* Wie Core: resources/views/modules/proxy/maintenance.blade.php. Ohne Core installiert der
-     Update-Dienst Pakete, Caddy und das Panel selbst; dafür kommen Betriebssystem-Pakete und
-     Automatische Updates dazu (aus der früheren Oberfläche). */}}
-<div x-data="updates">
-    <div class="{{cls "header"}}">
-        <div class="flex min-w-0 flex-col">
-            <h1 class="{{cls "h1"}}">Wartung</h1>
-            <div class="mt-0.5 text-sm text-gray-500 dark:text-gray-400">Betriebssystem, Caddy und PK95 Proxy aktualisiert der Update-Dienst auf diesem Server.</div>
+<div class="pk-pagehead">
+    <div><h1>Wartung</h1><p data-updates-sub>Betriebssystem, Caddy und PK95 Proxy aktualisiert der Update-Dienst auf diesem Server.</p></div>
+    <div class="pk-actions"><button type="button" class="pk-btn pk-btn--plain" data-update-check>{{icon "refresh"}} Jetzt prüfen</button></div>
+</div>
+{{template "load-error"}}
+<div class="pk-note pk-note--yellow" role="alert" data-agent-error hidden><div><b>Update-Dienst</b><span></span></div></div>
+<div class="pk-note" role="status" data-busy hidden><div><b><span class="pk-badge pk-badge--blue pk-badge--busy">Wird ausgeführt</span></b><span data-busy-text></span></div></div>
+<div class="pk-note" data-core-mode hidden><div><b>Updates übernimmt PK95 Core</b>Pakete, Caddy und PK95 Proxy aktualisiert PK95 Core über das Image. Die automatischen Updates stellst du in PK95 Core ein.</div></div>
+
+{{template "loading"}}
+<div class="pk-stack" data-updates hidden>
+    <div class="pk-empty" data-no-agent hidden>{{icon "refresh"}}<div><b>Noch kein Stand vorhanden</b><p>Der Update-Dienst hat noch nicht geprüft. Die Prüfung zeigt, welche Pakete, welche Caddy-Version und welche Go-Version zur Verfügung stehen.</p></div><button type="button" class="pk-btn" data-update-check>Jetzt prüfen</button></div>
+
+    {{/* ---- components with versions; an update per component */}}
+    <section class="pk-panel pk-panel--flush">
+        <div class="pk-panel__head"><div><h2 class="pk-panel__title">Komponenten</h2><p class="pk-help" data-checked></p></div></div>
+        <div class="pk-note pk-note--red px-inset" role="alert" data-check-error hidden><div><b>Prüfung fehlgeschlagen</b><span></span></div></div>
+        <div class="pk-tablewrap">
+            <table class="pk-table pk-table--stack" id="components">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Version</th>
+                        <th>Status</th>
+                        <th><span class="pk-sr">Aktionen</span></th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
         </div>
+    </section>
+
+    {{/* ---- vulnerabilities of the two binaries */}}
+    <div class="pk-grid">
+        <section class="pk-panel pk-stack" data-vulns="pk95proxy">
+            <div class="pk-panel__head"><h2 class="pk-panel__title">PK95 Proxy</h2></div>
+            <div data-vuln-state></div>
+            <ul class="pk-bullets" data-vuln-list hidden></ul>
+            <p class="pk-help" data-vuln-fix hidden>Behoben wird das mit einem Neubau: bei PK95 Proxy unter Komponenten „Neu bauen“.</p>
+            <details class="px-more"><summary data-modules-sum></summary><div class="pk-tablewrap"><table class="pk-table" data-modules><tbody></tbody></table></div></details>
+        </section>
+        <section class="pk-panel pk-stack" data-vulns="caddy" hidden>
+            <div class="pk-panel__head"><h2 class="pk-panel__title">Caddy</h2></div>
+            <div data-vuln-state></div>
+            <ul class="pk-bullets" data-vuln-list hidden></ul>
+            <p class="pk-help" data-vuln-fix hidden>Behoben wird das mit einem Neubau: im Container mit dem nächsten Image, sonst bei Caddy unter Komponenten.</p>
+            <details class="px-more"><summary data-modules-sum></summary><div class="pk-tablewrap"><table class="pk-table" data-modules><tbody></tbody></table></div></details>
+        </section>
     </div>
 
-    <template x-if="loadError">
-        <div class="{{cls "callout"}} m-3">
-            <div class="min-w-0 flex-1">
-                <div class="{{cls "calloutH"}}">Wartung konnte nicht geladen werden</div>
-                <div class="{{cls "calloutT"}}" x-text="loadError"></div>
-            </div>
-        </div>
-    </template>
-
-    <template x-if="d">
-        <div>
-            <template x-if="d.agent_error">
-                <div class="{{cls "callout"}} m-3">
-                    <div class="min-w-0 flex-1">
-                        <div class="{{cls "calloutH"}}">Update-Dienst</div>
-                        <div class="{{cls "calloutT"}}" x-text="d.agent_error"></div>
-                    </div>
+    {{/* ---- only without Core: install packages, and the automatic updates */}}
+    <div class="pk-grid" data-own-updates>
+        <section class="pk-panel pk-stack" data-packages hidden>
+            <div class="pk-panel__head"><h2 class="pk-panel__title">Betriebssystem-Pakete</h2></div>
+            <div data-packages-state></div>
+            <p class="pk-help" data-reboot hidden>Ein Neustart des Containers wird empfohlen, damit alle Aktualisierungen wirksam werden.</p>
+            <div class="pk-stack" data-packages-pending hidden>
+                <div class="pk-actions">
+                    <button type="button" class="pk-btn" data-apply="security" hidden></button>
+                    <button type="button" class="pk-btn pk-btn--plain" data-apply="all"></button>
                 </div>
-            </template>
-            <template x-if="busy">
-                <div class="{{cls "info"}} m-3">
-                    <div class="min-w-0 flex-1">
-                        <div class="{{cls "infoH"}}">Läuft</div>
-                        <div class="{{cls "infoT"}}">
-                            <span class="flex items-center gap-2"><span class="h-2 w-2 animate-pulse rounded-full" :class="pf.dot('warn')"></span><span x-text="busyText()"></span></span>
-                        </div>
-                    </div>
-                </div>
-            </template>
-
-            <template x-if="!agent">
-                <div class="{{cls "panel" "p-weit"}} m-3">
-                    <div class="text-center">
-                        <div class="{{cls "h2"}}">Noch kein Stand vorhanden</div>
-                        <p class="mx-auto mt-2 max-w-xl text-sm {{cls "muted"}}">Der Update-Dienst hat noch nicht geprüft. Die Prüfung zeigt, welche Pakete, welche Caddy-Version und welche Go-Version zur Verfügung stehen.</p>
-                        <button type="button" x-on:click="request('check')" :disabled="busy" class="{{cls "btn" "md" "blue"}} mt-4" x-text="busy ? 'Prüfung läuft …' : 'Jetzt prüfen'"></button>
-                    </div>
-                </div>
-            </template>
-
-            {{/* Erst ab xl nebeneinander: Die Komponenten haben ohne Core mehr Spalten als in Core. */}}
-            <div class="grid grid-cols-1 xl:grid-cols-2">
-                <div class="{{cls "panel" "p-normal"}} m-3 overflow-x-auto">
-                    <div class="flex items-center justify-between gap-2">
-                        <div class="{{cls "h2"}}">Komponenten</div>
-                        <button type="button" x-on:click="request('check')" :disabled="busy" class="{{cls "btn" "sm" "gray"}}">Jetzt prüfen</button>
-                    </div>
-                    <template x-if="agent && agent.checked_at">
-                        <p class="mt-1 text-xs text-gray-500" x-text="'Zuletzt geprüft: ' + pf.stamp(agent.checked_at) + ' · Debian ' + agent.debian + ' · Kernel ' + agent.kernel + ' (kommt vom Proxmox-Host)'"></p>
-                    </template>
-                    <template x-if="agent && agent.check_error">
-                        <p class="mt-1 text-xs text-rose-700 dark:text-rose-300" x-text="agent.check_error"></p>
-                    </template>
-                    <table class="mt-3 w-full text-left text-sm">
-                        <thead class="text-xs text-gray-500"><tr><th class="py-1 pr-3">Name</th><th class="py-1 pr-3">Version</th><th class="py-1 pr-3">Status</th><th class="py-1"></th></tr></thead>
-                        <tbody class="{{cls "tbody"}}">
-                            <template x-for="c in components()" :key="c.name">
-                                <tr>
-                                    <td class="py-2 pr-3" x-text="c.name"></td>
-                                    <td class="py-2 pr-3 font-mono text-xs" x-text="c.installed || '–'"></td>
-                                    <td class="py-2 pr-3">
-                                        <span class="flex items-center gap-2 text-xs"><span class="h-2 w-2 shrink-0 rounded-full" :class="pf.dot(c.available ? (c.security ? 'bad' : 'warn') : 'good')"></span><span x-text="c.available ? (c.security ? 'Sicherheitsupdate' : 'Update verfügbar') : 'Aktuell'"></span></span>
-                                        <template x-if="c.available"><div class="mt-0.5 font-mono text-xs text-gray-500" x-text="'→ ' + c.available"></div></template>
-                                    </td>
-                                    <td class="py-2 text-right">
-                                        <template x-if="c.action">
-                                            <button type="button" x-on:click="askApply(c.action, 1)" :disabled="busy" class="{{cls "btn" "sm" "gray"}} whitespace-nowrap" x-text="c.action === 'panel' ? 'Neu bauen' : 'Aktualisieren'"></button>
-                                        </template>
-                                    </td>
-                                </tr>
-                            </template>
-                            <tr>
-                                <td class="py-2 pr-3">Länder-Datenbank</td>
-                                <td class="py-2 pr-3 font-mono text-xs" x-text="d.geoip_date ? pf.date(d.geoip_date) : '–'"></td>
-                                <td class="py-2 pr-3"><span class="flex items-center gap-2 text-xs"><span class="h-2 w-2 shrink-0 rounded-full" :class="pf.dot(d.geoip_date ? 'good' : 'warn')"></span><span x-text="d.geoip_date ? 'Monatlich automatisch' : 'Fehlt'"></span></span></td>
-                                <td class="py-2 text-right">
-                                    <button type="button" x-on:click="askGeoip()" :disabled="busy" class="{{cls "btn" "sm" "gray"}}">Aktualisieren</button>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-
-                <div class="{{cls "panel" "p-normal"}} m-3">
-                    <div class="{{cls "h2"}}">PK95 Proxy</div>
-                    <div class="mt-2 flex items-center gap-2 text-sm">
-                        <span class="h-2 w-2 shrink-0 rounded-full" :class="pf.dot(vulnTone())"></span>
-                        <span x-text="vulnText()"></span>
-                    </div>
-                    <template x-if="vulns().length">
-                        <div>
-                            <ul class="mt-2 list-disc pl-5 text-xs">
-                                <template x-for="(x, i) in vulns()" :key="i">
-                                    <li><a :href="'https://osv.dev/vulnerability/' + encodeURIComponent(x.id)" target="_blank" rel="noopener noreferrer" class="text-cerulean-700 hover:underline dark:text-cerulean-300" x-text="x.id"></a> <span x-text="'in ' + x.module + ' ' + x.version"></span></li>
-                                </template>
-                            </ul>
-                            <p class="mt-2 text-xs text-gray-500">Behoben wird das mit einem Neubau: bei PK95 Proxy unter Komponenten „Neu bauen“.</p>
-                        </div>
-                    </template>
-                    <details class="mt-3">
-                        <summary class="cursor-pointer text-sm text-cerulean-700 dark:text-cerulean-300" x-text="'Gebaut mit ' + d.go_version + ', ' + (d.modules || []).length + ' Bibliotheken'"></summary>
-                        <table class="mt-2 w-full text-left text-xs">
-                            <tbody>
-                                <template x-for="m in (d.modules || [])" :key="m.path">
-                                    <tr><td class="break-all py-0.5 pr-3" x-text="m.path"></td><td class="py-0.5 font-mono" x-text="m.version"></td></tr>
-                                </template>
-                            </tbody>
+                <details class="px-more"><summary data-packages-sum></summary>
+                    <div class="pk-tablewrap px-scroll">
+                        <table class="pk-table" id="upgrades">
+                            <thead><tr><th>Paket</th><th>Von</th><th>Auf</th><th>Art</th></tr></thead>
+                            <tbody></tbody>
                         </table>
-                    </details>
-                </div>
-
-                <template x-if="d.caddy_go_version">
-                <div class="{{cls "panel" "p-normal"}} m-3">
-                    <div class="{{cls "h2"}}">Caddy</div>
-                    <div class="mt-2 flex items-center gap-2 text-sm">
-                        <span class="h-2 w-2 shrink-0 rounded-full" :class="pf.dot(vulnTone('caddy'))"></span>
-                        <span x-text="vulnText('caddy')"></span>
                     </div>
-                    <template x-if="vulns('caddy').length">
-                        <div>
-                            <ul class="mt-2 list-disc pl-5 text-xs">
-                                <template x-for="(x, i) in vulns('caddy')" :key="i">
-                                    <li><a :href="'https://osv.dev/vulnerability/' + encodeURIComponent(x.id)" target="_blank" rel="noopener noreferrer" class="text-cerulean-700 hover:underline dark:text-cerulean-300" x-text="x.id"></a> <span x-text="'in ' + x.module + ' ' + x.version"></span></li>
-                                </template>
-                            </ul>
-                            <p class="mt-2 text-xs text-gray-500">Behoben wird das mit einem Neubau: im Container mit dem nächsten Image, sonst bei Caddy unter Komponenten.</p>
-                        </div>
-                    </template>
-                    <details class="mt-3">
-                        <summary class="cursor-pointer text-sm text-cerulean-700 dark:text-cerulean-300" x-text="'Gebaut mit ' + d.caddy_go_version + ', ' + (d.caddy_modules || []).length + ' Bibliotheken'"></summary>
-                        <table class="mt-2 w-full text-left text-xs">
-                            <tbody>
-                                <template x-for="m in (d.caddy_modules || [])" :key="m.path">
-                                    <tr><td class="break-all py-0.5 pr-3" x-text="m.path"></td><td class="py-0.5 font-mono" x-text="m.version"></td></tr>
-                                </template>
-                            </tbody>
-                        </table>
-                    </details>
-                </div>
-                </template>
-
-                {{/* Ab hier nur ohne Core: Pakete installieren und Automatik. */}}
-                <template x-if="agent">
-                    <div class="{{cls "panel" "p-normal"}} m-3">
-                        <div class="{{cls "h2"}}">Betriebssystem-Pakete</div>
-                        <div class="mt-2 flex items-center gap-2 text-sm">
-                            <span class="h-2 w-2 shrink-0 rounded-full" :class="pf.dot(summaryTone())"></span>
-                            <span x-text="summaryText()"></span>
-                        </div>
-                        <template x-if="agent.reboot_required">
-                            <p class="mt-2 text-xs text-gray-500">Ein Neustart des Containers wird empfohlen, damit alle Aktualisierungen wirksam werden.</p>
-                        </template>
-                        <template x-if="upgrades().length">
-                            <div>
-                                <div class="mt-3 flex flex-wrap gap-2">
-                                    <template x-if="securityCount()">
-                                        <button type="button" x-on:click="askApply('security', securityCount())" :disabled="busy" class="{{cls "btn" "md" "blue"}}" x-text="'Sicherheitsupdates installieren (' + securityCount() + ')'"></button>
-                                    </template>
-                                    <button type="button" x-on:click="askApply('all', upgrades().length)" :disabled="busy" class="{{cls "btn" "md" "gray"}}" x-text="'Alle installieren (' + upgrades().length + ')'"></button>
-                                </div>
-                                <details class="mt-3">
-                                    <summary class="cursor-pointer text-sm text-cerulean-700 dark:text-cerulean-300" x-text="'Alle ' + upgrades().length + ' ausstehenden Pakete'"></summary>
-                                    <div class="mt-2 max-h-64 overflow-auto">
-                                        <table class="w-full text-left text-xs">
-                                            <thead class="text-gray-500"><tr><th class="py-1 pr-3">Paket</th><th class="py-1 pr-3">Von</th><th class="py-1 pr-3">Auf</th><th class="py-1">Art</th></tr></thead>
-                                            <tbody class="{{cls "tbody"}}">
-                                                <template x-for="u in sortedUpgrades()" :key="u.package">
-                                                    <tr>
-                                                        <td class="py-1 pr-3" x-text="u.package"></td>
-                                                        <td class="py-1 pr-3 font-mono" x-text="u.from || 'neu'"></td>
-                                                        <td class="py-1 pr-3 font-mono" x-text="u.to"></td>
-                                                        <td class="py-1" x-text="u.security ? 'Sicherheit' : 'Update'"></td>
-                                                    </tr>
-                                                </template>
-                                            </tbody>
-                                        </table>
-                                    </div>
-                                </details>
-                            </div>
-                        </template>
-                    </div>
-                </template>
-
-                <div class="{{cls "panel" "p-normal"}} m-3">
-                    <div class="{{cls "h2"}}">Automatische Updates</div>
-                    <p class="mt-1 text-sm {{cls "muted"}}">Läuft jede Nacht zwischen 3:30 und 4:00 Uhr. Das Ergebnis erhältst du über die eingerichteten <a href="/settings" class="text-cerulean-700 hover:underline dark:text-cerulean-300">Benachrichtigungen</a>.</p>
-                    <form x-on:submit.prevent="savePolicy()" class="mt-3 flex flex-col gap-4" novalidate>
-                        <div class="{{cls "field"}}">
-                            <label class="{{cls "label"}}" for="u-os">Betriebssystem-Pakete</label>
-                            <select id="u-os" x-model="policy.os" class="{{cls "select"}}">
-                                <option value="off">Aus</option>
-                                <option value="security">Nur Sicherheitsupdates</option>
-                                <option value="all">Alle Updates</option>
-                            </select>
-                        </div>
-                        <label class="inline-flex items-start gap-2">
-                            <input type="checkbox" x-model="policy.caddy" class="{{cls "checkbox"}}">
-                            <span class="text-sm text-gray-700 dark:text-gray-300">Caddy automatisch aktualisieren (startet kurz neu, Rückfall auf die alte Version bei Fehlern)</span>
-                        </label>
-                        <label class="inline-flex items-start gap-2">
-                            <input type="checkbox" x-model="policy.panel" class="{{cls "checkbox"}}">
-                            <span class="text-sm text-gray-700 dark:text-gray-300">PK95 Proxy automatisch neu bauen (nur wenn die Tests bestehen, der Proxy läuft dabei weiter)</span>
-                        </label>
-                        <div><button type="submit" :disabled="policyBusy" class="{{cls "btn" "md" "blue"}}">Speichern</button></div>
-                    </form>
-                </div>
+                </details>
             </div>
+        </section>
 
-            <div class="{{cls "panel" "p-normal"}} m-3">
-                <div class="{{cls "h2"}}">Verlauf</div>
-                <template x-if="!runs().length">
-                    <p class="mt-2 text-sm text-gray-500">Noch keine Läufe.</p>
-                </template>
-                <template x-if="runs().length">
-                    <ol class="mt-3 divide-y divide-gray-100 text-sm dark:divide-gray-700">
-                        <template x-for="r in runs()" :key="r.id">
-                            <li class="py-2">
-                                <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
-                                    <span class="whitespace-nowrap text-xs text-gray-500 tabular-nums" x-text="pf.stamp(r.started)"></span>
-                                    <span class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot(r.ok ? 'good' : 'bad')"></span><span x-text="actionLabel(r.action)"></span></span>
-                                    <span class="text-xs text-gray-500" x-text="r.trigger"></span>
-                                    <span class="text-xs" x-text="runResult(r)"></span>
-                                </div>
-                                <template x-if="r.error"><div class="mt-1 text-xs text-rose-700 dark:text-rose-300" x-text="r.error"></div></template>
-                                <template x-if="(r.changes || []).length || r.log">
-                                    <details class="mt-1">
-                                        <summary class="cursor-pointer text-xs text-cerulean-700 dark:text-cerulean-300">Details</summary>
-                                        <template x-if="(r.changes || []).length">
-                                            <ul class="mt-1 text-xs">
-                                                <template x-for="c in r.changes" :key="c.package">
-                                                    <li class="font-mono" x-text="c.package + ': ' + (c.from || 'neu') + ' → ' + c.to"></li>
-                                                </template>
-                                            </ul>
-                                        </template>
-                                        <template x-if="r.log">
-                                            <pre class="mt-1 max-h-64 overflow-auto rounded bg-gray-50 p-2 text-xs dark:bg-gray-900" x-text="r.log"></pre>
-                                        </template>
-                                    </details>
-                                </template>
-                            </li>
-                        </template>
-                    </ol>
-                </template>
-            </div>
-        </div>
-    </template>
+        <section class="pk-panel">
+            <div class="pk-panel__head"><h2 class="pk-panel__title">Automatische Updates</h2></div>
+            <form class="pk-form" data-policy-form data-dirty-track>
+                <p class="pk-muted pk-form__wide">Läuft jede Nacht zwischen 3:30 und 4:00 Uhr. Das Ergebnis erhältst du über die eingerichteten <a href="/settings">Benachrichtigungen</a>.</p>
+                <div class="pk-field pk-form__wide">
+                    <label class="pk-label" for="u-os">Betriebssystem-Pakete</label>
+                    <select class="pk-input" id="u-os" name="os">
+                        <option value="off">Aus</option>
+                        <option value="security">Nur Sicherheitsupdates</option>
+                        <option value="all">Alle Updates</option>
+                    </select>
+                </div>
+                <label class="pk-check pk-form__wide"><input type="checkbox" name="caddy"><span>Caddy automatisch aktualisieren<small>Startet kurz neu, Rückfall auf die alte Version bei Fehlern.</small></span></label>
+                <label class="pk-check pk-form__wide"><input type="checkbox" name="panel"><span>PK95 Proxy automatisch neu bauen<small>Nur wenn die Tests bestehen, der Proxy läuft dabei weiter.</small></span></label>
+                <div class="pk-actions pk-actions--end pk-form__wide"><button type="submit" class="pk-btn">Speichern</button></div>
+            </form>
+        </section>
+    </div>
+
+    {{/* ---- the runs */}}
+    <section class="pk-panel pk-panel--flush">
+        <div class="pk-panel__head"><h2 class="pk-panel__title">Verlauf</h2></div>
+        <ul class="pk-list" data-runs></ul>
+        <p class="px-pad pk-muted" data-no-runs hidden>Noch keine Läufe.</p>
+    </section>
 </div>
 {{end}}
