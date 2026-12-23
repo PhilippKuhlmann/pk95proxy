@@ -33,11 +33,7 @@ import (
 // legacyPages: pages still in the old UI kit (web/legacy, frame web/legacy/templates/layout.html,
 // scripts web/js/pages). A converted page leaves this list; with the last one go web/legacy, web/js,
 // legacyFuncs and the 'unsafe-eval' of the old kit (TestUIDesignOnly checks both directions).
-var legacyPages = map[string]bool{
-	"overview": true, "log": true, "views": true, "health": true, "streams": true,
-	"access-lists": true, "certificates": true, "security": true, "waf": true, "error-pages": true,
-	"updates": true, "settings": true,
-}
+var legacyPages = map[string]bool{}
 
 // ---------------------------------------------------------------- assets
 
