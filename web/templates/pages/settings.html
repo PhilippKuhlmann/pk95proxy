@@ -3,9 +3,6 @@
    and the notifications by Telegram and e-mail come along; under Core there is no own interface and
    Core does both itself. Tokens and passwords are write-only (pk-secret). The values come from
    web/static/pages/settings.js. */}}
-{{define "scripts"}}
-    <link rel="stylesheet" href="{{asset "/static/pages/settings.css"}}">
-{{- end}}
 {{define "content"}}
 <div class="pk-pagehead"><div><h1>Einstellungen</h1><p>Gelten für alle Hosts und Streams dieses Servers.</p></div></div>
 {{template "load-error"}}
@@ -63,7 +60,7 @@
     </section>
 
     {{/* ---- password (only without Core) */}}
-    <section class="pk-panel px-anchor" id="passwort" data-section="password">
+    <section class="pk-panel px-jump" id="passwort" data-section="password">
         <div class="pk-panel__head"><h2 class="pk-panel__title">Passwort</h2></div>
         <form class="pk-form" data-password-form data-dirty-track>
             {{- if .MustChangePassword}}

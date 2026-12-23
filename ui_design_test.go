@@ -24,7 +24,8 @@ var (
 // designClass: a class of PK95 Design (pk, pk-…), of web/static/proxy.css (px-…) or one of the two
 // plain names the design's blocks use (a red entry of pk-menu, a blue confirm icon).
 func designClass(c string) bool {
-	return c == "pk" || strings.HasPrefix(c, "pk-") || strings.HasPrefix(c, "px-") || c == "red" || c == "blue"
+	// The bare tone names are part of pk-history (one stroke per check) and the icon colours.
+	return c == "pk" || strings.HasPrefix(c, "pk-") || strings.HasPrefix(c, "px-") || c == "red" || c == "blue" || c == "green" || c == "yellow"
 }
 
 // checkDesignOnly reports what of the old kit or which colour as a hex value is in text.
@@ -52,8 +53,6 @@ func checkDesignOnly(t *testing.T, where, text string) {
 
 // TestUIDesignOnly: the pages in PK95 Design use it alone, without the old UI kit (pk95.css,
 // pk95.js, icons.json, common.js, Tailwind classes, Alpine) and without colours as hex values.
-// The pages in legacyPages (ui_web.go) still have the old kit and are skipped; a converted page
-// leaves that list, and once it is empty the old kit itself must be gone.
 func TestUIDesignOnly(t *testing.T) {
 	sub, err := fs.Sub(webFS, "web")
 	if err != nil {
@@ -74,30 +73,17 @@ func TestUIDesignOnly(t *testing.T) {
 		t.Errorf("web/ui/logos: nur das Logo von Proxy, nicht %d Dateien", len(logos))
 	}
 
-	// legacyPages: only real pages, and the old kit only while one of them is left.
-	known := map[string]bool{accountPage.Key: true}
-	for _, p := range uiPages() {
-		known[p.Key] = true
-	}
-	for key := range legacyPages {
-		if !known[key] {
-			t.Errorf("legacyPages: %q ist keine Seite", key)
-		}
-	}
-	if len(legacyPages) == 0 {
-		for _, dir := range []string{"legacy", "js"} {
-			if _, err := fs.Stat(sub, dir); err == nil {
-				t.Errorf("web/%s: Keine Seite braucht das alte Kit mehr, es muss weg", dir)
-			}
+	// The old kit and its folders are gone.
+	for _, dir := range []string{"legacy", "js"} {
+		if _, err := fs.Stat(sub, dir); err == nil {
+			t.Errorf("web/%s: Das alte Kit muss weg", dir)
 		}
 	}
 
 	// The files of the pages in PK95 Design ...
 	files := []string{"templates/layout.html", "templates/error.html", "templates/login.html"}
 	for _, p := range append(uiPages(), accountPage) {
-		if !legacyPages[p.Key] {
-			files = append(files, "templates/pages/"+p.Key+".html")
-		}
+		files = append(files, "templates/pages/"+p.Key+".html")
 	}
 	partials, _ := fs.Glob(sub, "templates/partials/*.html")
 	files = append(files, partials...)
@@ -123,9 +109,6 @@ func TestUIDesignOnly(t *testing.T) {
 	pages := map[string]string{"/login": get(h, "/login", "").Body.String()}
 	token := login(t, h)
 	for _, p := range append(uiPages(), accountPage) {
-		if legacyPages[p.Key] {
-			continue
-		}
 		w := get(h, p.Path, token)
 		if w.Code != http.StatusOK {
 			t.Errorf("%s: %d", p.Path, w.Code)

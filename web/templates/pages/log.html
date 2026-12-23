@@ -1,9 +1,6 @@
 {{/* Zugriffe (Core: internal/modules/webproxy/log.templ, logtable.templ): the live list of requests
    (every 2 s), filters in the address and as removable chips, hidden clients, a choice of columns,
    details per request and "Ältere laden" (up to 500). Everything comes from web/static/pages/log.js. */}}
-{{define "scripts"}}
-    <link rel="stylesheet" href="{{asset "/static/pages/log.css"}}">
-{{- end}}
 {{define "content"}}
 <div class="pk-pagehead">
     <div><h1>Zugriffe</h1><p data-log-sub>Jede Anfrage über den Proxy, die neueste oben</p></div>
@@ -87,8 +84,8 @@
 </section>
 
 {{/* the filters set, each removable; the hidden clients, each shown again with a click */}}
-<div class="pk-actions px-chips" data-filter-chips hidden></div>
-<div class="pk-actions px-chips" data-client-chips hidden></div>
+<div class="pk-actions px-fchips" data-filter-chips hidden></div>
+<div class="pk-actions px-fchips" data-client-chips hidden></div>
 {{template "load-error"}}
 
 <section class="pk-panel pk-panel--flush px-loadarea" data-log>

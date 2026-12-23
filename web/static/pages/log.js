@@ -382,13 +382,13 @@
         const list = chipList();
         const box = $('[data-filter-chips]');
         box.hidden = list.length === 0;
-        px.fill(box, html`${list.map((c) => html`<button type="button" class="pk-tag px-chip" data-filter-chip="${c.key}" aria-label="${'Filter ' + c.text + ' entfernen'}" data-pk-tip="Filter entfernen"><span>${c.text}</span>${icon('x')}</button>`)}
+        px.fill(box, html`${list.map((c) => html`<button type="button" class="pk-tag px-fchip" data-filter-chip="${c.key}" aria-label="${'Filter ' + c.text + ' entfernen'}" data-pk-tip="Filter entfernen"><span>${c.text}</span>${icon('x')}</button>`)}
             ${list.length > 1 ? html`<button type="button" class="pk-link pk-small" data-clear-filters>Alle entfernen</button>` : ''}`);
         const n = state.hidden.length;
         const hiddenBox = $('[data-client-chips]');
         hiddenBox.hidden = n === 0;
         px.fill(hiddenBox, html`<span class="pk-small pk-muted">${n === 1 ? '1 Client ausgeblendet:' : n + ' Clients ausgeblendet:'}</span>
-            ${state.hidden.map((c) => html`<button type="button" class="pk-tag px-chip" data-show-client="${c}" aria-label="${'Client ' + c + ' wieder zeigen'}" data-pk-tip="Wieder zeigen"><span>${c}</span>${icon('x')}</button>`)}
+            ${state.hidden.map((c) => html`<button type="button" class="pk-tag px-fchip" data-show-client="${c}" aria-label="${'Client ' + c + ' wieder zeigen'}" data-pk-tip="Wieder zeigen"><span>${c}</span>${icon('x')}</button>`)}
             <button type="button" class="pk-link pk-small" data-show-all>Alle zeigen</button>`);
     }
 

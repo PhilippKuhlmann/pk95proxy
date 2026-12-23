@@ -2,9 +2,6 @@
    only Core has): what each domain of the hosts gets, Let's Encrypt for other applications (download
    of the full chain and the private key) and uploaded certificates. Refreshed every 30 s; the rows
    come from web/static/pages/certificates.js. */}}
-{{define "scripts"}}
-    <link rel="stylesheet" href="{{asset "/static/pages/certificates.css"}}">
-{{- end}}
 {{define "content"}}
 <div class="pk-pagehead">
     <div><h1>Zertifikate</h1><p>Was Besucher deiner Hosts bekommen, Let's Encrypt für andere Anwendungen und eigene Zertifikate.</p></div>

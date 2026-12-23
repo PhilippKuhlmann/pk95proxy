@@ -1,9 +1,6 @@
 {{/* Zugriffslisten (Core: internal/modules/webproxy/access_lists.templ): lists with users and IP rules
    that protect hosts, and the built-in list "Intern" with the internal networks; the list dialog.
    Passwords are write-only. The rows and the dialog's values come from web/static/pages/access-lists.js. */}}
-{{define "scripts"}}
-    <link rel="stylesheet" href="{{asset "/static/pages/access-lists.css"}}">
-{{- end}}
 {{define "content"}}
 <div class="pk-pagehead">
     <div><h1>Zugriffslisten</h1><p>Schützen Hosts mit Benutzern und IP-Regeln. Besucher sehen statt des Browser-Dialogs eine eigene Login-Seite.</p></div>

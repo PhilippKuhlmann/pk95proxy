@@ -1,9 +1,0 @@
-/*
- * Zugriffslisten: what the PK95 Design blocks leave to this page. Colours only via var(--pk-…).
- */
-
-/* missing block: a row of fields that belong together in a list you can add to and remove from
-   (user name, password, remove button); one column under 640 px */
-.px-user { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: start; gap: var(--pk-space-2); }
-.px-user > .pk-iconbtn { align-self: end; margin-bottom: 4px; }
-@media (max-width: 640px) { .px-user { grid-template-columns: minmax(0, 1fr) auto; } .px-user > .pk-field:nth-child(2) { grid-row: 2; } }

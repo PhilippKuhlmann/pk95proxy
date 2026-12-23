@@ -1,9 +1,6 @@
 {{/* Overview (Core: internal/modules/webproxy/overview.templ, charts.templ): problems first, then the
    key figures (each a way to its page), the charts, the map and the top lists. Range, host and bots
    stay in the address (?range=, ?host=, ?hide_bots=1); everything comes from web/static/pages/overview.js. */}}
-{{define "scripts"}}
-    <link rel="stylesheet" href="{{asset "/static/pages/overview.css"}}">
-{{- end}}
 {{define "content"}}
 <div class="pk-pagehead">
     <div><h1>Übersicht</h1><p data-ov-sub>Anfragen über alle Hosts</p></div>

@@ -4233,12 +4233,11 @@ func checkJSBrackets(src string) error {
 }
 
 func TestWebScriptsBalanced(t *testing.T) {
-	// Die Skripte der Oberfläche (web/static, solange es sie gibt web/js und web/legacy/common.js);
-	// PK95 Design (web/ui) und das alte Kit (web/legacy/pk95.js) kommen fertig gebaut.
+	// Die Skripte der Oberfläche in web/static; PK95 Design (web/ui) kommt fertig gebaut.
 	var files []string
-	for _, dir := range []string{"web/static", "web/js", "web/legacy"} {
+	for _, dir := range []string{"web/static"} {
 		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() && strings.HasSuffix(path, ".js") && path != "web/legacy/pk95.js" {
+			if err == nil && !d.IsDir() && strings.HasSuffix(path, ".js") {
 				files = append(files, path)
 			}
 			return err

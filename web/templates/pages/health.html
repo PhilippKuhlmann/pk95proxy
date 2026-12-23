@@ -1,9 +1,6 @@
 {{/* Erreichbarkeit (Core: internal/modules/webproxy/health.templ): the targets of the hosts with the
    last 24 hours as a history (one stroke per half hour), uptime and answer time, then outages and
    recoveries; refreshed every 20 s. The rows come from web/static/pages/health.js. */}}
-{{define "scripts"}}
-    <link rel="stylesheet" href="{{asset "/static/pages/health.css"}}">
-{{- end}}
 {{define "content"}}
 <div class="pk-pagehead">
     <div><h1>Erreichbarkeit</h1><p data-health-sub>PK95 Proxy prüft das Ziel jedes aktiven Hosts jede Minute.</p></div>

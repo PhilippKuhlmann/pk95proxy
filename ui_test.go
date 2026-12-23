@@ -176,16 +176,12 @@ func TestUIPagesRender(t *testing.T) {
 			t.Errorf("%s: %d", p.Path, w.Code)
 			continue
 		}
-		// The old UI kit (Alpine) needs 'unsafe-eval', the pages in PK95 Design do not.
+		// PK95 Design needs neither 'unsafe-eval' nor inline scripts.
 		csp := w.Header().Get("Content-Security-Policy")
-		eval := strings.Contains(csp, "'unsafe-eval'")
-		if !strings.Contains(csp, "script-src 'self'") || eval != legacyPages[p.Key] || strings.Contains(csp, "unsafe-inline") {
+		if !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe-eval") || strings.Contains(csp, "unsafe-inline") {
 			t.Errorf("%s: CSP %q", p.Path, csp)
 		}
-		script := `/js/pages/` + p.Key + `.js`
-		if !legacyPages[p.Key] {
-			script = `/static/pages/` + p.Key + `.js?v=`
-		}
+		script := `/static/pages/` + p.Key + `.js?v=`
 		for _, want := range []string{
 			`<meta name="csrf-token" content="` + csrf + `">`,
 			"<title>" + p.Label + " · PK95 Proxy</title>",
@@ -308,7 +304,7 @@ func TestUIExpiredSession(t *testing.T) {
 func TestUICoreModeHasNoWeb(t *testing.T) {
 	a, _ := coreApp(t)
 	h := a.routes()
-	for _, path := range []string{"/", "/login", "/hosts", "/ui/pk95-ui.css", "/static/proxy.js", "/legacy/pk95.js"} {
+	for _, path := range []string{"/", "/login", "/hosts", "/ui/pk95-ui.css", "/static/proxy.js", "/static/pages/hosts.js"} {
 		if w := call(h, "GET", path, "", ""); w.Code != 404 || !strings.Contains(w.Body.String(), "PK95 Core") {
 			t.Errorf("%s unter Core: %d", path, w.Code)
 		}
@@ -364,10 +360,7 @@ func TestUIStaticAssets(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range uiPages() {
-		if !legacyPages[p.Key] {
-			continue
-		}
-		if _, err := fs.Stat(sub, "js/pages/"+p.Key+".js"); err != nil {
+		if _, err := fs.Stat(sub, "static/pages/"+p.Key+".js"); err != nil {
 			t.Errorf("Skript der Seite %s fehlt", p.Key)
 		}
 	}

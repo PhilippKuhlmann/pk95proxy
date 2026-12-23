@@ -136,7 +136,7 @@
                 ${r.error ? html`<small class="pk-error">${r.error}</small>` : ''}
                 ${details ? html`<details class="px-more"><summary>${icon('chevron-down')} Details</summary><div>
                     ${(r.changes || []).length ? html`<ul class="pk-bullets">${r.changes.map((c) => html`<li class="pk-mono">${c.package + ': ' + (c.from || 'neu') + ' → ' + c.to}</li>`)}</ul>` : ''}
-                    ${r.log ? html`<pre class="px-log">${r.log}</pre>` : ''}</div></details>` : ''}
+                    ${r.log ? html`<pre class="px-joblog">${r.log}</pre>` : ''}</div></details>` : ''}
             </div>${px.badge(r.ok ? 'green' : 'red', r.ok ? 'Erfolgreich' : 'Fehlgeschlagen')}</li>`;
     }
 

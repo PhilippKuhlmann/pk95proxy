@@ -4,7 +4,6 @@
    host) and Einstellungen (the central settings with partials/waf-tuning). The tabs load their data
    from web/static/pages/waf.js, Übersicht and Protokoll every 15 s. */}}
 {{define "scripts"}}
-    <link rel="stylesheet" href="{{asset "/static/pages/waf.css"}}">
     <script src="{{asset "/static/waf.js"}}" defer></script>
 {{- end}}
 {{define "content"}}
@@ -38,7 +37,7 @@
         <div class="pk-note pk-note--yellow" data-stats-error hidden><div><b>Zahlen nicht verfügbar</b><span></span></div></div>
         <section class="pk-panel pk-panel--flush" data-stats-loading>{{template "loading"}}</section>
         <div class="pk-stack" data-stats hidden>
-            <div class="pk-grid px-tiles" data-waf-summary>
+            <div class="pk-grid px-tiles-200" data-waf-summary>
                 <a class="pk-tile" href="/waf?tab=protokoll" data-filter="action" data-value=""><span class="pk-tile__icon">{{icon "shield"}}</span><span><b data-waf-hits>0</b><small>Treffer</small></span></a>
                 <a class="pk-tile" href="/waf?tab=protokoll&amp;action=block" data-filter="action" data-value="block"><span class="pk-tile__icon">{{icon "stop"}}</span><span><b data-waf-blocks>0</b><small>Blockiert</small></span></a>
                 <a class="pk-tile" href="/waf?tab=protokoll&amp;action=detect" data-filter="action" data-value="detect"><span class="pk-tile__icon">{{icon "eye"}}</span><span><b data-waf-detected>0</b><small>Nur erkannt</small></span></a>
@@ -65,7 +64,7 @@
     {{/* ---------------- Protokoll */}}
     <div role="tabpanel" id="waf-protokoll" aria-labelledby="wt-protokoll" class="pk-stack" hidden>
         <section class="pk-panel pk-panel--flush">
-            <div class="pk-panel__head px-filters" data-log-filters>
+            <div class="pk-panel__head px-headfilters" data-log-filters>
                 <select class="pk-input" aria-label="Host" data-log-filter="host"><option value="">Alle Hosts</option></select>
                 <select class="pk-input" aria-label="Aktion" data-log-filter="action">
                     <option value="">Erkannt und blockiert</option>

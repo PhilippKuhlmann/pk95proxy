@@ -2,9 +2,6 @@
    requests per host and day as a heat table (7 or 30 days) that scrolls inside its frame, sortable
    and limited to one host (?days=, ?metric=, ?host=, ?sort=, ?dir=). A click on a number shows who it
    was. The rows and the dialog come from web/static/pages/views.js. */}}
-{{define "scripts"}}
-    <link rel="stylesheet" href="{{asset "/static/pages/views.css"}}">
-{{- end}}
 {{define "content"}}
 <div class="pk-pagehead">
     <div><h1>Aufrufe</h1><p data-views-sub>Echte Seitenaufrufe pro Host und Tag</p></div>
@@ -42,7 +39,7 @@
     </div>
     <div class="px-pad" data-views-empty hidden></div>
     <div class="pk-panel__foot" data-views-foot hidden>
-        <span class="px-scale" aria-hidden="true">wenig<i class="px-heat1"></i><i class="px-heat2"></i><i class="px-heat3"></i><i class="px-heat4"></i><i class="px-heat5"></i><span data-views-scale></span></span>
+        <span class="px-scale-boxed" aria-hidden="true">wenig<i class="px-heat1"></i><i class="px-heat2"></i><i class="px-heat3"></i><i class="px-heat4"></i><i class="px-heat5"></i><span data-views-scale></span></span>
         <span>Ein Klick auf eine Zahl zeigt die Besucher dieses Tages.</span>
     </div>
 </section>

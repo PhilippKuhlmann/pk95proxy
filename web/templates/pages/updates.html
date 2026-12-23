@@ -4,9 +4,6 @@
    packages and the automatic updates come along (from the earlier interface). Under Core these are
    taken over by PK95 Core (core_mode). Refreshed every 30 s, every 3 s while a job runs; the content
    comes from web/static/pages/updates.js. */}}
-{{define "scripts"}}
-    <link rel="stylesheet" href="{{asset "/static/pages/updates.css"}}">
-{{- end}}
 {{define "content"}}
 <div class="pk-pagehead">
     <div><h1>Wartung</h1><p data-updates-sub>Betriebssystem, Caddy und PK95 Proxy aktualisiert der Update-Dienst auf diesem Server.</p></div>
@@ -24,7 +21,7 @@
     {{/* ---- components with versions; an update per component */}}
     <section class="pk-panel pk-panel--flush">
         <div class="pk-panel__head"><div><h2 class="pk-panel__title">Komponenten</h2><p class="pk-help" data-checked></p></div></div>
-        <div class="pk-note pk-note--red px-inset" role="alert" data-check-error hidden><div><b>Prüfung fehlgeschlagen</b><span></span></div></div>
+        <div class="pk-note pk-note--red px-inset-top" role="alert" data-check-error hidden><div><b>Prüfung fehlgeschlagen</b><span></span></div></div>
         <div class="pk-tablewrap">
             <table class="pk-table pk-table--stack" id="components">
                 <thead>

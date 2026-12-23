@@ -1,8 +1,7 @@
 // Own web interface without PK95 Core, in PK95 Design: the design package lies unchanged in web/ui
 // (served under /ui/), the pages are Go templates in web/templates, Proxy's own CSS and JS in
 // web/static (ui_web.go). Each page loads its data in the browser from the own API (/api/…) with
-// px.api() from web/static/proxy.js. Pages not yet converted (legacyPages) still use the old UI kit
-// in web/legacy. Under Core there is no such interface (coreWebOff), Core renders the pages.
+// px.api() from web/static/proxy.js. Under Core there is no such interface (coreWebOff), Core renders the pages.
 package main
 
 import (
@@ -263,7 +262,7 @@ func (a *App) renderLoginView(w http.ResponseWriter, r *http.Request, tpl *uiTem
 		tpl.errorPage(w, r, http.StatusInternalServerError, "")
 		return
 	}
-	pageHeaders(w, false)
+	pageHeaders(w)
 	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
 }
