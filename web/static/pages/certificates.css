@@ -1,0 +1,7 @@
+/*
+ * Zertifikate: what the PK95 Design blocks leave to this page. Colours only via var(--pk-…).
+ */
+
+/* missing block: a card of pk-table--stack with three row actions; the first cell keeps clear of them
+   (the same as .px-hosts in proxy.css: proposal one generic class for both) */
+@media (max-width: 640px) { .pk-table--stack.px-three td:first-child { padding-right: 112px; } }
