@@ -1,0 +1,55 @@
+/*
+ * Zugriffe: what the PK95 Design blocks leave to this page. Colours only via var(--pk-…), every rule
+ * marks a missing block. To be merged into web/static/proxy.css.
+ */
+
+/* missing block: content that is loading again dims (the old page's loading area), after 150 ms */
+.px-loadarea { transition: opacity .2s; }
+.px-loadarea[aria-busy="true"] { opacity: .5; pointer-events: none; }
+
+/* missing block: a panel of many filters; below 768 px a button opens it (Core: "Filter (n)") */
+.px-filtergrid { --pk-min: 220px; gap: var(--pk-space-3) var(--pk-space-4); }
+@media (min-width: 640px) { .px-span2 { grid-column: span 2; } }
+.px-filtertoggle { display: none; }
+@media (max-width: 767px) {
+  .px-filtertoggle { display: inline-flex; }
+  .px-filters:not([data-open]) { display: none; }
+}
+.px-day { width: 11rem; }
+/* a label with a small check box at its right end (Pfad … exakt) */
+.px-labelrow { display: flex; align-items: center; justify-content: space-between; gap: var(--pk-space-2); }
+.px-checkcell { justify-content: flex-end; padding-bottom: 10px; }
+
+/* missing block: the choice of columns in a pk-menu, check boxes in two columns */
+.px-columns .pk-menu__box { width: min(340px, calc(100vw - 24px)); }
+/* on a phone the menu opens below the row of buttons, from its left end */
+.px-anchor { position: relative; }
+@media (max-width: 640px) { .px-columns { position: static; } .px-columns .pk-menu__box { left: 0; right: auto; } }
+.px-columns__list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 8px; padding: 6px 12px; }
+.px-columns__list > .pk-check { padding: 5px 4px; border-radius: var(--pk-radius); }
+.px-columns__list > .pk-check:hover { background: var(--pk-hover); }
+.pk-menu__box p.px-columns__note { margin: 0; padding: 4px 16px 6px; border: 0; }
+
+/* missing block: removable filter chips (a grey tag with an x) and the link "Alle entfernen" */
+.px-chips { gap: var(--pk-space-2); }
+.px-chip { max-width: min(20rem, 100%); border: 0; font: inherit; font-size: var(--pk-text-small); cursor: pointer; }
+.px-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.px-chip:hover { background: var(--pk-red-soft); color: var(--pk-red-ink); }
+
+/* missing block: one request per row with many columns; addresses never break, paths break at / */
+.px-log td.px-col-path { min-width: 9rem; }
+.px-log td.px-col-host { min-width: 13rem; }
+@media (min-width: 641px) { .px-log.px-dense :is(th, td) { padding-inline: 8px; } }
+.px-log td.px-col-ua { min-width: 12rem; font-size: var(--pk-text-small); }
+.px-log tbody tr[data-row] { cursor: pointer; }
+/* rows that came with the last refresh */
+.px-log tr.px-new > td { background: var(--pk-blue-soft); }
+/* the details of a request below its row */
+.px-log tr.px-detail > td { background: var(--pk-panel-2); }
+.px-toggle .pk-icon { transition: transform .15s; }
+.px-toggle[aria-expanded="true"] .pk-icon { transform: rotate(180deg); }
+/* the client with a quick button "ausblenden" that shows on hover and focus */
+.px-client { display: inline-flex; align-items: center; gap: 4px; }
+.px-quick { width: 24px; height: 24px; opacity: 0; }
+.px-log tr:hover .px-quick, .px-quick:focus-visible { opacity: 1; }
+@media (max-width: 640px) { .px-quick { opacity: 1; } }
