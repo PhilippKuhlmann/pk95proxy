@@ -1,0 +1,9 @@
+/*
+ * Einstellungen: what the PK95 Design blocks leave to this page. Colours only via var(--pk-…).
+ */
+
+/* missing block: numbered steps of a guide (pk-bullets is for points without an order) */
+.px-steps { list-style: decimal; }
+
+/* missing block: a section that is the target of a link (#passwort) stops below the sticky top bar */
+.px-anchor { scroll-margin-top: 72px; }

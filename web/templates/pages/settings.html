@@ -1,267 +1,169 @@
+{{/* Einstellungen (Core: internal/modules/webproxy/settings.templ; site/seiten/einstellungen.html): one
+   panel per topic with its own "Speichern" bottom right. Without Core the password (anchor #passwort)
+   and the notifications by Telegram and e-mail come along; under Core there is no own interface and
+   Core does both itself. Tokens and passwords are write-only (pk-secret). The values come from
+   web/static/pages/settings.js. */}}
+{{define "scripts"}}
+    <link rel="stylesheet" href="{{asset "/static/pages/settings.css"}}">
+{{- end}}
 {{define "content"}}
-{{/* Wie Core: resources/views/modules/proxy/settings.blade.php. Ohne Core kommen danach
-     Benachrichtigungen und Passwort dazu (unter Core erledigt das Core selbst). */}}
-<div x-data="settings" data-must-change="{{.MustChangePassword}}">
-    {{template "page-header" "Einstellungen"}}
+<div class="pk-pagehead"><div><h1>Einstellungen</h1><p>Gelten für alle Hosts und Streams dieses Servers.</p></div></div>
+{{template "load-error"}}
 
-    {{template "load-error"}}
-
-    <div class="grid grid-cols-1 gap-0 lg:grid-cols-2">
-        <div class="{{cls "panel" "p-normal"}} m-3">
-            <div class="{{cls "h2"}}">Standardseite</div>
-            <p class="mt-1 text-sm {{cls "muted"}}">Diese Antwort erhält jeder, der den Server über http:// mit einem Namen oder einer IP-Adresse aufruft, für die kein Host eingerichtet ist. Über https:// kommt dann keine Verbindung zustande.</p>
-            <form x-on:submit.prevent="saveDefault()" class="mt-3 flex flex-col gap-4" novalidate>
-                <div class="{{cls "field"}}">
-                    <label class="{{cls "label"}}" for="d-action">Antwort</label>
-                    <select id="d-action" x-model="defaultAction" class="{{cls "select"}}">
-                        <option value="404">Fehlerseite 404</option>
-                        <option value="page">Eigene Seite</option>
-                        <option value="redirect">Weiterleiten</option>
-                        <option value="drop">Verbindung schließen</option>
-                    </select>
-                    <span class="{{cls "hilfe"}}" x-text="defaultAction === 'drop' ? hints.drop : hints.other"></span>
-                </div>
-                <template x-if="defaultAction === 'page'">
-                    <div class="{{cls "field"}}">
-                        <label class="{{cls "label"}}" for="d-html">HTML der Seite</label>
-                        <textarea id="d-html" rows="8" spellcheck="false" x-model="defaultHtml" placeholder="<h1>Willkommen</h1>" class="{{cls "textarea"}}"></textarea>
-                        <span class="{{cls "hilfe"}}">Höchstens 64 KB. Bilder und Schriften müssen eingebettet oder von außen geladen werden.</span>
-                    </div>
-                </template>
-                <template x-if="defaultAction === 'redirect'">
-                    <div class="{{cls "field"}}">
-                        <label class="{{cls "label"}}" for="d-url">Ziel der Weiterleitung</label>
-                        <input id="d-url" type="text" spellcheck="false" x-model="defaultRedirect" placeholder="https://www.example.com/" class="{{cls "input"}} font-mono">
-                    </div>
-                </template>
-                <div><button type="submit" :disabled="busy || !loaded" class="{{cls "btn" "md" "blue"}}">Speichern</button></div>
-            </form>
-        </div>
-
-        <div class="{{cls "panel" "p-normal"}} m-3">
-            <div class="{{cls "h2"}}">Allgemein</div>
-            <form x-on:submit.prevent="saveGeneral()" class="mt-3 flex flex-col gap-4" novalidate>
-                <div class="{{cls "field"}}">
-                    <label class="{{cls "label"}}" for="s-email">E-Mail für Let's Encrypt</label>
-                    <input id="s-email" type="email" x-model="acmeEmail" class="{{cls "input"}}">
-                    <span class="{{cls "hilfe"}}">Optional. Darüber meldet sich die Zertifizierungsstelle bei Problemen.</span>
-                </div>
-                <div class="{{cls "field"}}">
-                    <label class="{{cls "label"}}" for="s-ret">Zugriffsdaten aufbewahren (Tage)</label>
-                    <input id="s-ret" type="number" min="1" max="365" x-model="retentionDays" class="{{cls "input"}} max-w-32">
-                    <span class="{{cls "hilfe"}}">Die Daten enthalten IP-Adressen. Ältere Einträge werden stündlich gelöscht.</span>
-                </div>
-                <div class="{{cls "field"}}">
-                    <label class="{{cls "label"}}" for="s-proxies">Vertrauenswürdige Proxys</label>
-                    <textarea id="s-proxies" rows="2" spellcheck="false" x-model="trustedProxies" placeholder="Leer lassen, wenn kein weiterer Proxy davor sitzt" class="{{cls "textarea"}}"></textarea>
-                    <span class="{{cls "hilfe"}}">Nur nötig hinter Cloudflare oder einem anderen Proxy. Dann wird die echte Client-IP aus X-Forwarded-For übernommen. Bei mehreren Proxys hintereinander alle eintragen.</span>
-                </div>
-                <div><button type="submit" :disabled="busy || !loaded" class="{{cls "btn" "md" "blue"}}">Speichern</button></div>
-            </form>
-        </div>
-
-        <div class="{{cls "panel" "p-normal"}} m-3">
-            <div class="{{cls "h2"}}">System</div>
-            <template x-if="status">
-                <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
-                    <dt class="text-gray-500">Caddy</dt>
-                    <dd class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot(status.caddy_ok ? 'good' : 'bad')"></span><span x-text="status.caddy_ok ? 'Läuft' : 'Nicht erreichbar'"></span></dd>
-                    <dt class="text-gray-500">Länder-Erkennung</dt>
-                    <dd class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot(status.geoip ? 'good' : 'warn')"></span><span x-text="status.geoip ? 'Aktiv' : 'Datenbank fehlt'"></span></dd>
-                    <dt class="text-gray-500">Gespeicherte Zugriffe</dt><dd x-text="pf.num(status.rows)"></dd>
-                    <dt class="text-gray-500">Ältester Eintrag</dt><dd x-text="status.oldest_ts ? pf.date(status.oldest_ts) : '–'"></dd>
-                    <dt class="text-gray-500">Datenbankgröße</dt><dd x-text="pf.bytes(status.db_bytes)"></dd>
-                </dl>
-            </template>
-            <template x-if="loaded && !status">
-                <p class="mt-2 text-sm text-gray-500">Nicht verfügbar.</p>
-            </template>
-        </div>
-
-        {{/* Ab hier nur ohne Core: Passwort und Benachrichtigungen. */}}
-        <div id="passwort" class="{{cls "panel" "p-normal"}} m-3 scroll-mt-20">
-            <div class="{{cls "h2"}}">Passwort</div>
-            <template x-if="mustChange">
-                <div class="{{cls "callout"}} mt-3">
-                    <div class="min-w-0 flex-1">
-                        <div class="{{cls "calloutH"}}">Startpasswort ändern</div>
-                        <div class="{{cls "calloutT"}}">Das Konto nutzt noch das Startpasswort aus der Installation. Lege jetzt ein eigenes fest.</div>
-                    </div>
-                </div>
-            </template>
-            <form x-on:submit.prevent="savePassword()" class="mt-3 flex flex-col gap-4" novalidate>
-                <input type="text" name="username" autocomplete="username" value="{{.User}}" hidden>
-                <div class="{{cls "field"}}">
-                    <label class="{{cls "label"}}" for="p-current">Aktuelles Passwort</label>
-                    {{template "settings-password" (dict "id" "p-current" "model" "pwCurrent" "autocomplete" "current-password")}}
-                </div>
-                <div class="{{cls "field"}}">
-                    <label class="{{cls "label"}}" for="p-new">Neues Passwort</label>
-                    {{template "settings-password" (dict "id" "p-new" "model" "pwNew" "autocomplete" "new-password")}}
-                    <span class="{{cls "hilfe"}}">12 bis 72 Zeichen. Andere Sitzungen werden dabei abgemeldet, diese bleibt angemeldet.</span>
-                </div>
-                <div><button type="submit" :disabled="pwBusy" class="{{cls "btn" "md" "blue"}}">Passwort ändern</button></div>
-            </form>
-        </div>
-
-        <div class="{{cls "panel" "p-normal"}} m-3 lg:col-span-2">
-            <div class="{{cls "h2"}}">Benachrichtigungen</div>
-            <p class="mt-1 text-sm {{cls "muted"}}">Du erhältst eine Nachricht, wenn ein Host ausfällt und wenn er wieder erreichbar ist. Gleichzeitige Ausfälle werden zusammengefasst. Auch das Ergebnis automatischer Updates kommt auf diesem Weg.</p>
-            <form x-on:submit.prevent="saveNotify()" novalidate>
-                <div class="grid grid-cols-1 gap-8 lg:grid-cols-2">
-                    {{/* Telegram */}}
-                    <div class="flex min-w-0 flex-col gap-4">
-                        <div class="mt-4 flex flex-wrap items-center justify-between gap-2"><span class="{{cls "sectionT"}}">Telegram</span></div>
-                        <label class="inline-flex items-start gap-2">
-                            <input type="checkbox" x-model="tg.enabled" class="{{cls "checkbox"}}">
-                            <span class="text-sm text-gray-700 dark:text-gray-300">Über Telegram benachrichtigen</span>
-                        </label>
-                        <ol class="space-y-1 text-xs {{cls "muted"}}">
-                            <li class="flex gap-2"><span class="tabular-nums">1.</span><span>In Telegram mit <code class="font-mono">@BotFather</code> per <code class="font-mono">/newbot</code> einen Bot anlegen und den Token unten eintragen.</span></li>
-                            <li class="flex gap-2"><span class="tabular-nums">2.</span><span>Dem neuen Bot eine beliebige Nachricht schreiben.</span></li>
-                            <li class="flex gap-2"><span class="tabular-nums">3.</span><span>„Chat-ID finden“ klicken, dann speichern und testen.</span></li>
-                        </ol>
-                        <div class="{{cls "field"}}">
-                            <label class="{{cls "label"}}" for="n-tg-token">Bot-Token</label>
-                            {{template "settings-secret" (dict "s" "tgToken" "id" "n-tg-token" "placeholder" "123456:ABC…" "remove" "tgToken.cleared = true; tg.enabled = false")}}
-                        </div>
-                        <div class="{{cls "field"}}">
-                            <label class="{{cls "label"}}" for="n-tg-chat">Chat-ID</label>
-                            <div class="flex min-w-0 items-end gap-2">
-                                <input id="n-tg-chat" type="text" spellcheck="false" x-model="tg.chat_id" placeholder="123456789" class="{{cls "input"}} font-mono">
-                                <button type="button" x-on:click="findChats()" :disabled="chatsBusy" class="{{cls "btn" "gray"}} inline-flex shrink-0 whitespace-nowrap px-3 py-2 text-sm leading-6">Chat-ID finden</button>
-                            </div>
-                            <template x-if="chatsMsg">
-                                <span class="mt-1 block text-xs" :class="chatsMsgError ? 'text-rose-700 dark:text-rose-300' : 'text-gray-500 dark:text-gray-400'" x-text="chatsMsg"></span>
-                            </template>
-                            <template x-if="chats.length > 1">
-                                <div class="mt-2 flex flex-wrap gap-2">
-                                    <template x-for="c in chats" :key="c.id">
-                                        <button type="button" x-on:click="tg.chat_id = String(c.id)" class="rounded-full border px-3 py-1 text-xs transition-colors" :class="pf.chip(tg.chat_id === String(c.id))" x-text="(c.title || 'Chat') + ' (' + c.id + ')'"></button>
-                                    </template>
-                                </div>
-                            </template>
-                        </div>
-                        {{template "settings-channel-status" "tgStatus"}}
-                        <div class="flex flex-wrap items-center gap-3">
-                            <button type="button" x-on:click="test('telegram')" :disabled="testing" class="{{cls "btn" "sm" "gray"}}">Speichern und testen</button>
-                            <span role="status" class="text-xs" :class="tgResult.error ? 'text-rose-700 dark:text-rose-300' : 'text-gray-500 dark:text-gray-400'" x-text="tgResult.text"></span>
-                        </div>
-                    </div>
-
-                    {{/* E-Mail */}}
-                    <div class="flex min-w-0 flex-col gap-4">
-                        <div class="mt-4 flex flex-wrap items-center justify-between gap-2"><span class="{{cls "sectionT"}}">E-Mail</span></div>
-                        <label class="inline-flex items-start gap-2">
-                            <input type="checkbox" x-model="mail.enabled" class="{{cls "checkbox"}}">
-                            <span class="text-sm text-gray-700 dark:text-gray-300">Per E-Mail benachrichtigen</span>
-                        </label>
-                        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                            <div class="{{cls "field"}} sm:col-span-2">
-                                <label class="{{cls "label"}}" for="n-mail-host">Mailserver</label>
-                                <input id="n-mail-host" type="text" spellcheck="false" x-model="mail.host" placeholder="smtp.example.com" class="{{cls "input"}}">
-                            </div>
-                            <div class="{{cls "field"}}">
-                                <label class="{{cls "label"}}" for="n-mail-sec">Verschlüsselung</label>
-                                <select id="n-mail-sec" x-model="mail.security" x-on:change="securityChanged()" class="{{cls "select"}}">
-                                    <option value="starttls">STARTTLS</option>
-                                    <option value="tls">TLS</option>
-                                    <option value="none">Keine</option>
-                                </select>
-                            </div>
-                            <div class="{{cls "field"}}">
-                                <label class="{{cls "label"}}" for="n-mail-port">Port</label>
-                                <input id="n-mail-port" type="number" min="1" max="65535" x-model="mail.port" class="{{cls "input"}}">
-                            </div>
-                            <div class="{{cls "field"}}">
-                                <label class="{{cls "label"}}" for="n-mail-user">Benutzername</label>
-                                <input id="n-mail-user" type="text" autocomplete="off" spellcheck="false" x-model="mail.username" class="{{cls "input"}}">
-                            </div>
-                            <div class="{{cls "field"}}">
-                                <label class="{{cls "label"}}" for="n-mail-pass">Passwort</label>
-                                {{template "settings-secret" (dict "s" "mailPass" "id" "n-mail-pass" "placeholder" "" "remove" "mailPass.cleared = true")}}
-                            </div>
-                            <div class="{{cls "field"}}">
-                                <label class="{{cls "label"}}" for="n-mail-from">Absender</label>
-                                <input id="n-mail-from" type="email" spellcheck="false" x-model="mail.from" placeholder="proxy@example.com" class="{{cls "input"}}">
-                            </div>
-                            <div class="{{cls "field"}}">
-                                <label class="{{cls "label"}}" for="n-mail-to">Empfänger</label>
-                                <input id="n-mail-to" type="text" spellcheck="false" x-model="mail.to" placeholder="du@example.com" class="{{cls "input"}}">
-                            </div>
-                        </div>
-                        {{template "settings-channel-status" "mailStatus"}}
-                        <div class="flex flex-wrap items-center gap-3">
-                            <button type="button" x-on:click="test('email')" :disabled="testing" class="{{cls "btn" "sm" "gray"}}">Speichern und testen</button>
-                            <span role="status" class="text-xs" :class="mailResult.error ? 'text-rose-700 dark:text-rose-300' : 'text-gray-500 dark:text-gray-400'" x-text="mailResult.text"></span>
-                        </div>
-                    </div>
-                </div>
-                <div class="mt-6"><button type="submit" :disabled="busy || !notifyLoaded" class="{{cls "btn" "md" "blue"}}">Speichern</button></div>
-            </form>
-        </div>
-    </div>
-</div>
-{{end}}
-
-{{/* Passwortfeld mit Auge wie x-password-field in Core. dict "id" "model" "autocomplete" */}}
-{{define "settings-password"}}
-<div class="relative mt-1" x-data="{ show: false }">
-    <input id="{{.id}}" type="password" :type="show ? 'text' : 'password'" autocomplete="{{.autocomplete}}" spellcheck="false" x-model="{{.model}}"
-        class="w-full rounded-lg pr-10 shadow-xs dark:bg-gray-700 dark:text-gray-100 border-gray-300 dark:border-gray-700 focus:border-cerulean-500 focus:ring-cerulean-500">
-    <button type="button" x-on:click="show = !show" tabindex="-1" :aria-label="show ? 'Passwort verbergen' : 'Passwort anzeigen'"
-        class="absolute inset-y-0 right-0 flex items-center px-3 text-gray-400 hover:text-cerulean-600 focus:outline-hidden dark:text-gray-500 dark:hover:text-gray-300">
-        <span x-show="!show">{{icon "eye" "h-5 w-5"}}</span><span x-show="show" x-cloak>{{icon "eye-off" "h-5 w-5"}}</span>
-    </button>
-</div>
-{{end}}
-
-{{/* Write-only-Feld wie x-input.secret in Core: Der Wert kommt nie vom Server, nur ob einer gespeichert ist.
-     dict "s" Zustand (set, open, cleared, value) "id" "placeholder" "remove" Ausdruck */}}
-{{define "settings-secret"}}
-<div class="mt-1">
-    <template x-if="{{.s}}.cleared">
-        <div class="flex min-h-[42px] flex-wrap items-center gap-x-3 gap-y-1">
-            <span class="text-sm text-amber-800 dark:text-amber-300">Wird beim Speichern entfernt.</span>
-            <button type="button" x-on:click="{{.s}}.cleared = false" class="text-sm font-medium text-cerulean-700 hover:underline dark:text-cerulean-300">Rückgängig</button>
-        </div>
-    </template>
-    <template x-if="!{{.s}}.cleared && {{.s}}.set && !{{.s}}.open">
-        <div class="flex min-h-[42px] flex-wrap items-center gap-x-3 gap-y-1">
-            <span class="inline-flex items-center gap-1 rounded bg-green-100 px-1.5 py-0.5 text-xs font-medium text-green-800 dark:bg-green-900/60 dark:text-green-100">{{icon "check" "h-3 w-3"}}gesetzt</span>
-            <button type="button" x-on:click="{{.s}}.open = true" class="text-sm font-medium text-cerulean-700 hover:underline dark:text-cerulean-300">Ändern</button>
-            <button type="button" x-on:click="{{.remove}}" class="text-sm font-medium text-red-700 hover:underline dark:text-red-400">Entfernen</button>
-        </div>
-    </template>
-    <template x-if="!{{.s}}.cleared && (!{{.s}}.set || {{.s}}.open)">
-        <div>
-            <div class="relative" x-data="{ show: false }">
-                <input id="{{.id}}" type="password" :type="show ? 'text' : 'password'" autocomplete="new-password" spellcheck="false" placeholder="{{.placeholder}}" x-model="{{.s}}.value"
-                    class="w-full rounded-lg pr-10 shadow-xs dark:bg-gray-700 dark:text-gray-100 border-gray-300 dark:border-gray-700 focus:border-cerulean-500 focus:ring-cerulean-500">
-                <button type="button" x-on:click="show = !show" tabindex="-1" :aria-label="show ? 'Eingabe verbergen' : 'Eingabe anzeigen'"
-                    class="absolute inset-y-0 right-0 flex items-center px-3 text-gray-400 hover:text-cerulean-600 focus:outline-hidden dark:text-gray-500 dark:hover:text-gray-300">
-                    <span x-show="!show">{{icon "eye" "h-5 w-5"}}</span><span x-show="show" x-cloak>{{icon "eye-off" "h-5 w-5"}}</span>
-                </button>
+<div class="pk-stack px-narrow">
+    {{/* ---- general */}}
+    <section class="pk-panel" data-section="general">
+        <div class="pk-panel__head"><h2 class="pk-panel__title">Allgemein</h2></div>
+        <form class="pk-form" data-general-form data-dirty-track>
+            <div class="pk-field pk-form__wide">
+                <label class="pk-label" for="s-email">E-Mail für Let's Encrypt</label>
+                <input class="pk-input" id="s-email" name="acme_email" type="email" autocomplete="email" spellcheck="false" placeholder="admin@example.com">
+                <span class="pk-help">Optional. Darüber meldet sich die Zertifizierungsstelle bei Problemen.</span>
             </div>
-            <template x-if="{{.s}}.set">
-                <button type="button" x-on:click="{{.s}}.open = false; {{.s}}.value = ''" class="mt-1 text-left text-sm font-medium text-cerulean-700 hover:underline dark:text-cerulean-300">Gespeicherten Wert behalten</button>
-            </template>
-        </div>
-    </template>
-</div>
-{{end}}
+            <div class="pk-field">
+                <label class="pk-label pk-label--required" for="s-ret">Zugriffsdaten aufbewahren (Tage)</label>
+                <input class="pk-input" id="s-ret" name="retention_days" type="number" min="1" max="365" required>
+                <span class="pk-help">1 bis 365. Die Daten enthalten IP-Adressen. Ältere Einträge werden stündlich gelöscht.</span>
+            </div>
+            <div class="pk-field pk-form__wide">
+                <label class="pk-label" for="s-proxies">Vertrauenswürdige Proxys</label>
+                <textarea class="pk-input pk-mono" id="s-proxies" name="trusted_proxies" rows="2" spellcheck="false" placeholder="Leer lassen, wenn kein weiterer Proxy davor sitzt"></textarea>
+                <span class="pk-help">Nur nötig hinter Cloudflare oder einem anderen Proxy. Dann wird die echte Client-IP aus X-Forwarded-For übernommen. Bei mehreren Proxys hintereinander alle eintragen.</span>
+            </div>
+            <div class="pk-actions pk-actions--end pk-form__wide"><button type="submit" class="pk-btn">Speichern</button></div>
+        </form>
+    </section>
 
-{{/* Stand eines Kanals: letzter Versand oder letzter Fehler. Argument: Name des Zustands. */}}
-{{define "settings-channel-status"}}
-<div class="text-xs">
-    <template x-if="{{.}}.last_error">
-        <span class="flex items-start gap-2"><span class="mt-1 h-2 w-2 shrink-0 rounded-full" :class="pf.dot('bad')"></span><span x-text="'Letzter Versand fehlgeschlagen: ' + {{.}}.last_error"></span></span>
-    </template>
-    <template x-if="!{{.}}.last_error && {{.}}.last_ok">
-        <span class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot('good')"></span><span x-text="'Zuletzt versendet: ' + pf.stamp({{.}}.last_ok)"></span></span>
-    </template>
-    <template x-if="!{{.}}.last_error && !{{.}}.last_ok">
-        <span class="{{cls "muted"}}">Noch keine Nachricht wegen eines Ausfalls versendet.</span>
-    </template>
+    {{/* ---- default page */}}
+    <section class="pk-panel" data-section="default">
+        <div class="pk-panel__head"><h2 class="pk-panel__title">Standardseite</h2></div>
+        <form class="pk-form" data-default-form data-dirty-track>
+            <p class="pk-muted pk-form__wide">Diese Antwort erhält jeder, der den Server über http:// mit einem Namen oder einer IP-Adresse aufruft, für die kein Host eingerichtet ist. Über https:// kommt dann keine Verbindung zustande.</p>
+            <div class="pk-field pk-form__wide">
+                <label class="pk-label" for="d-action">Antwort</label>
+                <select class="pk-input" id="d-action" name="default_action">
+                    <option value="404">Fehlerseite 404</option>
+                    <option value="page">Eigene Seite</option>
+                    <option value="redirect">Weiterleiten</option>
+                    <option value="drop">Verbindung schließen</option>
+                </select>
+                <span class="pk-help" data-default-hint></span>
+            </div>
+            <div class="pk-field pk-form__wide" data-default-only="page">
+                <label class="pk-label pk-label--required" for="d-html">HTML der Seite</label>
+                <textarea class="pk-input pk-mono" id="d-html" name="default_html" rows="8" spellcheck="false" placeholder="&lt;h1&gt;Willkommen&lt;/h1&gt;" required data-pk-error="Bitte den Inhalt der Standardseite eingeben."></textarea>
+                <span class="pk-help">Höchstens 64 KB. Bilder und Schriften müssen eingebettet oder von außen geladen werden.</span>
+            </div>
+            <div class="pk-field pk-form__wide" data-default-only="redirect">
+                <label class="pk-label pk-label--required" for="d-url">Ziel der Weiterleitung</label>
+                <input class="pk-input pk-mono" id="d-url" name="default_redirect" type="text" spellcheck="false" placeholder="https://www.example.com/" required pattern="https?://\S+" data-pk-error="Bitte eine vollständige Adresse mit http:// oder https:// angeben, zum Beispiel https://www.example.com/">
+            </div>
+            <div class="pk-actions pk-actions--end pk-form__wide"><button type="submit" class="pk-btn">Speichern</button></div>
+        </form>
+    </section>
+
+    {{/* ---- password (only without Core) */}}
+    <section class="pk-panel px-anchor" id="passwort" data-section="password">
+        <div class="pk-panel__head"><h2 class="pk-panel__title">Passwort</h2></div>
+        <form class="pk-form" data-password-form data-dirty-track>
+            {{- if .MustChangePassword}}
+            <div class="pk-note pk-note--yellow pk-form__wide" role="alert" data-must-change><div><b>Startpasswort ändern</b>Das Konto nutzt noch das Startpasswort aus der Installation. Lege jetzt ein eigenes fest.</div></div>
+            {{- end}}
+            <input type="text" name="username" autocomplete="username" value="{{.User}}" hidden>
+            <div class="pk-field">
+                <label class="pk-label pk-label--required" for="p-current">Aktuelles Passwort</label>
+                <div class="pk-inputwrap"><input class="pk-input" id="p-current" name="current" type="password" autocomplete="current-password" spellcheck="false" required data-pk-error="Bitte das aktuelle Passwort eingeben."><button type="button" class="pk-iconbtn" data-pk-password aria-pressed="false" aria-label="Passwort anzeigen">{{icon "eye"}}</button></div>
+            </div>
+            <div class="pk-field">
+                <label class="pk-label pk-label--required" for="p-new">Neues Passwort</label>
+                <div class="pk-inputwrap"><input class="pk-input" id="p-new" name="new" type="password" autocomplete="new-password" spellcheck="false" required minlength="12" maxlength="72" data-pk-error="Das neue Passwort muss 12 bis 72 Zeichen lang sein."><button type="button" class="pk-iconbtn" data-pk-password aria-pressed="false" aria-label="Passwort anzeigen">{{icon "eye"}}</button></div>
+                <span class="pk-help">12 bis 72 Zeichen. Andere Sitzungen werden dabei abgemeldet, diese bleibt angemeldet.</span>
+            </div>
+            <div class="pk-actions pk-actions--end pk-form__wide"><button type="submit" class="pk-btn">Passwort ändern</button></div>
+        </form>
+    </section>
+
+    {{/* ---- notifications (only without Core) */}}
+    <section class="pk-panel" data-section="notify">
+        <div class="pk-panel__head"><h2 class="pk-panel__title">Benachrichtigungen</h2></div>
+        <form class="pk-stack" data-notify-form data-dirty-track>
+            <p class="pk-muted">Du erhältst eine Nachricht, wenn ein Host ausfällt und wenn er wieder erreichbar ist. Gleichzeitige Ausfälle werden zusammengefasst. Auch das Ergebnis automatischer Updates kommt auf diesem Weg.</p>
+
+            <fieldset class="px-group pk-stack">
+                <legend class="pk-panel__title">Telegram</legend>
+                <label class="pk-check"><input type="checkbox" name="tg_enabled"><span>Über Telegram benachrichtigen</span></label>
+                <ol class="pk-bullets px-steps pk-help">
+                    <li>In Telegram mit <code class="pk-mono">@BotFather</code> per <code class="pk-mono">/newbot</code> einen Bot anlegen und den Token unten eintragen.</li>
+                    <li>Dem neuen Bot eine beliebige Nachricht schreiben.</li>
+                    <li>„Chat-ID finden“ klicken, dann speichern und testen.</li>
+                </ol>
+                <div class="pk-form">
+                    <div class="pk-field pk-form__wide">
+                        <label class="pk-label" for="n-tg-token">Bot-Token</label>
+                        <div data-secret="tg_token"></div>
+                    </div>
+                    <div class="pk-field pk-form__wide">
+                        <label class="pk-label" for="n-tg-chat">Chat-ID</label>
+                        <div class="pk-inputrow"><input class="pk-input pk-mono" id="n-tg-chat" name="tg_chat_id" type="text" inputmode="numeric" spellcheck="false" placeholder="123456789"><button type="button" class="pk-btn pk-btn--plain" data-find-chats>{{icon "search"}} Chat-ID finden</button></div>
+                        <span class="pk-help" role="status" data-chats-msg hidden></span>
+                        <div class="pk-actions" data-chats hidden></div>
+                    </div>
+                </div>
+                <div data-channel-status="telegram"></div>
+                <div class="pk-actions"><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-test="telegram">Speichern und testen</button><span class="pk-help" role="status" data-test-result="telegram"></span></div>
+            </fieldset>
+
+            <fieldset class="px-group pk-stack">
+                <legend class="pk-panel__title">E-Mail</legend>
+                <label class="pk-check"><input type="checkbox" name="mail_enabled"><span>Per E-Mail benachrichtigen</span></label>
+                <div class="pk-form">
+                    <div class="pk-field pk-form__wide">
+                        <label class="pk-label" for="n-mail-host">Mailserver</label>
+                        <input class="pk-input pk-mono" id="n-mail-host" name="mail_host" type="text" spellcheck="false" placeholder="smtp.example.com">
+                    </div>
+                    <div class="pk-field">
+                        <label class="pk-label" for="n-mail-sec">Verschlüsselung</label>
+                        <select class="pk-input" id="n-mail-sec" name="mail_security">
+                            <option value="starttls">STARTTLS</option>
+                            <option value="tls">TLS</option>
+                            <option value="none">Keine</option>
+                        </select>
+                    </div>
+                    <div class="pk-field">
+                        <label class="pk-label" for="n-mail-port">Port</label>
+                        <input class="pk-input" id="n-mail-port" name="mail_port" type="number" min="1" max="65535">
+                    </div>
+                    <div class="pk-field">
+                        <label class="pk-label" for="n-mail-user">Benutzername</label>
+                        <input class="pk-input" id="n-mail-user" name="mail_username" type="text" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="pk-field">
+                        <label class="pk-label" for="n-mail-pass">Passwort</label>
+                        <div data-secret="mail_password"></div>
+                    </div>
+                    <div class="pk-field">
+                        <label class="pk-label" for="n-mail-from">Absender</label>
+                        <input class="pk-input" id="n-mail-from" name="mail_from" type="email" spellcheck="false" placeholder="proxy@example.com">
+                    </div>
+                    <div class="pk-field">
+                        <label class="pk-label" for="n-mail-to">Empfänger</label>
+                        <input class="pk-input" id="n-mail-to" name="mail_to" type="text" spellcheck="false" placeholder="du@example.com">
+                    </div>
+                </div>
+                <div data-channel-status="email"></div>
+                <div class="pk-actions"><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-test="email">Speichern und testen</button><span class="pk-help" role="status" data-test-result="email"></span></div>
+            </fieldset>
+
+            <div class="pk-actions pk-actions--end"><button type="submit" class="pk-btn">Speichern</button></div>
+        </form>
+    </section>
+
+    {{/* ---- system */}}
+    <section class="pk-panel" data-section="system">
+        <div class="pk-panel__head"><h2 class="pk-panel__title">System</h2></div>
+        {{template "loading"}}
+        <dl class="pk-kv" data-system hidden></dl>
+        <p class="pk-muted" data-system-none hidden>Nicht verfügbar.</p>
+    </section>
 </div>
 {{end}}
