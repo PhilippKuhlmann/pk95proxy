@@ -179,5 +179,12 @@
         return f;
     }
 
+    // A wrong field under the closed "Erweitert" (a check of the browser or an error of the API):
+    // it opens first, so that the message can stand at the field and the field takes the focus.
+    window.addEventListener('invalid', (e) => {
+        if (!e.target.closest?.('[data-waf-tuning]')) return;
+        for (let d = e.target.closest('details:not([open])'); d; d = d.parentElement?.closest('details:not([open])')) d.open = true;
+    }, true);
+
     window.pxWaf = { METHODS, LIMIT_NUMBERS, PARANOIA, DEFAULTS, tuningForm, tuningPayload, limitsPayload, adjusted, setup, fill, read, lock };
 })();
