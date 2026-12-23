@@ -1,0 +1,26 @@
+{{/* An error page of PK95 Design (site/seiten/fehler*.html): the sheet, what happened, one way on.
+   errorView in ui_web.go. Only for the pages of the web interface; /api keeps answering JSON, and the
+   error pages Proxy serves for the user's hosts (errorpages.go) are something else. */}}
+{{define "error"}}<!DOCTYPE html>
+<html lang="de">
+
+<head>
+    {{- template "head"}}
+    <title>{{.Title}} · PK95 Proxy</title>
+</head>
+
+<body class="pk">
+    <div class="pk-sheetpage">
+        <main class="pk-sheet" data-error-page="{{.Code}}">
+            <div class="pk-sheet__strip"><span>Fehler</span><span>{{.Code}}</span></div>
+            <div class="pk-sheet__body">
+                <div class="pk-sheet__brand"><img src="{{asset "/ui/logos/proxy.svg"}}" alt=""><span>PK95 Proxy</span></div>
+                <div class="pk-pagehead"><div><h1>{{.Title}}</h1><p>{{.Text}}</p></div></div>
+                <div><a class="pk-btn" href="{{.Href}}"{{if .Wait}} data-pk-wait="{{.Wait}}"{{end}}>{{.Button}}</a></div>
+            </div>
+        </main>
+    </div>
+</body>
+
+</html>
+{{end}}

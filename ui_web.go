@@ -14,6 +14,8 @@ package main
 
 import (
 	"bytes"
+	"math"
+	"time"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -105,6 +107,7 @@ type uiTemplates struct {
 	pages   map[string]*template.Template
 	scripts map[string]template.URL // page key → its script
 	login   *template.Template
+	errors  *template.Template
 	assets  *uiAssets
 }
 
@@ -285,6 +288,9 @@ func loadUITemplates(webRoot fs.FS) (*uiTemplates, error) {
 			}
 		}
 	}
+	if t.errors, err = template.New("").Funcs(funcs).ParseFS(webRoot, "templates/layout.html", "templates/error.html"); err != nil {
+		return nil, err
+	}
 	loginFuncs := funcs
 	if legacyPages["login"] {
 		loginFuncs = old
@@ -331,9 +337,100 @@ func (a *App) renderPage(w http.ResponseWriter, r *http.Request, tpl *uiTemplate
 	var buf bytes.Buffer
 	if err := tpl.pages[page.Key].ExecuteTemplate(&buf, name, view); err != nil {
 		log.Printf("Seite %s: %v", page.Key, err)
-		http.Error(w, "Interner Fehler", http.StatusInternalServerError)
+		tpl.errorPage(w, r, http.StatusInternalServerError, "")
 		return
 	}
 	pageHeaders(w, legacy)
 	_, _ = w.Write(buf.Bytes())
+}
+
+// ---------------------------------------------------------------- error pages
+
+// errorView: an error page of PK95 Design (site/seiten/fehler*.html), web/templates/error.html.
+type errorView struct {
+	Title, Text, Href, Button string
+	Code, Wait                int
+}
+
+// errorPages: what each error of the web interface says and the one way on.
+var errorPages = map[int]errorView{
+	http.StatusForbidden: {Title: "Kein Zugriff", Text: "Diese Anfrage ist für dein Konto nicht erlaubt.", Href: "/", Button: "Zur Übersicht"},
+	http.StatusNotFound: {Title: "Diese Seite gibt es nicht", Text: "Vielleicht ist die Adresse falsch geschrieben. Alle Seiten von PK95 Proxy erreichst du über die Übersicht.",
+		Href: "/", Button: "Zur Übersicht"},
+	419: {Title: "Formular abgelaufen", Text: "Das Formular war zu lange offen oder du bist inzwischen abgemeldet. Lade die Seite neu und versuche es noch einmal.",
+		Href: "/", Button: "Neu laden"},
+	http.StatusTooManyRequests: {Title: "Zu viele Versuche", Text: "Zum Schutz vor fremden Zugriffen ist die Anmeldung kurz gesperrt.", Href: "/login", Button: "Zur Anmeldung"},
+	http.StatusInternalServerError: {Title: "Da ist etwas schiefgelaufen", Text: "Der Fehler liegt an PK95 Proxy, nicht an dir. Kommt er wieder, steht der Grund im Protokoll.",
+		Href: "", Button: "Neu laden"},
+}
+
+// msgForeignForm: the 403 page for a form of another site (sameOrigin).
+const msgForeignForm = "Das Formular kam von einer fremden Seite und wurde zum Schutz abgewiesen. Öffne PK95 Proxy direkt und versuche es dort noch einmal."
+
+// errorPage writes the error page of code; text replaces the standard text when not empty.
+func (t *uiTemplates) errorPage(w http.ResponseWriter, r *http.Request, code int, text string) {
+	v, ok := errorPages[code]
+	if !ok {
+		v = errorPages[http.StatusInternalServerError]
+	}
+	v.Code = code
+	if text != "" {
+		v.Text = text
+	}
+	t.writeError(w, r, v)
+}
+
+// lockedPage: the 429 page after too many failed logins; its button counts down the wait.
+func (t *uiTemplates) lockedPage(w http.ResponseWriter, r *http.Request, wait time.Duration) {
+	v := errorPages[http.StatusTooManyRequests]
+	v.Code = http.StatusTooManyRequests
+	v.Wait = int(math.Ceil(wait.Seconds()))
+	minutes := int(math.Ceil(wait.Minutes()))
+	if minutes <= 1 {
+		v.Text += " Versuche es in einer Minute noch einmal."
+	} else {
+		v.Text += fmt.Sprintf(" Versuche es in %d Minuten noch einmal.", minutes)
+	}
+	t.writeError(w, r, v)
+}
+
+func (t *uiTemplates) writeError(w http.ResponseWriter, r *http.Request, v errorView) {
+	var buf bytes.Buffer
+	if err := t.errors.ExecuteTemplate(&buf, "error", v); err != nil {
+		log.Printf("Fehlerseite %d: %v", v.Code, err)
+		http.Error(w, v.Title, v.Code)
+		return
+	}
+	pageHeaders(w, false)
+	w.WriteHeader(v.Code)
+	_, _ = w.Write(buf.Bytes())
+}
+
+// wantsPage: a browser asking for a page (not the API, not a script asking for JSON).
+func wantsPage(r *http.Request) bool {
+	return strings.Contains(r.Header.Get("Accept"), "text/html")
+}
+
+// notFound answers every GET that no route takes: the API keeps JSON, a browser gets the page.
+func (t *uiTemplates) notFound(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Path
+	switch {
+	case p == "/api" || strings.HasPrefix(p, "/api/") || p == "/core" || strings.HasPrefix(p, "/core/"):
+		writeError(w, http.StatusNotFound, "Nicht gefunden")
+	case wantsPage(r):
+		t.errorPage(w, r, http.StatusNotFound, "")
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// refusedForm: the 403 page for a form of the interface (login, logout) that came from another
+// site; sameOrigin calls it. Without the templates it stays the JSON answer.
+func refusedForm(w http.ResponseWriter, r *http.Request) bool {
+	t, err := webUI()
+	if err != nil || !wantsPage(r) {
+		return false
+	}
+	t.errorPage(w, r, http.StatusForbidden, msgForeignForm)
+	return true
 }

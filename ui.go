@@ -209,7 +209,7 @@ func (a *App) uiRoutes(mux *routeTable, webRoot fs.FS) {
 		a.renderLogin(w, r, tpl, http.StatusOK, "", "")
 	})
 	mux.HandleFunc("POST /login", func(w http.ResponseWriter, r *http.Request) { a.handleLoginForm(w, r, tpl) })
-	mux.HandleFunc("POST /logout", a.handleLogoutForm)
+	mux.HandleFunc("POST /logout", func(w http.ResponseWriter, r *http.Request) { a.handleLogoutForm(w, r, tpl) })
 	mux.HandleFunc("GET /account", func(w http.ResponseWriter, r *http.Request) { a.renderPage(w, r, tpl, accountPage) })
 	a.passkeyRoutes(mux)
 
@@ -225,6 +225,8 @@ func (a *App) uiRoutes(mux *routeTable, webRoot fs.FS) {
 	mux.HandleFunc("GET /index.html", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusMovedPermanently)
 	})
+	// Everything else: the 404 page for a browser, JSON for the API.
+	mux.HandleFunc("GET /", tpl.notFound)
 }
 
 func initials(user string) string {
@@ -256,7 +258,7 @@ func (a *App) renderLoginView(w http.ResponseWriter, r *http.Request, tpl *uiTem
 	var buf bytes.Buffer
 	if err := tpl.login.Execute(&buf, view); err != nil {
 		log.Printf("Anmeldeseite: %v", err)
-		http.Error(w, "Interner Fehler", http.StatusInternalServerError)
+		tpl.errorPage(w, r, http.StatusInternalServerError, "")
 		return
 	}
 	pageHeaders(w, legacyPages["login"])
@@ -272,8 +274,8 @@ func (a *App) handleLoginForm(w http.ResponseWriter, r *http.Request, tpl *uiTem
 		return
 	}
 	ip := clientIP(r)
-	if a.limiter.blocked(ip) {
-		a.renderLogin(w, r, tpl, http.StatusTooManyRequests, username, "Zu viele Fehlversuche, bitte in 15 Minuten erneut versuchen.")
+	if wait := a.limiter.wait(ip); wait > 0 {
+		tpl.lockedPage(w, r, wait)
 		return
 	}
 	password := r.PostFormValue("password")
@@ -332,10 +334,10 @@ func (a *App) startSession(w http.ResponseWriter, r *http.Request, username stri
 	return nil
 }
 
-func (a *App) handleLogoutForm(w http.ResponseWriter, r *http.Request) {
+func (a *App) handleLogoutForm(w http.ResponseWriter, r *http.Request, tpl *uiTemplates) {
 	if _, token, ok := a.session(r); ok {
 		if !tokenEqual(csrfFor(token), requestCSRF(r)) {
-			http.Error(w, "Ungültiges CSRF-Token", http.StatusForbidden)
+			tpl.errorPage(w, r, 419, "")
 			return
 		}
 		_, _ = a.db.sql.Exec(`DELETE FROM sessions WHERE token_hash=?`, hashToken(token))

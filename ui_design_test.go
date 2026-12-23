@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"io/fs"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
@@ -111,9 +113,7 @@ func TestUIDesignOnly(t *testing.T) {
 	for _, f := range files {
 		b, err := fs.ReadFile(sub, f)
 		if err != nil {
-			if f != "templates/error.html" {
-				t.Errorf("%s: %v", f, err)
-			}
+			t.Errorf("%s: %v", f, err)
 			continue
 		}
 		checkDesignOnly(t, "web/"+f, string(b))
@@ -140,5 +140,119 @@ func TestUIDesignOnly(t *testing.T) {
 	}
 	for _, path := range slices.Sorted(maps.Keys(pages)) {
 		checkDesignOnly(t, path, pages[path])
+	}
+}
+
+// errorPageCheck: the error page code in PK95 Design with its German text.
+func errorPageCheck(t *testing.T, name string, w *httptest.ResponseRecorder, code int, text string) {
+	t.Helper()
+	body := w.Body.String()
+	if w.Code != code || !strings.Contains(body, fmt.Sprintf(`data-error-page="%d"`, code)) || !strings.Contains(body, text) ||
+		!strings.Contains(body, `class="pk-sheet"`) || !strings.Contains(body, `<html lang="de">`) {
+		t.Errorf("%s: %d, erwartet die Seite %d mit %q:\n%.600s", name, w.Code, code, text, body)
+	}
+	if w.Header().Get("Content-Type") != "text/html; charset=utf-8" || w.Header().Get("Cache-Control") != "no-store" ||
+		strings.Contains(w.Header().Get("Content-Security-Policy"), "unsafe-eval") {
+		t.Errorf("%s: Kopfzeilen %v", name, w.Header())
+	}
+	checkDesignOnly(t, name, body)
+}
+
+func htmlRequest(method, path string, body string) *http.Request {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Header.Set("Accept", "text/html,application/xhtml+xml")
+	if body != "" {
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	return r
+}
+
+func serve(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+// 404: a page that does not exist; the API keeps answering JSON, a script gets plain text.
+func TestUIErrorPage404(t *testing.T) {
+	_, h := uiApp(t)
+	errorPageCheck(t, "404", serve(h, htmlRequest("GET", "/gibt-es-nicht", "")), http.StatusNotFound, "Diese Seite gibt es nicht")
+	token := login(t, h)
+	r := htmlRequest("GET", "/hosts/gibt-es-nicht", "")
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	errorPageCheck(t, "404 angemeldet", serve(h, r), http.StatusNotFound, "Zur Übersicht")
+	for _, path := range []string{"/api/gibt-es-nicht", "/core/manifest"} {
+		w := serve(h, htmlRequest("GET", path, ""))
+		if w.Code != http.StatusNotFound || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+			t.Errorf("%s: %d %s %s", path, w.Code, w.Header().Get("Content-Type"), w.Body)
+		}
+	}
+	if w := get(h, "/gibt-es-nicht", ""); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "pk-sheet") {
+		t.Errorf("ohne Accept: %d", w.Code)
+	}
+}
+
+// 419: a form that has run out, here the logout with an old token.
+func TestUIErrorPage419(t *testing.T) {
+	_, h := uiApp(t)
+	token := login(t, h)
+	r := htmlRequest("POST", "/logout", "csrf_token=alt")
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: token})
+	errorPageCheck(t, "419", serve(h, r), 419, "Formular abgelaufen")
+	if get(h, "/", token).Code != http.StatusOK {
+		t.Error("die Sitzung ist nach dem abgewiesenen Abmelden weg")
+	}
+}
+
+// 429: too many failed logins; the button counts down until the next try.
+func TestUIErrorPage429(t *testing.T) {
+	_, h := uiApp(t)
+	c, csrf := loginPage(t, h)
+	for range maxLoginFails {
+		postLogin(h, c, csrf, "admin", "falsch", nil)
+	}
+	w := postLogin(h, c, csrf, "admin", uiTestPassword, func(r *http.Request) { r.Header.Set("Accept", "text/html") })
+	errorPageCheck(t, "429", w, http.StatusTooManyRequests, "Zu viele Versuche")
+	if !regexp.MustCompile(`data-pk-wait="(8\d\d|9\d\d)"`).MatchString(w.Body.String()) || !strings.Contains(w.Body.String(), "in 15 Minuten") {
+		t.Errorf("429 ohne Countdown: %s", w.Body)
+	}
+	if cookieNamed(w, sessionCookie) != nil {
+		t.Error("Sitzung trotz Sperre")
+	}
+}
+
+// 403: a login form of another site.
+func TestUIErrorPage403(t *testing.T) {
+	_, h := uiApp(t)
+	c, csrf := loginPage(t, h)
+	w := postLogin(h, c, csrf, "admin", uiTestPassword, func(r *http.Request) {
+		r.Header.Set("Origin", "https://evil.example.net")
+		r.Header.Set("Accept", "text/html")
+	})
+	errorPageCheck(t, "403", w, http.StatusForbidden, "fremden Seite")
+	if cookieNamed(w, sessionCookie) != nil {
+		t.Error("Sitzung trotz fremder Herkunft")
+	}
+	// The API keeps its JSON answer.
+	r := httptest.NewRequest("POST", "/api/hosts", strings.NewReader(`{}`))
+	r.Header.Set("Origin", "https://evil.example.net")
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "text/html")
+	if w := serve(h, r); w.Code != http.StatusForbidden || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+		t.Errorf("API: %d %s", w.Code, w.Body)
+	}
+}
+
+// 500: a page that cannot be drawn.
+func TestUIErrorPage500(t *testing.T) {
+	tpl, err := webUI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	tpl.errorPage(w, httptest.NewRequest("GET", "/", nil), http.StatusInternalServerError, "")
+	errorPageCheck(t, "500", w, http.StatusInternalServerError, "Da ist etwas schiefgelaufen")
+	if !strings.Contains(w.Body.String(), `href=""`) {
+		t.Error("500: „Neu laden“ lädt nicht dieselbe Seite")
 	}
 }

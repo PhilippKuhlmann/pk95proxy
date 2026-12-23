@@ -273,7 +273,7 @@ func TestUILogout(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w
 	}
-	if w := logout(""); w.Code != http.StatusForbidden {
+	if w := logout(""); w.Code != 419 {
 		t.Fatalf("Abmelden ohne CSRF: %d", w.Code)
 	}
 	if get(h, "/", token).Code != 200 {
