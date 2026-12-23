@@ -13,3 +13,61 @@
 
 /* missing block: the width of a page of settings or one card (site/seiten/einstellungen.html sets max-width: 780px inline) */
 .px-narrow { width: 100%; max-width: 780px; }
+
+/* missing block: a group of fields with a heading (fieldset and legend without the browser's frame);
+   the design example sets border, margin and padding inline */
+.px-group { min-width: 0; margin: 0; padding: 0; border: 0; }
+.px-group > legend { padding: 0 0 var(--pk-space-2); }
+
+/* missing block: "Erweitert" to unfold within a form (details/summary) */
+.px-more { border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
+.px-more > summary { display: flex; align-items: center; gap: var(--pk-space-2); padding: 10px 12px; font-weight: 500; cursor: pointer; list-style: none; }
+.px-more > summary::-webkit-details-marker { display: none; }
+.px-more > summary .pk-icon { width: 16px; height: 16px; transition: transform .15s; }
+.px-more[open] > summary .pk-icon { transform: rotate(180deg); }
+.px-more > summary:hover { background: var(--pk-hover); }
+.px-more > div { padding: var(--pk-space-3) 12px 12px; border-top: 1px solid var(--pk-line); }
+
+/* missing block: many short check boxes side by side (HTTP methods) */
+.px-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: var(--pk-space-2) var(--pk-space-4); }
+
+/* missing block: a pk-list with a frame inside a form or dialog (not in a panel) */
+.px-boxed { border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
+
+/* missing block: a column that only shows on wide screens (less important information) */
+@media (max-width: 1439px) and (min-width: 641px) { .pk-table .px-wide { display: none; } }
+
+/* missing block: the words of a search marked in the hits (pk-combo__option mark has it only in the dropdown) */
+.pk mark { border-radius: 2px; background: var(--pk-yellow-bg); color: var(--pk-yellow-ink); }
+
+/* missing block: never break an address or a target (192.0.2.21:443) inside a table cell */
+.px-nowrap { white-space: nowrap; }
+/* a long web address breaks only where px.wbr() allows it (after / . ? & =), in an emergency anywhere */
+.px-url { overflow-wrap: break-word; }
+
+/* missing block: one line per entry inside a table cell (several certificates, several domains) */
+.px-line, .px-domain { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.px-domain > a:first-child { font-weight: 500; overflow-wrap: anywhere; }
+@media (min-width: 641px) { .px-domain > a:first-child, .px-line { white-space: nowrap; } }
+.px-domain > .pk-iconbtn { flex: none; width: 28px; height: 28px; }
+.px-badges { margin-top: var(--pk-space-1); gap: var(--pk-space-1); }
+
+/* missing block: a small bar chart in a table cell (page views per day); the height comes from
+   --px-h, set by the page script, the numbers stand beside it and in the tooltips */
+.px-spark { display: flex; align-items: flex-end; justify-content: flex-end; gap: 2px; height: 20px; margin-top: 4px; }
+.px-spark > span { width: 6px; height: var(--px-h, 8%); border-radius: 1px; background: var(--pk-blue); }
+.px-spark > .px-spark__none { background: var(--pk-gray-bg); }
+.px-spark > .px-spark__guess { opacity: .5; }
+@media (max-width: 640px) { .pk-table--stack .px-spark { justify-content: flex-start; } }
+
+/* missing block: a dense table with many columns: less padding in the cells, so that all columns and
+   the row actions fit at 1280 px without scrolling sideways */
+@media (min-width: 641px) { .pk-table.px-dense :is(th, td) { padding-inline: 10px; } .pk-table.px-dense :is(th, td):first-child { padding-left: 16px; } }
+
+/* missing block: a card of pk-table--stack with three row actions; the first cell keeps clear of them */
+@media (max-width: 640px) { .pk-table--stack.px-hosts td:first-child { padding-right: 112px; } }
+
+/* missing block: tabs at the top of a dialog stay in sight while its body scrolls. The wrapper is
+   needed: pk-tabs is a scroll container (overflow-x), and in the grid of pk-stack a tall dialog
+   shrinks its row to a few pixels (a scroll container has no minimum height) */
+.px-tabbar { position: sticky; top: 0; z-index: 2; background: var(--pk-panel); box-shadow: 0 -20px 0 4px var(--pk-panel); }

@@ -1,0 +1,73 @@
+{{/*
+    The six settings of the web firewall a host can take over from the central ones: level of
+    blocking and, under "Erweitert", detection level, threshold, body limit, rule groups and limits.
+    For the host dialog and the central settings of the page Web-Firewall. Filled and read by
+    web/static/waf.js (pxWaf.setup, fill, read). dict "ID" (prefix of the element ids).
+*/}}
+{{define "waf-tuning"}}
+<div class="pk-stack" data-waf-tuning="{{.ID}}">
+    <div class="pk-form">
+        <div class="pk-field">
+            <label class="pk-label" for="{{.ID}}-paranoia">Strenge beim Blockieren</label>
+            <select class="pk-input" id="{{.ID}}-paranoia" name="paranoia">
+                <option value="1">Stufe 1: Standard, kaum Fehlalarme</option>
+                <option value="2">Stufe 2: streng, gelegentlich Fehlalarme</option>
+                <option value="3">Stufe 3: sehr streng, Ausnahmen nötig</option>
+                <option value="4">Stufe 4: maximal, viele Fehlalarme</option>
+            </select>
+            <span class="pk-help">Höhere Stufen finden mehr, melden aber auch öfter harmlose Anfragen. Ab Stufe 3 brauchen die meisten Anwendungen Ausnahmen.</span>
+        </div>
+    </div>
+    <details class="px-more">
+        <summary>{{icon "chevron-down"}}<span>Erweitert</span><span class="pk-muted" data-waf-adjusted></span></summary>
+        <div class="pk-stack">
+            <div class="pk-form">
+                <div class="pk-field">
+                    <label class="pk-label" for="{{.ID}}-detect">Zusätzlich nur erkennen bis</label>
+                    <select class="pk-input" id="{{.ID}}-detect" name="detection_paranoia"><option value="1">Stufe 1 (wie Blockieren)</option></select>
+                    <span class="pk-help">Regeln oberhalb der Blockstufe protokollieren nur. So siehst du, was eine strengere Stufe treffen würde.</span>
+                </div>
+                <div class="pk-field">
+                    <label class="pk-label" for="{{.ID}}-threshold">Schwelle (Punkte)</label>
+                    <input class="pk-input" id="{{.ID}}-threshold" name="anomaly_threshold" type="number" min="2" max="100" required>
+                    <span class="pk-help">Punktzahl, ab der eine Anfrage als Angriff gilt, 2 bis 100. Standard 5.</span>
+                </div>
+                <div class="pk-field">
+                    <label class="pk-label" for="{{.ID}}-body">Body prüfen bis (KB)</label>
+                    <input class="pk-input" id="{{.ID}}-body" name="body_limit_kb" type="number" min="0" max="8192" required>
+                    <span class="pk-help">0 bis 8192, 0 = Body nicht prüfen. Standard 1024.</span>
+                </div>
+            </div>
+            <fieldset class="px-group" data-waf-groups-box hidden>
+                <legend class="pk-label">Regelgruppen abschalten</legend>
+                <div class="pk-grid" data-waf-groups></div>
+                <span class="pk-help">Nur was es sicher nicht gibt, etwa Java bei PHP-Anwendungen. Eine Angriffsart abzuschalten schwächt den Schutz deutlich.</span>
+            </fieldset>
+            <div class="pk-stack">
+                <h4 class="pk-label">Grenzwerte und Erlaubtes</h4>
+                <p class="pk-help" data-waf-limits-later>Grenzwerte stellst du nach dem Anlegen des Hosts ein.</p>
+                <div class="pk-stack" data-waf-limits-form hidden>
+                    <p class="pk-help">Vorbelegt mit dem Standard der OWASP-Regeln. Was dem Standard entspricht, folgt auch künftigen Änderungen daran.</p>
+                    <fieldset class="px-group">
+                        <legend class="pk-label">Erlaubte Methoden</legend>
+                        <div class="px-checks pk-mono" data-waf-methods></div>
+                    </fieldset>
+                    <div class="pk-form">
+                        <div class="pk-field">
+                            <label class="pk-label" for="{{.ID}}-ctypes">Erlaubte Content-Types</label>
+                            <textarea class="pk-input pk-mono" id="{{.ID}}-ctypes" name="limits.allowed_content_types" rows="4" spellcheck="false"></textarea>
+                            <span class="pk-help">Einer pro Zeile, ohne Parameter. Leer = Standard.</span>
+                        </div>
+                        <div class="pk-field">
+                            <label class="pk-label" for="{{.ID}}-ext">Verbotene Dateiendungen</label>
+                            <textarea class="pk-input pk-mono" id="{{.ID}}-ext" name="limits.restricted_extensions" rows="4" spellcheck="false"></textarea>
+                            <span class="pk-help">Eine pro Zeile, etwa .bak. Ganz leer = keine verboten.</span>
+                        </div>
+                    </div>
+                    <div class="pk-form" data-waf-numbers></div>
+                </div>
+            </div>
+        </div>
+    </details>
+</div>
+{{end}}

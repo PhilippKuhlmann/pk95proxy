@@ -5,7 +5,7 @@
  * from /api/… with px.api() and renders it with px.html``. Everything is in window.px:
  *
  *   px.api(path, { method, body })     JSON in and out, CSRF header; throws px.ApiError
- *   px.html`…${v}…`, px.raw(s), px.fill(el, html), px.esc(s), px.icon(name)
+ *   px.html`…${v}…`, px.raw(s), px.fill(el, html), px.esc(s), px.icon(name), px.wbr(url)
  *   px.num, dec, compact, bytes, ms, pct, uptime, duration, stamp, date, time, dateTime, plural,
  *   px.country, flag, label, statusTone, query, lines           formats as in Core (Fmt.php)
  *   px.badge(tone, text), px.state(tone, text), px.tag(text)    the state words of badges.html
@@ -45,6 +45,8 @@
         values.forEach((v, i) => { out += part(v) + strings[i + 1]; });
         return new Raw(out);
     }
+    // wbr: a long web address or path that may break after / . ? & = (never inside a number)
+    const wbr = (text) => raw(String(text ?? '').split(/(?<=[/?&=]|(?<!\d)\.|\.(?!\d))(?=.)/).map(esc).join('<wbr>'));
     const fill = (el, content) => { if (el) el.innerHTML = part(content); };
     const sprite = () => $('meta[name="pk-icons"]')?.content || '/ui/icons.svg';
     const icon = (name) => raw('<svg class="pk-icon" aria-hidden="true"><use href="' + esc(sprite()) + '#' + esc(name) + '"/></svg>');
@@ -413,7 +415,7 @@
     }
 
     window.px = {
-        api, ApiError, esc, raw, html, fill, icon, badge, state, tag,
+        api, ApiError, esc, raw, html, fill, wbr, icon, badge, state, tag,
         num, dec, compact, bytes, ms, pct, uptime, duration, stamp, date, time, dateTime, plural,
         country, flag, label, statusTone, query, lines, param, setParams,
         saved, unsaved, loggedOut, busy, pageBusy, live, loadFailed, loaded, rows,
