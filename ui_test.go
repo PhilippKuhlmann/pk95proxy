@@ -124,7 +124,7 @@ func TestUILoginForm(t *testing.T) {
 	}
 
 	w := postLogin(h, c, csrf, "admin", "falsch", nil)
-	if w.Code != http.StatusUnauthorized || cookieNamed(w, sessionCookie) != nil || !strings.Contains(w.Body.String(), "Benutzername oder Passwort falsch.") {
+	if w.Code != http.StatusUnauthorized || cookieNamed(w, sessionCookie) != nil || !strings.Contains(w.Body.String(), "Benutzername oder Passwort ist falsch.") {
 		t.Fatalf("falsches Passwort: %d", w.Code)
 	}
 	// Der Benutzername bleibt stehen, das Passwort nicht.
@@ -378,7 +378,7 @@ func TestUILoginDrawing(t *testing.T) {
 	_, h := uiApp(t)
 	page := get(h, "/login", "")
 	for _, path := range []string{"/ui/plans/proxy.svg", "/ui/plans/proxy-dark.svg"} {
-		if n := len(regexp.MustCompile(`<img [^>]*src="` + regexp.QuoteMeta(path) + `(\?v=[0-9a-f]+)?"`).FindAllString(page.Body.String(), -1)); n != 1 {
+		if n := len(regexp.MustCompile(`<img [^>]*src="`+regexp.QuoteMeta(path)+`(\?v=[0-9a-f]+)?"`).FindAllString(page.Body.String(), -1)); n != 1 {
 			t.Errorf("Anmeldeseite: %d × %s", n, path)
 		}
 		w := get(h, path, "")
@@ -395,4 +395,3 @@ func TestUILoginDrawing(t *testing.T) {
 		t.Errorf("Grafiken: %v %v", plans, err)
 	}
 }
-

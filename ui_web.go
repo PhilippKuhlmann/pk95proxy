@@ -14,8 +14,6 @@ package main
 
 import (
 	"bytes"
-	"math"
-	"time"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -23,11 +21,13 @@ import (
 	"html/template"
 	"io/fs"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 // legacyPages: pages still in the old UI kit (web/legacy, frame web/legacy/templates/layout.html,
@@ -37,8 +37,6 @@ var legacyPages = map[string]bool{
 	"overview": true, "log": true, "hosts": true, "views": true, "health": true, "streams": true,
 	"access-lists": true, "certificates": true, "security": true, "waf": true, "error-pages": true,
 	"updates": true, "settings": true, "account": true,
-	// not a page of the menu: the login (web/templates/login.html)
-	"login": true,
 }
 
 // ---------------------------------------------------------------- assets
@@ -291,11 +289,7 @@ func loadUITemplates(webRoot fs.FS) (*uiTemplates, error) {
 	if t.errors, err = template.New("").Funcs(funcs).ParseFS(webRoot, "templates/layout.html", "templates/error.html"); err != nil {
 		return nil, err
 	}
-	loginFuncs := funcs
-	if legacyPages["login"] {
-		loginFuncs = old
-	}
-	if t.login, err = template.New("login.html").Funcs(loginFuncs).ParseFS(webRoot, "templates/login.html"); err != nil {
+	if t.login, err = template.New("").Funcs(funcs).ParseFS(webRoot, "templates/layout.html", "templates/login.html"); err != nil {
 		return nil, err
 	}
 	return t, nil

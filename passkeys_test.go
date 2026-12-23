@@ -233,7 +233,7 @@ func TestPasskeysOffWithoutURL(t *testing.T) {
 		}
 	}
 	// /account selbst zeigt die Seite, die dann sagt, warum es keine Passkeys gibt.
-	if w := get(h, "/account", token); w.Code != 200 || !strings.Contains(w.Body.String(), `x-data="pk95Passkeys"`) {
+	if w := get(h, "/account", token); w.Code != 200 || !strings.Contains(w.Body.String(), `data-passkeys`) {
 		t.Errorf("GET /account: %d", w.Code)
 	}
 
@@ -468,14 +468,20 @@ func TestRememberMe(t *testing.T) {
 	}
 }
 
-// Anmeldeseite und Benutzermenü wie in Core v1.38.3.
+// Anmeldeseite (site/seiten/anmeldung.html) und Benutzermenü: „Mit Passkey anmelden“ unter dem
+// Formular, nur wo Passkeys gehen (eingerichtet, über HTTPS, nicht in der Demo).
 func TestLoginAndAccountMarkup(t *testing.T) {
-	_, h := uiApp(t)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/login", nil))
-	body := w.Body.String()
+	a, h := passkeyApp(t)
+	loginBody := func() string {
+		r := httptest.NewRequest("GET", "/login", nil)
+		r.Header.Set("X-Forwarded-Proto", "https")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	body := loginBody()
 	for _, want := range []string{`autocomplete="username"`, `name="remember" value="1"`, "Angemeldet bleiben", "Anmelden",
-		`x-data="pk95PasskeyLogin"`, "Mit Passkey anmelden", ">oder<"} {
+		"data-passkey-login", "Mit Passkey anmelden", ">oder<", "/static/passkeys.js?v="} {
 		if !strings.Contains(body, want) {
 			t.Errorf("Anmeldeseite ohne %q", want)
 		}
@@ -483,6 +489,24 @@ func TestLoginAndAccountMarkup(t *testing.T) {
 	if i, j := strings.Index(body, "</form>"), strings.Index(body, "Mit Passkey anmelden"); i < 0 || j < i {
 		t.Error("Passkey-Block steht nicht unter dem Formular")
 	}
+	// Über reines HTTP, ohne eingerichtete Passkeys und in der Demo gibt es den Knopf nicht.
+	for name, app := range map[string]func() http.Handler{
+		"HTTP": func() http.Handler { return h },
+		"aus":  func() http.Handler { _, h2 := uiApp(t); return h2 },
+		"Demo": func() http.Handler { a.demo = true; return a.routes() },
+	} {
+		r := httptest.NewRequest("GET", "/login", nil)
+		if name != "HTTP" {
+			r.Header.Set("X-Forwarded-Proto", "https")
+		}
+		w := httptest.NewRecorder()
+		app().ServeHTTP(w, r)
+		if strings.Contains(w.Body.String(), "Mit Passkey anmelden") || strings.Contains(w.Body.String(), "passkeys.js") {
+			t.Errorf("%s: Anmeldeseite mit Passkey-Knopf", name)
+		}
+	}
+	a.demo = false
+	h = a.routes()
 	token := login(t, h)
 	page := get(h, "/", token).Body.String()
 	if !strings.Contains(page, `href="/account"`) || !strings.Contains(page, "Passkeys") {
@@ -614,8 +638,10 @@ func TestRememberedSessionSurvivesRestart(t *testing.T) {
 // im Feld Benutzername: kein "webauthn" im autocomplete, keine Conditional UI in pk95.js.
 func TestPasskeyOnlyBelowForm(t *testing.T) {
 	_, h := passkeyApp(t)
+	r := httptest.NewRequest("GET", "/login", nil)
+	r.Header.Set("X-Forwarded-Proto", "https")
 	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest("GET", "/login", nil))
+	h.ServeHTTP(w, r)
 	field := regexp.MustCompile(`<input[^>]*id="username"[^>]*>`).FindString(w.Body.String())
 	if field == "" {
 		t.Fatal("Feld Benutzername fehlt")
@@ -627,13 +653,13 @@ func TestPasskeyOnlyBelowForm(t *testing.T) {
 		t.Error("Passkey-Knopf unter dem Formular fehlt")
 	}
 	js := httptest.NewRecorder()
-	h.ServeHTTP(js, httptest.NewRequest("GET", "/legacy/pk95.js", nil))
+	h.ServeHTTP(js, httptest.NewRequest("GET", "/static/passkeys.js", nil))
 	if js.Code != 200 {
-		t.Fatalf("pk95.js: %d", js.Code)
+		t.Fatalf("passkeys.js: %d", js.Code)
 	}
-	for _, banned := range []string{"vorschlagen", "useBrowserAutofill:!0", "useBrowserAutofill:true"} {
+	for _, banned := range []string{"conditional", "mediation", "useBrowserAutofill"} {
 		if strings.Contains(js.Body.String(), banned) {
-			t.Errorf("pk95.js startet noch die Conditional UI (%s)", banned)
+			t.Errorf("passkeys.js startet die Conditional UI (%s)", banned)
 		}
 	}
 }

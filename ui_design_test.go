@@ -75,7 +75,7 @@ func TestUIDesignOnly(t *testing.T) {
 	}
 
 	// legacyPages: only real pages, and the old kit only while one of them is left.
-	known := map[string]bool{"login": true, accountPage.Key: true}
+	known := map[string]bool{accountPage.Key: true}
 	for _, p := range uiPages() {
 		known[p.Key] = true
 	}
@@ -93,10 +93,7 @@ func TestUIDesignOnly(t *testing.T) {
 	}
 
 	// The files of the pages in PK95 Design ...
-	files := []string{"templates/layout.html", "templates/error.html"}
-	if !legacyPages["login"] {
-		files = append(files, "templates/login.html")
-	}
+	files := []string{"templates/layout.html", "templates/error.html", "templates/login.html"}
 	for _, p := range append(uiPages(), accountPage) {
 		if !legacyPages[p.Key] {
 			files = append(files, "templates/pages/"+p.Key+".html")
@@ -123,10 +120,7 @@ func TestUIDesignOnly(t *testing.T) {
 	a, h := uiApp(t)
 	a.demo = true
 	h = a.routes()
-	pages := map[string]string{}
-	if !legacyPages["login"] {
-		pages["/login"] = get(h, "/login", "").Body.String()
-	}
+	pages := map[string]string{"/login": get(h, "/login", "").Body.String()}
 	token := login(t, h)
 	for _, p := range append(uiPages(), accountPage) {
 		if legacyPages[p.Key] {

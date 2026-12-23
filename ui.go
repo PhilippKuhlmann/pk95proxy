@@ -71,7 +71,7 @@ type uiView struct {
 
 type loginView struct {
 	Version, CSRF, Username, Error, Tagline string
-	Remember                                bool
+	Remember, Passkeys                      bool
 	// Demo: Hinweis mit Benutzer und Passwort der Demo.
 	Demo bool
 }
@@ -255,13 +255,15 @@ func (a *App) renderLoginView(w http.ResponseWriter, r *http.Request, tpl *uiTem
 		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secureRequest(r),
 	})
 	view.Version, view.CSRF, view.Tagline, view.Demo = version, token, uiTagline, a.demo
+	// "Mit Passkey anmelden" only where passkeys can work: set up, over HTTPS, not in the demo
+	view.Passkeys = !a.demo && a.passkeys != nil && a.passkeys.wa != nil && secureRequest(r)
 	var buf bytes.Buffer
-	if err := tpl.login.Execute(&buf, view); err != nil {
+	if err := tpl.login.ExecuteTemplate(&buf, "login", view); err != nil {
 		log.Printf("Anmeldeseite: %v", err)
 		tpl.errorPage(w, r, http.StatusInternalServerError, "")
 		return
 	}
-	pageHeaders(w, legacyPages["login"])
+	pageHeaders(w, false)
 	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
 }
@@ -287,7 +289,7 @@ func (a *App) handleLoginForm(w http.ResponseWriter, r *http.Request, tpl *uiTem
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil || !found {
 		a.limiter.fail(ip)
-		a.renderLogin(w, r, tpl, http.StatusUnauthorized, username, "Benutzername oder Passwort falsch.")
+		a.renderLogin(w, r, tpl, http.StatusUnauthorized, username, "Benutzername oder Passwort ist falsch.")
 		return
 	}
 	a.limiter.reset(ip)
