@@ -10,3 +10,6 @@
 /* missing block: widths of the loading bars (the design example sets them inline, which the CSP forbids) */
 .px-w40 { width: 40%; }
 .px-w75 { width: 75%; }
+
+/* missing block: the width of a page of settings or one card (site/seiten/einstellungen.html sets max-width: 780px inline) */
+.px-narrow { width: 100%; max-width: 780px; }

@@ -36,7 +36,7 @@ import (
 var legacyPages = map[string]bool{
 	"overview": true, "log": true, "hosts": true, "views": true, "health": true, "streams": true,
 	"access-lists": true, "certificates": true, "security": true, "waf": true, "error-pages": true,
-	"updates": true, "settings": true, "account": true,
+	"updates": true, "settings": true,
 }
 
 // ---------------------------------------------------------------- assets
