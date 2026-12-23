@@ -1,0 +1,12 @@
+/*
+ * PK95 Proxy: the little the PK95 Design blocks (web/ui) leave to the app. Colours only via
+ * var(--pk-…). Every rule here stands for a block the design package does not have yet; it is
+ * marked "missing block" and listed for the design package. Classes start with px-.
+ */
+
+/* missing block: padding for content inside a flush panel (pk-panel--flush), e.g. loading bars or an empty state */
+.px-pad { padding: var(--pk-space-4); }
+
+/* missing block: widths of the loading bars (the design example sets them inline, which the CSP forbids) */
+.px-w40 { width: 40%; }
+.px-w75 { width: 75%; }

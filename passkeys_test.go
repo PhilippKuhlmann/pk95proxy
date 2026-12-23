@@ -627,7 +627,7 @@ func TestPasskeyOnlyBelowForm(t *testing.T) {
 		t.Error("Passkey-Knopf unter dem Formular fehlt")
 	}
 	js := httptest.NewRecorder()
-	h.ServeHTTP(js, httptest.NewRequest("GET", "/ui/pk95.js", nil))
+	h.ServeHTTP(js, httptest.NewRequest("GET", "/legacy/pk95.js", nil))
 	if js.Code != 200 {
 		t.Fatalf("pk95.js: %d", js.Code)
 	}

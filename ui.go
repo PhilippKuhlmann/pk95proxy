@@ -1,17 +1,17 @@
-// Eigene Oberfläche ohne PK95 Core, im Design von Core: Das UI-Kit von Core liegt unter web/ui
-// (ausgeliefert unter /ui/), die Seiten sind Go-Templates in web/templates. Jede Seite holt ihre
-// Daten im Browser über die eigene API (/api/…) mit pk95.api(). Unter Core gibt es diese
-// Oberfläche nicht (coreWebOff), dort rendert Core die Seiten.
+// Own web interface without PK95 Core, in PK95 Design: the design package lies unchanged in web/ui
+// (served under /ui/), the pages are Go templates in web/templates, Proxy's own CSS and JS in
+// web/static (ui_web.go). Each page loads its data in the browser from the own API (/api/…) with
+// px.api() from web/static/proxy.js. Pages not yet converted (legacyPages) still use the old UI kit
+// in web/legacy. Under Core there is no such interface (coreWebOff), Core renders the pages.
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
-	"fmt"
 	"html/template"
 	"io/fs"
 	"log"
@@ -61,6 +61,8 @@ type uiView struct {
 	User     string
 	Initials string
 	CSRF     string
+	// Script: the page's own script (/static/pages/<key>.js with its version), empty without one.
+	Script template.URL
 	// MustChangePassword: Das Startpasswort ist noch aktiv.
 	MustChangePassword bool
 	// Demo: Demo-Modus (PK95_DEMO), zeigt das Banner aus dem UI-Kit.
@@ -76,120 +78,6 @@ type loginView struct {
 
 // accountPage: /account mit den Passkeys, im Benutzermenü statt in der Seitenleiste.
 var accountPage = uiPage{Key: "account", Label: "Passkeys", Icon: "key", Path: "/account"}
-
-// uiTemplates hält pro Seite einen fertigen Satz aus Rahmen und Seite.
-type uiTemplates struct {
-	pages map[string]*template.Template
-	login *template.Template
-}
-
-// uiClasses: Klassen der Blade-Komponenten aus Core (resources/views/components), damit die
-// Seiten dieselben Flächen, Knöpfe und Felder zeigen. Nur Klassen, die pk95.css enthält.
-var uiClasses = map[string]string{
-	"btn":       "items-center justify-center gap-1.5 rounded-lg font-DINPro-bold shadow-xs transition-colors focus:outline-hidden focus:ring-2 focus:ring-offset-2 disabled:opacity-50 dark:focus:ring-offset-gray-800",
-	"md":        "inline-flex px-4 py-2 text-sm",
-	"sm":        "inline-flex px-3 py-1.5 text-xs",
-	"blue":      "bg-cerulean-600 text-white hover:bg-cerulean-700 focus:ring-cerulean-500",
-	"red":       "bg-red-600 text-white hover:bg-red-700 focus:ring-red-500",
-	"gray":      "bg-white text-gray-700 border border-gray-300 hover:bg-gray-50 focus:ring-cerulean-500 dark:bg-gray-700 dark:text-gray-200 dark:border-gray-600 dark:hover:bg-gray-600",
-	"panel":     "rounded-xl border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-800",
-	"p-normal":  "p-5",
-	"p-eng":     "p-4",
-	"p-weit":    "p-10",
-	"input":     "rounded-lg shadow-xs dark:bg-gray-700 dark:text-gray-100 disabled:opacity-60 border-gray-300 dark:border-gray-700 focus:border-cerulean-500 focus:ring-cerulean-500 mt-1 w-full",
-	"select":    "w-full rounded-lg border bg-white px-3 py-2 text-base shadow-xs dark:bg-gray-700 text-gray-900 dark:text-gray-100 disabled:opacity-60 border-gray-300 dark:border-gray-700 focus:border-cerulean-500 dark:focus:border-cerulean-500 focus:ring-cerulean-500 mt-1",
-	"textarea":  "w-full min-w-0 resize-y font-mono text-xs leading-relaxed rounded-lg shadow-xs dark:bg-gray-700 dark:text-gray-100 border-gray-300 dark:border-gray-700 focus:border-cerulean-500 focus:ring-cerulean-500 mt-1",
-	"label":     "block font-medium text-sm text-gray-900 dark:text-gray-100",
-	"field":     "flex min-w-0 flex-col",
-	"hilfe":     "mt-1 block text-xs text-gray-500 dark:text-gray-400",
-	"checkbox":  "mt-0.5 rounded border-gray-300 text-cerulean-600 focus:ring-cerulean-500 dark:border-gray-600 dark:bg-gray-700",
-	"thead":     "border-b border-gray-200 text-xs uppercase tracking-wide text-gray-500 dark:border-gray-700 dark:text-gray-400",
-	"tbody":     "divide-y divide-gray-100 dark:divide-gray-700",
-	"section":   "flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-4 mt-6 dark:border-gray-700",
-	"sectionT":  "text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400",
-	"h2":        "font-DINPro-bold text-gray-900 dark:text-gray-100",
-	"muted":     "text-gray-500 dark:text-gray-400",
-	"callout":   "flex flex-wrap items-center justify-between gap-3 p-4 shadow-xs transition rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-700/60 dark:bg-amber-900/20",
-	"calloutH":  "font-DINPro-bold text-amber-900 dark:text-amber-200",
-	"calloutT":  "text-sm text-amber-800 dark:text-amber-300",
-	"info":      "flex flex-wrap items-center justify-between gap-3 p-4 shadow-xs transition rounded-xl border border-cerulean-200 bg-cerulean-50 hover:border-cerulean-400 dark:bg-cerulean-900/10 dark:border-cerulean-800 dark:hover:border-cerulean-600",
-	"infoH":     "font-DINPro-bold text-cerulean-900 dark:text-cerulean-200",
-	"infoT":     "text-sm text-cerulean-700 dark:text-cerulean-400",
-	"switch":    "relative inline-flex h-6 w-11 shrink-0 items-center rounded-md p-[3px] transition-colors focus:outline-hidden focus:ring-2 focus:ring-cerulean-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800",
-	"knob":      "inline-block size-4.5 rounded-sm bg-white transition-transform",
-	"header":    "flex flex-wrap w-full items-center justify-between gap-3 px-3 pt-4 pb-1",
-	"h1":        "flex flex-wrap items-center gap-3 text-2xl font-CoconPro text-gray-900 dark:text-gray-100",
-	"modalFoot": "max-sm:min-h-11",
-}
-
-func loadUITemplates(webRoot fs.FS) (*uiTemplates, error) {
-	icons := map[string]string{}
-	raw, err := fs.ReadFile(webRoot, "ui/icons.json")
-	if err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal(raw, &icons); err != nil {
-		return nil, fmt.Errorf("icons.json: %w", err)
-	}
-	funcs := template.FuncMap{
-		// icon zeichnet ein Symbol des UI-Kits (Heroicons outline) wie die Blade-Komponente x-icon.
-		"icon": func(name, class string) (template.HTML, error) {
-			d, ok := icons[name]
-			if !ok {
-				return "", fmt.Errorf("unbekanntes Symbol %q", name)
-			}
-			return template.HTML(`<svg class="` + template.HTMLEscapeString(class) +
-				`" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="` +
-				template.HTMLEscapeString(d) + `" /></svg>`), nil
-		},
-		// cls liefert die Klassen der Core-Komponenten (x-panel, x-input.button, ...), mehrere Namen werden verbunden.
-		"cls": func(names ...string) (string, error) {
-			out := make([]string, 0, len(names))
-			for _, n := range names {
-				c, ok := uiClasses[n]
-				if !ok {
-					return "", fmt.Errorf("unbekannte Klasse %q", n)
-				}
-				out = append(out, c)
-			}
-			return strings.Join(out, " "), nil
-		},
-		// dict baut Argumente für Bausteine aus templates/partials.
-		"dict": func(kv ...any) (map[string]any, error) {
-			if len(kv)%2 != 0 {
-				return nil, fmt.Errorf("dict: ungerade Zahl an Argumenten")
-			}
-			m := make(map[string]any, len(kv)/2)
-			for i := 0; i < len(kv); i += 2 {
-				k, ok := kv[i].(string)
-				if !ok {
-					return nil, fmt.Errorf("dict: Schlüssel %v ist kein Text", kv[i])
-				}
-				m[k] = kv[i+1]
-			}
-			return m, nil
-		},
-	}
-	base, err := template.New("layout.html").Funcs(funcs).ParseFS(webRoot, "templates/layout.html", "templates/partials/*.html")
-	if err != nil {
-		return nil, err
-	}
-	t := &uiTemplates{pages: map[string]*template.Template{}}
-	for _, p := range append(uiPages(), accountPage) {
-		pt, err := base.Clone()
-		if err != nil {
-			return nil, err
-		}
-		if _, err := pt.ParseFS(webRoot, "templates/pages/"+p.Key+".html"); err != nil {
-			return nil, fmt.Errorf("Seite %s: %w", p.Key, err)
-		}
-		t.pages[p.Key] = pt
-	}
-	if t.login, err = template.New("login.html").Funcs(funcs).ParseFS(webRoot, "templates/login.html"); err != nil {
-		return nil, err
-	}
-	return t, nil
-}
 
 // csrfFor leitet das CSRF-Token aus dem Sitzungs-Token ab. Es ist nicht umkehrbar und
 // unterscheidet sich vom gespeicherten Hash (hashToken), verrät also nichts über die Sitzung.
@@ -304,15 +192,14 @@ func clientIP(r *http.Request) string {
 
 // uiRoutes: Oberfläche, Anmeldung und Abmeldung. Nur ohne Core.
 func (a *App) uiRoutes(mux *routeTable, webRoot fs.FS) {
-	tpl, err := loadUITemplates(webRoot)
+	tpl, err := webUI()
 	if err != nil {
 		panic(err)
 	}
-	assets := cacheAssets(http.FileServerFS(webRoot))
-	for _, prefix := range []string{"/ui/", "/js/"} {
-		mux.Handle("GET "+prefix, assets)
+	for _, prefix := range assetDirs {
+		mux.Handle("GET /"+prefix+"/", tpl.assets)
 	}
-	mux.Handle("GET /world.json", assets)
+	mux.Handle("GET /world.json", cacheAssets(http.FileServerFS(webRoot)))
 
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
 		if _, _, ok := a.session(r); ok {
@@ -351,34 +238,6 @@ func initials(user string) string {
 	return strings.ToUpper(out)
 }
 
-// pageHeaders: Das Alpine im UI-Kit wertet Ausdrücke mit Function() aus und braucht darum
-// 'unsafe-eval'. Nur für die HTML-Seiten; die API behält die strenge Regel aus securityHeaders.
-func pageHeaders(w http.ResponseWriter) {
-	h := w.Header()
-	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Cache-Control", "no-store")
-	// Mit no-referrer schicken Browser bei Formularen "Origin: null", sameOrigin wiese sie ab.
-	h.Set("Referrer-Policy", "same-origin")
-}
-
-func (a *App) renderPage(w http.ResponseWriter, r *http.Request, tpl *uiTemplates, page uiPage) {
-	user, token, ok := a.session(r)
-	if !ok {
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
-		return
-	}
-	_, err := os.Stat(a.initialPasswordPath())
-	view := uiView{
-		Page: page, Pages: uiPages(), Version: version, User: user, Initials: initials(user),
-		CSRF: csrfFor(token), MustChangePassword: err == nil && !a.demo, Demo: a.demo,
-	}
-	pageHeaders(w)
-	if err := tpl.pages[page.Key].ExecuteTemplate(w, "layout.html", view); err != nil {
-		log.Printf("Seite %s: %v", page.Key, err)
-	}
-}
-
 func (a *App) renderLogin(w http.ResponseWriter, r *http.Request, tpl *uiTemplates, status int, username, msg string) {
 	a.renderLoginView(w, r, tpl, status, loginView{Username: username, Error: msg, Remember: r.PostFormValue("remember") == "1"})
 }
@@ -393,12 +252,16 @@ func (a *App) renderLoginView(w http.ResponseWriter, r *http.Request, tpl *uiTem
 		Name: loginCSRFCookie, Value: token, Path: "/login", MaxAge: 3600,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secureRequest(r),
 	})
-	pageHeaders(w)
-	w.WriteHeader(status)
 	view.Version, view.CSRF, view.Tagline, view.Demo = version, token, uiTagline, a.demo
-	if err := tpl.login.Execute(w, view); err != nil {
+	var buf bytes.Buffer
+	if err := tpl.login.Execute(&buf, view); err != nil {
 		log.Printf("Anmeldeseite: %v", err)
+		http.Error(w, "Interner Fehler", http.StatusInternalServerError)
+		return
 	}
+	pageHeaders(w, legacyPages["login"])
+	w.WriteHeader(status)
+	_, _ = w.Write(buf.Bytes())
 }
 
 func (a *App) handleLoginForm(w http.ResponseWriter, r *http.Request, tpl *uiTemplates) {

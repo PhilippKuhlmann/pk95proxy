@@ -1,0 +1,20 @@
+{{/*
+    Blocks shared by the pages, made of the PK95 Design blocks (site/bausteine). What they do in the
+    browser is web/static/proxy.js (px.*).
+*/}}
+
+{{/* "PK95 Proxy antwortet nicht": the first load of a page failed. px.loadFailed(text) shows it,
+   px.loaded() hides it again; with data already on the page the offline strip says enough. */}}
+{{define "load-error"}}
+<div class="pk-note pk-note--yellow" role="alert" data-load-error hidden><div><b>PK95 Proxy antwortet nicht</b><span data-load-error-text></span></div><a class="pk-btn pk-btn--plain pk-btn--small" href="">Neu laden</a></div>
+{{end}}
+
+{{/* Grey bars while the content of a panel is still loading (site/bausteine/hinweise.html → Lädt).
+   The page hides the element ([data-loading]) once its data is there. */}}
+{{define "loading"}}
+<div class="px-pad pk-stack" aria-hidden="true" data-loading>
+    <span class="pk-skeleton px-w40"></span>
+    <span class="pk-skeleton"></span>
+    <span class="pk-skeleton px-w75"></span>
+</div>
+{{end}}

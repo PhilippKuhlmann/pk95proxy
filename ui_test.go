@@ -176,14 +176,20 @@ func TestUIPagesRender(t *testing.T) {
 			t.Errorf("%s: %d", p.Path, w.Code)
 			continue
 		}
+		// The old UI kit (Alpine) needs 'unsafe-eval', the pages in PK95 Design do not.
 		csp := w.Header().Get("Content-Security-Policy")
-		if !strings.Contains(csp, "script-src 'self' 'unsafe-eval'") || strings.Contains(csp, "unsafe-inline") {
+		eval := strings.Contains(csp, "'unsafe-eval'")
+		if !strings.Contains(csp, "script-src 'self'") || eval != legacyPages[p.Key] || strings.Contains(csp, "unsafe-inline") {
 			t.Errorf("%s: CSP %q", p.Path, csp)
+		}
+		script := `/js/pages/` + p.Key + `.js`
+		if !legacyPages[p.Key] {
+			script = `/static/pages/` + p.Key + `.js?v=`
 		}
 		for _, want := range []string{
 			`<meta name="csrf-token" content="` + csrf + `">`,
 			"<title>" + p.Label + " · PK95 Proxy</title>",
-			`/js/pages/` + p.Key + `.js`,
+			script,
 			`action="/logout"`,
 		} {
 			if !strings.Contains(body, want) {
@@ -302,7 +308,7 @@ func TestUIExpiredSession(t *testing.T) {
 func TestUICoreModeHasNoWeb(t *testing.T) {
 	a, _ := coreApp(t)
 	h := a.routes()
-	for _, path := range []string{"/", "/login", "/hosts", "/ui/pk95.css", "/js/common.js"} {
+	for _, path := range []string{"/", "/login", "/hosts", "/ui/pk95-ui.css", "/static/proxy.js", "/legacy/pk95.js"} {
 		if w := call(h, "GET", path, "", ""); w.Code != 404 || !strings.Contains(w.Body.String(), "PK95 Core") {
 			t.Errorf("%s unter Core: %d", path, w.Code)
 		}
@@ -314,8 +320,42 @@ func TestUICoreModeHasNoWeb(t *testing.T) {
 
 func TestUIStaticAssets(t *testing.T) {
 	_, h := uiApp(t)
-	for _, path := range []string{"/ui/pk95.css", "/ui/pk95.js", "/ui/theme.js", "/ui/logos/proxy.svg", "/js/common.js", "/world.json"} {
-		if w := get(h, path, ""); w.Code != 200 {
+	tpl, err := webUI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/ui/pk95-ui.js", "/ui/components.css", "/ui/fonts/SpaceGrotesk-Regular.woff2", "/ui/theme.js", "/ui/logos/proxy.svg",
+		"/static/proxy.js", "/static/proxy.css", "/world.json"} {
+		w := get(h, path, "")
+		if w.Code != 200 {
+			t.Errorf("%s: %d", path, w.Code)
+			continue
+		}
+		if path == "/world.json" {
+			continue
+		}
+		// Without its version the file revalidates by its ETag; with it, it may stay a week.
+		tag := w.Header().Get("ETag")
+		if tag == "" || w.Header().Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s ohne Version: ETag %q, Cache-Control %q", path, tag, w.Header().Get("Cache-Control"))
+		}
+		u, err := tpl.assets.url(path)
+		if err != nil || !strings.HasSuffix(string(u), "?v="+strings.Trim(tag, `"`)) {
+			t.Errorf("%s: Adresse %q zum ETag %s (%v)", path, u, tag, err)
+		}
+		if w := get(h, string(u), ""); w.Code != 200 || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
+			t.Errorf("%s: %d %q", u, w.Code, w.Header().Get("Cache-Control"))
+		}
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("If-None-Match", tag)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusNotModified {
+			t.Errorf("%s mit If-None-Match: %d", path, rec.Code)
+		}
+	}
+	for _, path := range []string{"/ui/", "/static/", "/ui/gibt-es-nicht.js"} {
+		if w := get(h, path, ""); w.Code != 404 {
 			t.Errorf("%s: %d", path, w.Code)
 		}
 	}
@@ -324,6 +364,9 @@ func TestUIStaticAssets(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range uiPages() {
+		if !legacyPages[p.Key] {
+			continue
+		}
 		if _, err := fs.Stat(sub, "js/pages/"+p.Key+".js"); err != nil {
 			t.Errorf("Skript der Seite %s fehlt", p.Key)
 		}
@@ -335,7 +378,7 @@ func TestUILoginDrawing(t *testing.T) {
 	_, h := uiApp(t)
 	page := get(h, "/login", "")
 	for _, path := range []string{"/ui/plans/proxy.svg", "/ui/plans/proxy-dark.svg"} {
-		if n := strings.Count(page.Body.String(), `<img src="`+path+`"`); n != 1 {
+		if n := len(regexp.MustCompile(`<img [^>]*src="` + regexp.QuoteMeta(path) + `(\?v=[0-9a-f]+)?"`).FindAllString(page.Body.String(), -1)); n != 1 {
 			t.Errorf("Anmeldeseite: %d × %s", n, path)
 		}
 		w := get(h, path, "")
@@ -353,118 +396,3 @@ func TestUILoginDrawing(t *testing.T) {
 	}
 }
 
-// Das UI-Kit kommt fertig gebaut; Klassen, die pk95.css nicht kennt, wirken nicht.
-// Geprüft werden die gerenderten Seiten: class="..." und die Zweige von :class-Ausdrücken.
-func TestUIClassesExistInKit(t *testing.T) {
-	sub, err := fs.Sub(webFS, "web")
-	if err != nil {
-		t.Fatal(err)
-	}
-	css, err := fs.ReadFile(sub, "ui/pk95.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	selectors := cssClassNames(string(css))
-	seen := map[string]bool{}
-	check := func(where, list string) {
-		for _, c := range strings.Fields(list) {
-			if !selectors[c] && !seen[c] {
-				seen[c] = true
-				t.Errorf("%s: Klasse %q fehlt in pk95.css", where, c)
-			}
-		}
-	}
-	for k, v := range uiClasses {
-		check("uiClasses["+k+"]", v)
-	}
-	static := regexp.MustCompile(`\sclass="([^"]*)"`)
-	bound := regexp.MustCompile(`\s:class="([^"]*)"`)
-	branch := regexp.MustCompile(`(?:[?:]|\|\|)\s*'([^']*)'|'([^']*)'\s*:`)
-	scan := func(where, body string) {
-		for _, m := range static.FindAllStringSubmatch(body, -1) {
-			check(where, m[1])
-		}
-		for _, m := range bound.FindAllStringSubmatch(strings.ReplaceAll(body, "&#39;", "'"), -1) {
-			for _, q := range branch.FindAllStringSubmatch(m[1], -1) {
-				// Einzelne Wörter ohne Bindestrich sind dort meist Argumente wie pf.dot(up ? 'good' : 'bad').
-				for _, c := range strings.Fields(q[1] + " " + q[2]) {
-					if strings.ContainsAny(c, "-:") || selectors[c] {
-						check(where+" :class", c)
-					}
-				}
-			}
-		}
-	}
-
-	_, h := uiApp(t)
-	scan("/login", get(h, "/login", "").Body.String())
-	token := login(t, h)
-	for _, p := range uiPages() {
-		scan(p.Path, get(h, p.Path, token).Body.String())
-	}
-	// Klassen, die Seitenskripte als Text zurückgeben (pf.dot, pf.segment, ...).
-	quoted := regexp.MustCompile(`'((?:[a-z!-][\w:/.\[\]()%-]*\s?)+)'`)
-	_ = fs.WalkDir(sub, "js", func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		b, _ := fs.ReadFile(sub, path)
-		for _, m := range quoted.FindAllStringSubmatch(string(b), -1) {
-			if looksLikeClasses(m[1]) {
-				check(path, m[1])
-			}
-		}
-		return nil
-	})
-}
-
-// looksLikeClasses: Text aus Tailwind-Klassen, nicht etwa eine Meldung oder ein Schlüssel.
-func looksLikeClasses(s string) bool {
-	fields := strings.Fields(s)
-	if len(fields) == 0 {
-		return false
-	}
-	utility := regexp.MustCompile(`^(?:[a-z-]+:)*-?(?:bg|text|border|ring|rounded|px|py|p|m|mx|my|mt|mb|ml|mr|h|w|size|gap|flex|grid|font|shadow|opacity|fill|stroke|translate|inline|block|hidden|animate|divide|tabular)(?:-|$)`)
-	for _, f := range fields {
-		// Namen von SVG-Attributen, die Diagramme per setAttribute setzen.
-		switch f {
-		case "text", "text-anchor", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "font-size", "font-weight", "fill-opacity", "stroke-opacity", "dominant-baseline":
-			return false
-		}
-		if !utility.MatchString(f) {
-			return false
-		}
-	}
-	return true
-}
-
-// cssClassNames sammelt alle Klassennamen aus den Selektoren (Tailwind-Escapes aufgelöst).
-func cssClassNames(css string) map[string]bool {
-	out := map[string]bool{}
-	for i := 0; i < len(css); i++ {
-		if css[i] != '.' || (i > 0 && (css[i-1] >= '0' && css[i-1] <= '9')) {
-			continue
-		}
-		var b strings.Builder
-		j := i + 1
-		for j < len(css) {
-			ch := css[j]
-			if ch == '\\' && j+1 < len(css) {
-				b.WriteByte(css[j+1])
-				j += 2
-				continue
-			}
-			if ch == '-' || ch == '_' || ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= 0x80 {
-				b.WriteByte(ch)
-				j++
-				continue
-			}
-			break
-		}
-		if b.Len() > 0 {
-			out[b.String()] = true
-		}
-		i = j - 1
-	}
-	return out
-}
