@@ -1,0 +1,5 @@
+/* PK95 Proxy, page Fehlerseiten: what PK95 Design has no block for yet (merged into proxy.css later). */
+
+/* missing block: the minimum width of the cards in a pk-grid (the design example sets --pk-min inline,
+   which the CSP forbids); two editors side by side from about 1100 px */
+.px-errorpages { --pk-min: 420px; }

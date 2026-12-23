@@ -1,53 +1,67 @@
-{{define "content"}}
-{{/* Wie Core: resources/views/modules/proxy/error-pages.blade.php */}}
-<div x-data="errorPages">
-    {{template "page-header" "Fehlerseiten"}}
+{{/* Fehlerseiten (Core: internal/modules/webproxy/error_pages.templ): the pages Caddy itself shows to
+   the visitors of the hosts (target down, no access, not found, other errors, maintenance), each with
+   title and text or an own HTML page. The page is PK95 Design; what the user writes there and the
+   preview (/api/error-pages/preview/{group}, errorpages.go) stay the user's own. Filled and saved by
+   web/static/pages/error-pages.js. */}}
 
-    {{template "load-error"}}
-
-    <div class="{{cls "panel" "p-normal"}} m-3">
-        <p class="max-w-3xl text-sm {{cls "muted"}}">Das sehen Besucher im Browser, wenn Caddy selbst einen Fehler meldet, etwa bei einem ausgefallenen Dienst. Fehlerseiten, die eine Anwendung selbst sendet, bleiben unverändert. Apps und Schnittstellen bekommen weiterhin nur den Status.</p>
-        <form x-on:submit.prevent="save()" class="mt-3" novalidate>
-            <label class="mt-1 inline-flex items-start gap-2">
-                <input type="checkbox" x-model="enabled" class="{{cls "checkbox"}}">
-                <span class="text-sm text-gray-700 dark:text-gray-300">Eigene Fehlerseiten anzeigen</span>
-            </label>
-
-            <div x-show="enabled" class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-                <template x-for="[key, label, hint] in groups" :key="key">
-                    <fieldset class="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
-                        <legend class="px-1 text-sm font-DINPro-bold text-gray-900 dark:text-gray-100" x-text="label"></legend>
-                        <span class="{{cls "hilfe"}}" x-text="hint"></span>
-                        <div class="{{cls "field"}} mt-3">
-                            <label class="{{cls "label"}}" :for="'ep-' + key + '-t'">Titel</label>
-                            <input :id="'ep-' + key + '-t'" type="text" maxlength="120" x-model="pages[key].title" class="{{cls "input"}}">
-                        </div>
-                        <div class="{{cls "field"}} mt-3">
-                            <label class="{{cls "label"}}" :for="'ep-' + key + '-x'">Text</label>
-                            <textarea :id="'ep-' + key + '-x'" rows="2" maxlength="1000" spellcheck="false" x-model="pages[key].text"
-                                class="mt-1 w-full min-w-0 resize-y rounded-lg font-sans text-sm leading-relaxed shadow-xs border-gray-300 focus:border-cerulean-500 focus:ring-cerulean-500 dark:border-gray-700 dark:bg-gray-700 dark:text-gray-100"></textarea>
-                        </div>
-                        <details class="mt-3" :open="openHtml[key]" x-on:toggle="openHtml[key] = $el.open">
-                            <summary class="cursor-pointer text-sm text-cerulean-700 dark:text-cerulean-300">Eigene HTML-Seite</summary>
-                            <div class="{{cls "field"}} mt-2">
-                                <label class="{{cls "label"}}" :for="'ep-' + key + '-h'">HTML, ersetzt Titel und Text</label>
-                                <textarea :id="'ep-' + key + '-h'" rows="5" spellcheck="false" x-model="pages[key].html" placeholder="<!doctype html> …" class="{{cls "textarea"}}"></textarea>
-                                <span class="{{cls "hilfe"}}" x-text="htmlHint"></span>
-                            </div>
-                        </details>
-                        <div class="mt-3 flex gap-2">
-                            <a :href="'/api/error-pages/preview/' + key" target="_blank" rel="noopener" class="{{cls "btn" "sm" "gray"}}">Vorschau</a>
-                            <button type="button" x-on:click="resetGroup(key)" class="{{cls "btn" "sm" "gray"}}">Zurücksetzen</button>
-                        </div>
-                    </fieldset>
-                </template>
+{{/* "error-page-editor": one of the five pages. dict "Key" "Label" "Hint" */}}
+{{define "error-page-editor"}}
+<section class="pk-panel" data-error-group="{{.Key}}">
+    <div class="pk-panel__head"><h2 class="pk-panel__title">{{.Label}}</h2></div>
+    <div class="pk-stack">
+        <p class="pk-help">{{.Hint}}</p>
+        <div class="pk-field">
+            <label class="pk-label" for="ep-{{.Key}}-t">Titel</label>
+            <input class="pk-input" id="ep-{{.Key}}-t" name="{{.Key}}.title" type="text" maxlength="120">
+        </div>
+        <div class="pk-field">
+            <label class="pk-label" for="ep-{{.Key}}-x">Text</label>
+            <textarea class="pk-input" id="ep-{{.Key}}-x" name="{{.Key}}.text" rows="2" maxlength="1000" spellcheck="false"></textarea>
+        </div>
+        <details class="px-more" data-error-html>
+            <summary>{{icon "chevron-down"}}<span>Eigene HTML-Seite</span></summary>
+            <div class="pk-field">
+                <label class="pk-label" for="ep-{{.Key}}-h">HTML, ersetzt Titel und Text</label>
+                <textarea class="pk-input pk-mono" id="ep-{{.Key}}-h" name="{{.Key}}.html" rows="5" spellcheck="false" placeholder="<!doctype html> …"></textarea>
+                <span class="pk-help">Schreibe {{"{{code}}"}} für den Fehlercode und {{"{{text}}"}} für den Text. Bis zu 64 KB. Besucher sehen die Seite ohne Einschränkung, Skripte laufen also.</span>
             </div>
-
-            <div class="mt-4 flex flex-wrap items-center gap-3">
-                <button type="submit" :disabled="busy || !loaded" class="{{cls "btn" "md" "blue"}}">Speichern</button>
-                <span class="text-xs text-gray-500">Die Vorschau zeigt den zuletzt gespeicherten Stand.</span>
-            </div>
-        </form>
+        </details>
+        <div class="pk-actions">
+            <a class="pk-btn pk-btn--plain pk-btn--small" href="/api/error-pages/preview/{{.Key}}" target="_blank" rel="noopener" data-pk-tip="Gespeicherte Seite in neuem Tab öffnen">{{icon "external"}} Vorschau</a>
+            <button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-error-reset="{{.Key}}">Zurücksetzen</button>
+        </div>
     </div>
+</section>
+{{end}}
+
+{{define "scripts"}}
+    <link rel="stylesheet" href="{{asset "/static/pages/error-pages.css"}}">
+{{- end}}
+
+{{define "content"}}
+<div class="pk-pagehead">
+    <div><h1>Fehlerseiten</h1><p>Was Besucher deiner Hosts sehen, wenn Caddy selbst einen Fehler meldet.</p></div>
 </div>
+{{template "load-error"}}
+
+<form class="pk-stack" data-error-pages data-dirty-track novalidate>
+    <section class="pk-panel">
+        <div class="pk-stack">
+            <p class="pk-muted">Das sehen Besucher im Browser, wenn Caddy selbst einen Fehler meldet, etwa bei einem ausgefallenen Dienst. Fehlerseiten, die eine Anwendung selbst sendet, bleiben unverändert. Apps und Schnittstellen bekommen weiterhin nur den Status.</p>
+            <label class="pk-check"><input type="checkbox" name="enabled" disabled><span>Eigene Fehlerseiten anzeigen</span></label>
+        </div>
+    </section>
+    <section class="pk-panel pk-panel--flush" data-error-loading>{{template "loading"}}</section>
+    <div class="pk-grid px-errorpages" data-error-groups hidden>
+        {{template "error-page-editor" (dict "Key" "unavailable" "Label" "Dienst nicht erreichbar" "Hint" "502, 503 und 504: Das Ziel ist ausgefallen oder antwortet nicht. Die Seite lädt sich alle 30 Sekunden neu.")}}
+        {{template "error-page-editor" (dict "Key" "forbidden" "Label" "Kein Zugriff" "Hint" "401 und 403: Die Zugriffsliste des Hosts lässt die Adresse nicht zu.")}}
+        {{template "error-page-editor" (dict "Key" "not_found" "Label" "Nicht gefunden" "Hint" "404: 404-Hosts und, wenn als Standardseite „Fehlerseite 404“ gewählt ist, unbekannte Domains.")}}
+        {{template "error-page-editor" (dict "Key" "other" "Label" "Sonstige Fehler" "Hint" "Alle anderen Fehler, die Caddy selbst erzeugt.")}}
+        {{template "error-page-editor" (dict "Key" "maintenance" "Label" "Wartung" "Hint" "Für Hosts im Wartungsmodus, auch wenn eigene Fehlerseiten ausgeschaltet sind. Pro Host lässt sich ein eigener Text festlegen.")}}
+    </div>
+    <div class="pk-actions pk-actions--end">
+        <span class="pk-muted">Die Vorschau zeigt den zuletzt gespeicherten Stand.</span>
+        <button type="submit" class="pk-btn" disabled data-save>Speichern</button>
+    </div>
+</form>
 {{end}}
