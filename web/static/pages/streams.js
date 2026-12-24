@@ -65,12 +65,21 @@
         if (x.access_mode === 'custom') return (x.ip_allow || []).join(', ');
         return 'Öffentlich';
     }
+    // access: the IP addresses of a custom list one by one, a break only between them
+    const access = (x) => (x.access_mode === 'custom'
+        ? (x.ip_allow || []).map((v, i) => html`${i ? ', ' : ''}<span class="pk-mono px-nowrap">${v}</span>`)
+        : accessText(x));
+    // ipText: an IPv4 address never breaks, an IPv6 address may after a colon
+    const ipText = (ip) => (String(ip).includes(':') ? px.raw(String(ip).split(':').map(px.esc).join(':<wbr>')) : html`<span class="px-nowrap">${ip}</span>`);
     function matches(x) {
         const words = state.q.trim().toLowerCase().split(/\s+/).filter((w) => w !== '');
         if (!words.length) return true;
         const hay = [x.name, x.notes, String(x.listen_port), PROTOS[x.protocol] || x.protocol, target(x), accessText(x)].join('\n').toLowerCase();
         return words.every((w) => hay.includes(w));
     }
+
+    const connections = (n) => px.num(n.active || 0) + ' offen, ' + px.num(n.total || 0) + ' gesamt';
+    const traffic = (n) => '↑ ' + px.bytes(n.bytes_in || 0) + ' ↓ ' + px.bytes(n.bytes_out || 0);
 
     function statusCell(x) {
         let inner;
@@ -79,18 +88,20 @@
         else if (!x.status) { inner = px.state('blue', 'Wird gestartet'); sort = 'b'; }
         else if (failure(x)) { inner = px.state('red', failure(x)); sort = 'a'; }
         else { inner = px.state('green', 'Läuft'); sort = 'c'; }
-        return html`<td data-label="Status" data-value="${sort}">${inner}</td>`;
+        // connections and data below the state while their columns give way (641–799 px)
+        const n = st(x);
+        return html`<td data-label="Status" data-value="${sort}">${inner}<small class="px-alt800">${connections(n) + ', ' + px.num(n.denied || 0) + ' abgewiesen'}</small><small class="px-alt800">${traffic(n)}</small></td>`;
     }
 
     function row(x) {
         const n = st(x);
         return html`<tr data-stream="${x.id}" class="${x.enabled ? '' : 'pk-table__off'}">
-            <td data-value="${x.name}"><b>${x.name}</b>${x.notes ? html`<small>${x.notes}</small>` : ''}</td>
+            <td data-value="${x.name}" class="px-break px-hyph"><b>${x.name}</b>${x.notes ? html`<small>${x.notes}</small>` : ''}</td>
             <td data-label="Port" data-value="${String(x.listen_port).padStart(5, '0')}">${x.listen_port}<small>${PROTOS[x.protocol] || x.protocol}</small></td>
-            <td data-label="Ziel" class="pk-mono px-nowrap">${target(x)}</td>
-            <td data-label="Zugriff">${x.access_mode === 'custom' ? html`<span class="pk-mono">${accessText(x)}</span>` : accessText(x)}</td>
+            <td data-label="Ziel"><span class="pk-mono px-nowrap">${target(x)}</span><small class="px-alt1280">${'Zugriff: '}${access(x)}</small></td>
+            <td data-label="Zugriff" class="px-col1280">${access(x)}</td>
             ${statusCell(x)}
-            <td data-label="Verbindungen" class="pk-table__num" data-value="${String(n.active || 0).padStart(9, '0')}">${px.num(n.active || 0)} offen, ${px.num(n.total || 0)} gesamt<small>${px.num(n.denied || 0)} abgewiesen</small></td>
+            <td data-label="Verbindungen" class="pk-table__num px-wrap px-col800" data-value="${String(n.active || 0).padStart(9, '0')}"><span class="px-nowrap">${px.num(n.active || 0) + ' offen,'}</span> <span class="px-nowrap">${px.num(n.total || 0) + ' gesamt'}</span><small>${px.num(n.denied || 0)} abgewiesen</small><small class="px-alt1440">${traffic(n)}</small></td>
             <td data-label="Daten" class="pk-table__num px-wide" data-value="${String((n.bytes_in || 0) + (n.bytes_out || 0)).padStart(15, '0')}">↑ ${px.bytes(n.bytes_in || 0)}<small>↓ ${px.bytes(n.bytes_out || 0)}</small></td>
             <td data-label="Aktiv" data-value="${x.enabled ? 1 : 0}"><button type="button" class="pk-switch" role="switch" data-pk-remote aria-checked="${String(!!x.enabled)}" aria-label="${x.name + ' aktiv'}" data-pk-tip="${x.enabled ? 'Ausschalten' : 'Einschalten'}" data-stream-toggle="${x.id}"></button></td>
             <td class="pk-table__act">
@@ -103,11 +114,11 @@
         const proto = String(e.protocol || '').toUpperCase();
         return html`<tr>
             <td class="px-nowrap">${px.stamp(e.ts)}</td>
-            <td data-label="Stream">${e.name + ' (' + proto + ')'}</td>
-            <td data-label="Adresse" class="pk-mono px-nowrap"><span tabindex="0" data-pk-tip="${px.country(e.country)}" aria-label="${px.country(e.country)}">${px.flag(e.country)}</span> ${e.ip}</td>
-            <td data-label="Ergebnis">${e.denied ? html`${px.state('red', 'Abgewiesen')}<small>${e.denied}</small>` : px.state('green', 'Verbunden')}</td>
-            <td data-label="Dauer" class="pk-table__num">${e.denied ? '–' : px.num(e.seconds) + ' s'}</td>
-            <td data-label="Daten" class="pk-table__num">${e.denied ? '–' : '↑ ' + px.bytes(e.bytes_in) + ' ↓ ' + px.bytes(e.bytes_out)}</td></tr>`;
+            <td data-label="Stream" class="px-break">${e.name + ' (' + proto + ')'}</td>
+            <td data-label="Adresse" class="pk-mono"><span class="px-nowrap"><span tabindex="0" data-pk-tip="${px.country(e.country)}" aria-label="${px.country(e.country)}">${px.flag(e.country)}</span> </span>${ipText(e.ip)}</td>
+            <td data-label="Ergebnis">${e.denied ? html`${px.state('red', 'Abgewiesen')}<small>${e.denied}</small>` : html`${px.state('green', 'Verbunden')}<small class="px-alt800">${'Dauer: ' + px.num(e.seconds) + ' s'}</small>`}</td>
+            <td data-label="Dauer" class="pk-table__num px-col800">${e.denied ? '–' : px.num(e.seconds) + ' s'}</td>
+            <td data-label="Daten" class="pk-table__num">${e.denied ? '–' : html`${'↑ ' + px.bytes(e.bytes_in)}<small>${'↓ ' + px.bytes(e.bytes_out)}</small>`}</td></tr>`;
     }
 
     function render() {

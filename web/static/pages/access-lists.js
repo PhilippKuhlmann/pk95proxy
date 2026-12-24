@@ -37,6 +37,8 @@
     // ------------------------------------------------------------------ list
 
     const names = (a) => (a || []).join(', ');
+    // domains: the hosts that use a list, a domain may break after a dot
+    const domains = (a) => (a || []).map((v, i) => html`${i ? ', ' : ''}${px.wbr(v)}`);
     // addresses: one by one without a break inside an address, a break only between them
     const addresses = (a) => a.map((v, i) => html`${i ? ', ' : ''}<span class="pk-mono px-nowrap">${v}</span>`);
     function rules(l) {
@@ -46,15 +48,17 @@
         return out.length ? out : html`<span class="pk-muted">Keine</span>`;
     }
 
+    const condition = (l) => (l.is_internal ? 'Nur IP-Regeln' : MODES[l.mode] || l.mode);
+
     function row(l) {
         const users = (l.users || []).map((u) => u.username);
         // "Intern" stays on top
         return html`<tr data-list="${l.id}">
-            <td data-value="${(l.is_internal ? '0' : '1') + l.name}"><b>${l.name}</b>${l.is_internal ? html`<small>Legt deine internen Netze fest</small>` : ''}</td>
-            <td data-label="Bedingung">${l.is_internal ? 'Nur IP-Regeln' : MODES[l.mode] || l.mode}</td>
-            <td data-label="Benutzer" data-value="${String(users.length).padStart(4, '0')}">${users.length ? names(users) : html`<span class="pk-muted">Keine</span>`}</td>
+            <td data-value="${(l.is_internal ? '0' : '1') + l.name}" class="px-break px-hyph"><b>${l.name}</b>${l.is_internal ? html`<small>Legt deine internen Netze fest</small>` : ''}<small class="px-alt800">${condition(l)}</small></td>
+            <td data-label="Bedingung" class="px-col800">${condition(l)}</td>
+            <td data-label="Benutzer" class="px-break" data-value="${String(users.length).padStart(4, '0')}">${users.length ? names(users) : html`<span class="pk-muted">Keine</span>`}</td>
             <td data-label="IP-Regeln">${rules(l)}</td>
-            <td data-label="Verwendet von" data-value="${String((l.used_by || []).length).padStart(4, '0')}">${(l.used_by || []).length ? names(l.used_by) : html`<span class="pk-muted">Noch kein Host</span>`}</td>
+            <td data-label="Verwendet von" class="px-break" data-value="${String((l.used_by || []).length).padStart(4, '0')}">${(l.used_by || []).length ? domains(l.used_by) : html`<span class="pk-muted">Noch kein Host</span>`}</td>
             <td class="pk-table__act">
                 <button type="button" class="pk-iconbtn" aria-label="${l.name + ' bearbeiten'}" data-pk-tip="Bearbeiten" data-list-edit="${l.id}">${icon('pencil')}</button>
                 ${l.is_internal ? html`<button type="button" class="pk-iconbtn" aria-disabled="true" aria-label="${l.name + ' lässt sich nicht löschen'}" data-pk-tip="Die eingebaute Liste lässt sich nicht löschen">${icon('trash')}</button>` : html`<button type="button" class="pk-iconbtn pk-iconbtn--red" aria-label="${l.name + ' löschen'}" data-pk-tip="Löschen" data-list-delete="${l.id}">${icon('trash')}</button>`}

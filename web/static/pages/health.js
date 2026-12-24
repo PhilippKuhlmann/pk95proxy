@@ -96,16 +96,23 @@
 
     const pad = (v) => (v === null || v === undefined ? '-1' : String(Math.round(v * 1000)).padStart(9, '0'));
 
+    // targetText: the target may break after "://", never inside the address
+    function targetText(t) {
+        const i = String(t).indexOf('://') + 3;
+        return i > 2 ? html`${t.slice(0, i)}<wbr><span class="px-nowrap">${t.slice(i)}</span>` : html`<span class="px-nowrap">${t}</span>`;
+    }
+
     function row(x) {
         const l = label(x);
         return html`<tr class="${x.enabled ? '' : 'pk-table__off'}">
-            <td data-value="${first(x)}">${(x.domains || []).map((d) => html`<span class="px-line"><a href="${'/log' + px.query({ host: d })}" data-pk-tip="Zugriffe ansehen">${d}</a></span>`)}<small class="pk-mono px-nowrap">${x.target}</small></td>
+            <td data-value="${first(x)}">${(x.domains || []).map((d) => html`<span class="px-line"><a href="${'/log' + px.query({ host: d })}" data-pk-tip="Zugriffe ansehen">${px.wbr(d)}</a></span>`)}<small class="pk-mono">${targetText(x.target || '')}</small></td>
             <td data-label="Status" data-value="${rank(x) + first(x)}">${px.state(l.tone, l.text)}${l.sub ? html`<small>${l.sub}</small>` : ''}</td>
             <td data-label="24 Stunden">${x.enabled ? html`<div class="pk-history px-history" role="img" tabindex="0" aria-label="${spoken(x)}">${(x.timeline || []).map(stroke)}</div>` : html`<span class="pk-muted">–</span>`}</td>
-            <td data-label="24 Std." class="pk-table__num" data-value="${pad(x.uptime_24h)}">${px.uptime(x.uptime_24h)}</td>
-            <td data-label="7 Tage" class="pk-table__num" data-value="${pad(x.uptime_7d)}">${px.uptime(x.uptime_7d)}</td>
-            <td data-label="30 Tage" class="pk-table__num" data-value="${pad(x.uptime_30d)}">${px.uptime(x.uptime_30d)}</td>
-            <td data-label="Ø Antwort" class="pk-table__num" data-value="${pad(x.avg_ms)}">${px.ms(x.avg_ms)}</td></tr>`;
+            <td data-label="24 Std." class="pk-table__num" data-value="${pad(x.uptime_24h)}">${px.uptime(x.uptime_24h)}
+                <small class="px-alt1280">${'7 Tage: ' + px.uptime(x.uptime_7d)}</small><small class="px-alt1280">${'30 Tage: ' + px.uptime(x.uptime_30d)}</small><small class="px-alt800">${'Ø ' + px.ms(x.avg_ms)}</small></td>
+            <td data-label="7 Tage" class="pk-table__num px-col1280" data-value="${pad(x.uptime_7d)}">${px.uptime(x.uptime_7d)}</td>
+            <td data-label="30 Tage" class="pk-table__num px-col1280" data-value="${pad(x.uptime_30d)}">${px.uptime(x.uptime_30d)}</td>
+            <td data-label="Ø Antwort" class="pk-table__num px-col800" data-value="${pad(x.avg_ms)}">${px.ms(x.avg_ms)}</td></tr>`;
     }
 
     function eventItem(e) {

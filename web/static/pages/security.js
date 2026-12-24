@@ -334,10 +334,10 @@
         const pad = (n) => String(n || 0).padStart(15, '0');
         px.rows(bansTable, list.map((b) => html`<tr data-ban="${b.ip}">
             <td data-value="${b.ip}"><span class="pk-mono px-nowrap"><span aria-hidden="true">${px.flag(b.country)}</span> ${b.ip}</span><small>${px.country(b.country)}</small></td>
-            <td data-label="Grund" class="px-nowrap">${reason(b.reason) + ((b.strikes || 1) > 1 ? ' (' + b.strikes + '.)' : '')}</td>
-            <td data-label="Details"><span class="px-url">${b.detail || ''}</span>${b.host ? html`<small>${b.host}</small>` : ''}</td>
-            <td data-label="Seit" class="px-nowrap" data-value="${pad(b.created_at)}">${px.stamp(b.created_at)}</td>
-            <td data-label="Bis" class="px-nowrap" data-value="${b.expires_at ? pad(b.expires_at) : '9'}">${b.expires_at ? px.stamp(b.expires_at) : 'Dauerhaft'}</td>
+            <td data-label="Grund" class="px-hyph">${reason(b.reason) + ((b.strikes || 1) > 1 ? ' (' + b.strikes + '.)' : '')}</td>
+            <td data-label="Details" class="px-break"><span class="px-url">${px.wbr(b.detail || '')}</span>${b.host ? html`<small>${px.wbr(b.host)}</small>` : ''}</td>
+            <td data-label="Seit" class="px-nowrap px-col800" data-value="${pad(b.created_at)}">${px.stamp(b.created_at)}</td>
+            <td data-label="Bis" class="px-nowrap" data-value="${b.expires_at ? pad(b.expires_at) : '9'}">${b.expires_at ? px.stamp(b.expires_at) : 'Dauerhaft'}<small class="px-alt800">${'seit ' + px.stamp(b.created_at)}</small></td>
             <td class="pk-table__act">
                 <button type="button" class="pk-iconbtn" aria-label="${'Sperre für ' + b.ip + ' aufheben'}" data-pk-tip="Sperre aufheben" data-unban="${b.ip}">${icon('x')}</button>
                 <button type="button" class="pk-iconbtn" aria-label="${b.ip + ' nie mehr sperren'}" data-pk-tip="Nie sperren" data-exempt="${b.ip}">${icon('shield')}</button>
@@ -414,7 +414,7 @@
                     <td data-value="${m.ip}"><span class="pk-mono px-nowrap"><span aria-hidden="true">${px.flag(m.country)}</span> ${m.ip}</span><small>${px.country(m.country)}</small></td>
                     <td data-label="Grund">${reason(m.reason)}</td>
                     <td data-label="Details"><span class="px-url">${m.detail || ''}</span></td>
-                    <td data-label="Host">${m.host || ''}</td></tr>`));
+                    <td data-label="Host" class="px-break">${px.wbr(m.host || '')}</td></tr>`));
                 scanPanel.hidden = false;
                 scanPanel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
             } catch (e) { px.fail(e); }

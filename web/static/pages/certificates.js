@@ -47,7 +47,8 @@
     function validity(notAfter, warnDays = 14) {
         const days = daysLeft(notAfter);
         const tone = days < 0 ? 'red' : days <= warnDays ? 'yellow' : 'green';
-        return px.state(tone, px.date(notAfter * 1000) + ' (' + (days < 0 ? 'abgelaufen' : px.plural(days, 'Tag', 'Tage')) + ')');
+        // the date and the days left never break inside, a narrow column puts the days below the date
+        return px.state(tone, html`<span><span class="px-nowrap">${px.date(notAfter * 1000)}</span> <span class="px-nowrap">${'(' + (days < 0 ? 'abgelaufen' : px.plural(days, 'Tag', 'Tage')) + ')'}</span></span>`);
     }
     function source(x) {
         if (!x.enabled) return px.state('', 'Host deaktiviert');
@@ -72,7 +73,7 @@
             <td data-value="${x.domain}"><b class="px-url">${px.wbr(x.domain)}</b>${x.kind !== 'proxy' ? html` <span class="pk-tag">${KINDS[x.kind] || x.kind}</span>` : ''}</td>
             <td data-label="Quelle">${source(x)}</td>
             <td data-label="Aussteller">${x.issuer || html`<span class="pk-muted">–</span>`}</td>
-            <td data-label="Gültig bis" data-value="${sortDate(x.not_after)}" class="px-nowrap">${x.not_after ? validity(x.not_after) : html`<span class="pk-muted">–</span>`}</td></tr>`;
+            <td data-label="Gültig bis" data-value="${sortDate(x.not_after)}">${x.not_after ? validity(x.not_after) : html`<span class="pk-muted">–</span>`}</td></tr>`;
     }
 
     // ------------------------------------------------------------------ Let's Encrypt for other applications
@@ -89,7 +90,7 @@
             <td data-value="${c.domain}"><b class="px-url">${px.wbr(c.domain)}</b>${c.note ? html`<small>${c.note}</small>` : ''}
                 ${s && c.path ? html`<small class="px-line">${copy(c.path + '/fullchain.pem')}</small><small class="px-line">${copy(c.path + '/privkey.pem')}</small>` : ''}</td>
             <td data-label="Aussteller" class="px-nowrap">${s ? s.issuer : html`<span class="pk-muted">–</span>`}</td>
-            <td data-label="Gültig bis" data-value="${sortDate(s && s.not_after)}">${s ? html`<span class="px-nowrap">${validity(s.not_after)}</span>`
+            <td data-label="Gültig bis" data-value="${sortDate(s && s.not_after)}">${s ? validity(s.not_after)
                 : html`<span tabindex="0" data-pk-tip="Caddy versucht es automatisch weiter.">${pending}<span class="pk-sr">. Caddy versucht es automatisch weiter.</span></span>`}</td>
             <td class="pk-table__act">
                 ${s ? html`<a class="pk-iconbtn" href="${fileURL(c, 'fullchain.pem')}" download="${c.domain + '.fullchain.pem'}" aria-label="${'Zertifikat mit Zwischenzertifikaten von ' + c.domain + ' herunterladen'}" data-pk-tip="Zertifikat herunterladen (fullchain.pem)">${icon('download')}</a>
@@ -104,9 +105,9 @@
         const tip = 'Browser zeigen dafür eine Warnung, zum Beispiel bei selbstsignierten Zertifikaten.';
         return html`<tr data-custom="${c.id}">
             <td data-value="${c.name}"><b>${c.name}</b></td>
-            <td data-label="Domains">${(c.domains || []).map((d) => html`<span class="px-line pk-mono">${d}</span>`)}</td>
+            <td data-label="Domains">${(c.domains || []).map((d) => html`<span class="px-line pk-mono">${px.wbr(d)}</span>`)}</td>
             <td data-label="Aussteller">${c.issuer}${c.trusted ? '' : html` <span class="pk-badge pk-badge--yellow" tabindex="0" data-pk-tip="${tip}">nicht öffentlich vertraut<span class="pk-sr">${': ' + tip}</span></span>`}</td>
-            <td data-label="Gültig bis" data-value="${sortDate(c.not_after)}" class="px-nowrap">${validity(c.not_after, 30)}</td>
+            <td data-label="Gültig bis" data-value="${sortDate(c.not_after)}">${validity(c.not_after, 30)}</td>
             <td class="pk-table__act"><button type="button" class="pk-iconbtn pk-iconbtn--red" aria-label="${c.name + ' löschen'}" data-pk-tip="Löschen" data-custom-delete="${c.id}">${icon('trash')}</button></td></tr>`;
     }
 

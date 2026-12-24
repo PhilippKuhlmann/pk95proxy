@@ -125,11 +125,12 @@
         return words.every((w) => hay.includes(w));
     }
     // highlight: the domain with the words of the search marked
+    // highlight: a domain with the words of the search marked; it breaks after a dot before anywhere else
     function highlight(text) {
         const words = state.q.trim().split(/\s+/).filter((w) => w !== '');
-        if (!words.length) return text;
+        if (!words.length) return px.wbr(text);
         const re = new RegExp('(' + words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'iu');
-        return text.split(re).map((p, i) => (i % 2 === 1 ? html`<mark>${p}</mark>` : p));
+        return text.split(re).map((p, i) => (i % 2 === 1 ? html`<mark>${p}</mark>` : px.wbr(p)));
     }
     const siteURL = (d) => (d && !d.includes('*') ? 'https://' + d : '');
     const target = (x) => {
@@ -194,7 +195,20 @@
             ${(x.domains || []).map((d) => html`<span class="px-domain"><a href="${'/log?host=' + encodeURIComponent(d)}" data-pk-tip="Zugriffe ansehen">${highlight(d)}</a>${siteURL(d)
                 ? html`<a class="pk-iconbtn" href="${siteURL(d)}" target="_blank" rel="noopener noreferrer" data-pk-tip="${x.enabled ? siteURL(d) + ' in neuem Tab öffnen' : 'Host ist deaktiviert'}" aria-label="${siteURL(d) + ' in neuem Tab öffnen' + (x.enabled ? '' : ' (Host ist deaktiviert)')}">${icon('external')}</a>` : ''}</span>`)}
             ${badges(x)}
-            ${x.notes ? html`<small>${x.notes}</small>` : ''}</td>`;
+            ${x.notes ? html`<small>${x.notes}</small>` : ''}${viewsLine(x)}</td>`;
+    }
+
+    // viewsLine: the page views in a line of the domain cell while the column "Aufrufe" gives way (641–1279 px)
+    function viewsLine(x) {
+        const v = state.daily[x.id];
+        return v ? html`<small class="px-alt1280">${'Aufrufe: ' + px.num(v.today) + ' heute, ' + px.num(v.total) + ' in 7 Tagen'}</small>` : '';
+    }
+
+    // targetText: the address of a proxy target; it may break after "://", never inside the address
+    function targetText(x) {
+        const t = target(x);
+        const i = t.indexOf('://') + 3;
+        return html`<span>${t.slice(0, i)}<wbr><span class="px-nowrap">${t.slice(i)}</span></span>`;
     }
 
     function targetCell(x) {
@@ -206,13 +220,20 @@
             const c = state.checks[x.id];
             const known = x.enabled && c && c.upstream_known;
             inner = known
-                ? html`<span class="pk-state pk-state--${c.upstream_up ? 'green' : 'red'} pk-mono px-nowrap" tabindex="0" data-pk-tip="${c.upstream_up ? 'Ziel erreichbar' : 'Ziel nicht erreichbar'}">${target(x)}</span>${c.upstream_up ? html`<span class="pk-sr">, erreichbar</span>` : html`<small class="pk-error">${c.upstream_error || 'Ziel nicht erreichbar'}</small>`}`
-                : html`<span class="pk-mono px-nowrap">${target(x)}</span>`;
+                ? html`<span class="pk-state pk-state--${c.upstream_up ? 'green' : 'red'} pk-mono" tabindex="0" data-pk-tip="${c.upstream_up ? 'Ziel erreichbar' : 'Ziel nicht erreichbar'}">${targetText(x)}</span>${c.upstream_up ? html`<span class="pk-sr">, erreichbar</span>` : html`<small class="pk-error">${c.upstream_error || 'Ziel nicht erreichbar'}</small>`}`
+                : html`<span class="pk-mono">${targetText(x)}</span>`;
         }
-        return html`<td data-label="Ziel" data-value="${x.kind === 'proxy' ? target(x) : x.redirect_url || x.kind}">${inner}</td>`;
+        // the certificate below the target while its column gives way (641–1279 px)
+        return html`<td data-label="Ziel" data-value="${x.kind === 'proxy' ? target(x) : x.redirect_url || x.kind}">${inner}<div class="px-alt1280 px-certline">${certInner(x)}</div></td>`;
     }
 
     function certCell(x) {
+        const c = state.checks[x.id];
+        const sort = !x.enabled ? 'z' : !c ? 'y' : String((c.domains || [])[0]?.not_after || 0).padStart(12, '0');
+        return html`<td data-label="Zertifikat" class="px-col1280" data-value="${sort}">${certInner(x)}</td>`;
+    }
+
+    function certInner(x) {
         const c = state.checks[x.id];
         let inner;
         if (!x.enabled) inner = px.state('', 'Deaktiviert');
@@ -229,15 +250,14 @@
                 return html`<span class="px-line" tabindex="0" data-pk-tip="${PENDING}">${px.state('yellow', name + 'Zertifikat ausstehend')}<span class="pk-sr">${'. ' + PENDING}</span></span>`;
             });
         }
-        const sort = !x.enabled ? 'z' : !c ? 'y' : String((c.domains || [])[0]?.not_after || 0).padStart(12, '0');
-        return html`<td data-label="Zertifikat" data-value="${sort}">${inner}</td>`;
+        return inner;
     }
 
     function viewsCell(x) {
         const v = state.daily[x.id];
-        if (!v) return html`<td data-label="Aufrufe" class="pk-table__num" data-value="0"><span class="pk-muted">–</span></td>`;
+        if (!v) return html`<td data-label="Aufrufe" class="pk-table__num px-col1280" data-value="0"><span class="pk-muted">–</span></td>`;
         const spoken = 'Seitenaufrufe pro Tag: ' + v.series.map((s) => dayLabel(s.day) + ' ' + px.num(s.p.pages)).join(', ');
-        return html`<td data-label="Aufrufe" class="pk-table__num" data-value="${String(v.total).padStart(12, '0')}">
+        return html`<td data-label="Aufrufe" class="pk-table__num px-col1280" data-value="${String(v.total).padStart(12, '0')}">
             <b>${px.num(v.today)}</b> heute<small>${px.num(v.total)} in 7 Tagen</small>
             <span class="px-spark" role="img" aria-label="${spoken}">${v.series.map((s) => html`<span data-height="${s.p.pages > 0 ? Math.max(12, Math.round(100 * s.p.pages / v.max)) : 8}" class="${s.p.pages > 0 ? '' : 'px-spark__none'}${s.p.estimated ? ' px-spark__guess' : ''}" data-pk-tip="${dayLabel(s.day) + ': ' + px.num(s.p.pages) + ' Seitenaufrufe, ' + px.num(s.p.visitors) + ' Besucher, ' + px.num(s.p.requests) + ' Zugriffe' + (s.p.estimated ? '\nGeschätzt, vor Einführung der Seitenzählung' : '')}"></span>`)}</span></td>`;
     }

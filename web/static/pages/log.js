@@ -20,14 +20,15 @@
     const RANGE_MS = { '1h': 3600000, '24h': 86400000, '7d': 7 * 86400000, '30d': 30 * 86400000 };
     const STATUSES = { '2xx': '2xx Erfolg', '3xx': '3xx Weiterleitung', '4xx': '4xx Client-Fehler', '5xx': '5xx Server-Fehler' };
     const PROTOS = ['HTTP/1.0', 'HTTP/1.1', 'HTTP/2.0', 'HTTP/3.0'];
-    // key, title, shown by default, a number (right), only from 1440 px on (else in the details)
+    // key, title, shown by default, a number (right), the class of a column that gives way on medium screens
+    // (px-wide: only from 1440 px, px-col1280: only from 1280 px; else it stands in the details)
     const COLUMNS = [
-        ['time', 'Zeit', true], ['status', 'Status', true], ['method', 'Methode', true, false, true], ['host', 'Host', true],
+        ['time', 'Zeit', true], ['status', 'Status', true], ['method', 'Methode', true, false, 'px-wide'], ['host', 'Host', true],
         ['path', 'Pfad', true], ['proto', 'HTTP-Version', false], ['ip', 'IP-Adresse', true], ['country', 'Land', false],
-        ['client', 'Client', true], ['bot', 'Bot', false], ['ua', 'User-Agent', false], ['referer', 'Verweis', false],
-        ['bytes', 'Größe', true, true, true], ['bytes_in', 'Upload', false, true], ['duration', 'Dauer', true, true], ['page', 'Seitenaufruf', false],
+        ['client', 'Client', true, false, 'px-col1280'], ['bot', 'Bot', false], ['ua', 'User-Agent', false], ['referer', 'Verweis', false],
+        ['bytes', 'Größe', true, true, 'px-wide'], ['bytes_in', 'Upload', false, true], ['duration', 'Dauer', true, true, 'px-col1280'], ['page', 'Seitenaufruf', false],
     ];
-    const COLUMN = Object.fromEntries(COLUMNS.map(([k, label, def, num, wide]) => [k, { label, def, num: !!num, wide: !!wide }]));
+    const COLUMN = Object.fromEntries(COLUMNS.map(([k, label, def, num, give]) => [k, { label, def, num: !!num, give: give || '' }]));
     // the filters with a chip; clearing one sets it back to empty
     const FILTERS = ['host', 'status', 'proto', 'country', 'ip', 'client', 'q', 'path', 'referer', 'hide_bots', 'range', 'from', 'day'];
     const HIDDEN_KEY = 'proxy_log_hidden_clients';
@@ -450,7 +451,7 @@
 
     function cell(k, r, cols) {
         const label = COLUMN[k].label;
-        const num = (COLUMN[k].num ? ' pk-table__num' : '') + (COLUMN[k].wide ? ' px-wide' : '');
+        const num = (COLUMN[k].num ? ' pk-table__num' : '') + (COLUMN[k].give ? ' ' + COLUMN[k].give : '');
         const td = (content, extra = '', value = '') => html`<td data-label="${label}" class="px-col-${k}${num}${extra}"${value !== '' ? html` data-value="${value}"` : ''}>${content}</td>`;
         switch (k) {
             case 'time': return td(html`<span class="px-nowrap">${px.stamp(r.ts)}</span>`);
@@ -459,7 +460,7 @@
             case 'host': return td(r.host ? px.wbr(r.host) : '–', ' px-url');
             case 'path': return td(px.wbr(r.path), ' pk-mono px-url');
             case 'proto': return td(r.proto || '–', ' px-nowrap');
-            case 'ip': return td(html`<span class="${String(r.ip).includes(':') ? '' : 'px-nowrap'}"${r.country ? html` data-pk-tip="${px.country(r.country)}"` : ''}>${px.flag(r.country) ? px.flag(r.country) + '\u00a0' : ''}${ipText(r.ip)}${r.country && r.country !== 'LAN' && !cols.includes('country') ? html`\u00a0<span class="pk-muted">${r.country}</span>` : ''}</span>`, ' pk-mono');
+            case 'ip': return td(html`<span${r.country ? html` data-pk-tip="${px.country(r.country)}"` : ''}><span class="${String(r.ip).includes(':') ? '' : 'px-nowrap'}">${px.flag(r.country) ? px.flag(r.country) + '\u00a0' : ''}${ipText(r.ip)}</span>${r.country && r.country !== 'LAN' && !cols.includes('country') ? html` <span class="pk-muted px-nowrap">${r.country}</span>` : ''}</span>`, ' pk-mono');
             case 'country': return td(r.country ? px.label(r.country) : '–');
             case 'client': return td(html`<span class="px-client"><span>${r.client || '–'}</span>${r.is_bot && !cols.includes('bot') ? px.tag('Bot') : ''}${r.client ? html`<button type="button" class="pk-iconbtn px-quick" data-hide-client="${r.client}" data-pk-tip="${'Client „' + r.client + '“ ausblenden'}" aria-label="${'Client ' + r.client + ' ausblenden'}">${icon('eye-off')}</button>` : ''}</span>`);
             case 'bot': return td(r.is_bot ? px.tag('Bot') : '–');
@@ -521,7 +522,7 @@
         const focus = document.activeElement?.closest?.('[data-toggle], [data-hide-client], [data-only]');
         const again = focus && table.contains(focus) ? [...focus.attributes].find((a) => ['data-toggle', 'data-hide-client', 'data-only'].includes(a.name)) : null;
         const againRow = focus?.closest('[data-row], [data-detail]');
-        px.fill(table.tHead.rows[0], html`${cols.map((k) => html`<th class="px-col-${k}${COLUMN[k].num ? ' pk-table__num' : ''}${COLUMN[k].wide ? ' px-wide' : ''}" data-col="${k}">${COLUMN[k].label}</th>`)}<th><span class="pk-sr">Details</span></th>`);
+        px.fill(table.tHead.rows[0], html`${cols.map((k) => html`<th class="px-col-${k}${COLUMN[k].num ? ' pk-table__num' : ''}${COLUMN[k].give ? ' ' + COLUMN[k].give : ''}" data-col="${k}">${COLUMN[k].label}</th>`)}<th><span class="pk-sr">Details</span></th>`);
         px.fill(table.tBodies[0], rows.map((r) => row(r, cols)));
         if (again && againRow) {
             const id = againRow.dataset.row || againRow.dataset.detail;

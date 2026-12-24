@@ -26,6 +26,8 @@
     const objects = (list) => (Array.isArray(list) ? list.filter((x) => x && typeof x === 'object') : []);
     const domainOf = (h) => String((h.domains || [])[0] || '#' + h.id);
     const where = (e) => (e.path_prefix ? 'unter ' + e.path_prefix : 'überall');
+    // param: a parameter of a rule (ARGS:query) may break after its colon
+    const param = (target) => (target ? px.raw(String(target).split(':').map(px.esc).join(':<wbr>')) : '–');
     const hostLink = (domain) => '/hosts' + px.query({ q: String(domain).startsWith('#') ? '' : domain });
 
     // rules that only add up the score (949, 959, 980) get no exception
@@ -470,10 +472,10 @@
         noteBox.hidden = rows.length > 0;
         if (!rows.length) px.fill(noteBox, html`<p class="pk-muted">Kein Host hat eigene Ausnahmen. Du legst sie im Protokoll mit „Ausnahme anlegen“ an.</p>`);
         px.rows(table, rows.map((e, i) => html`<tr>
-            <td data-value="${e.domain}"><a href="${hostLink(e.domain)}">${e.domain}</a></td>
+            <td data-value="${e.domain}" class="px-break"><a href="${hostLink(e.domain)}">${px.wbr(e.domain)}</a></td>
             <td data-label="Regel" class="pk-mono" data-value="${String(e.rule_id).padStart(6, '0')}">${e.rule_id}</td>
             <td data-label="Pfad" class="pk-mono px-url">${e.path_prefix ? px.wbr(e.path_prefix) : 'überall'}</td>
-            <td data-label="Parameter" class="pk-mono px-url">${e.target || '–'}</td>
+            <td data-label="Parameter" class="pk-mono px-url">${param(e.target)}</td>
             <td data-label="Notiz">${e.note ? html`<span class="pk-muted">${e.note}</span>` : ''}</td>
             <td class="pk-table__act"><button type="button" class="pk-iconbtn pk-iconbtn--red" aria-label="${'Ausnahme für Regel ' + e.rule_id + ' auf ' + e.domain + ' löschen'}" data-pk-tip="Löschen" data-host-exception="${i}">${icon('trash')}</button></td></tr>`));
         const search = $('[data-host-exceptions-search] input');
@@ -490,7 +492,7 @@
         px.rows($('#central-exceptions'), list.map((e) => html`<tr>
             <td class="pk-mono" data-value="${String(e.rule_id).padStart(6, '0')}">${e.rule_id}</td>
             <td data-label="Pfad" class="pk-mono px-url">${e.path_prefix ? px.wbr(e.path_prefix) : 'überall'}</td>
-            <td data-label="Parameter" class="pk-mono px-url">${e.target || '–'}</td>
+            <td data-label="Parameter" class="pk-mono px-url">${param(e.target)}</td>
             <td data-label="Notiz">${e.note ? html`<span class="pk-muted">${e.note}</span>` : ''}</td>
             <td class="pk-table__act"><button type="button" class="pk-iconbtn pk-iconbtn--red" aria-label="${'Ausnahme für Regel ' + e.rule_id + ' löschen'}" data-pk-tip="Löschen" data-central-exception="${e.id}">${icon('trash')}</button></td></tr>`));
     }

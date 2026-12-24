@@ -34,22 +34,43 @@
 /* missing block: a pk-list with a frame inside a form or dialog (not in a panel) */
 .px-boxed { border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
 
-/* missing block: a column that only shows on wide screens (less important information) */
+/* missing block "column priority": less important columns give their room between the stacked cards
+   (up to 640 px) and a wide enough panel, so that no table scrolls sideways and switches and row actions
+   stay in sight. From 1024 px the sidebar takes 256 px: the panel is no wider there than at 800 px.
+   px-wide shows from 1440 px, px-col1280 from 1280 px, px-col800 from 800 px; the phone cards show all. */
 @media (max-width: 1439px) and (min-width: 641px) { .pk-table .px-wide { display: none; } }
+@media (max-width: 1279px) and (min-width: 641px) { .pk-table .px-col1280 { display: none; } }
+@media (max-width: 799px) and (min-width: 641px) { .pk-table .px-col800 { display: none; } }
+/* the stand-in of a hidden column: what it shows, as a line in a cell beside it, only while it is hidden */
+.pk-table :is(.px-alt1440, .px-alt1280, .px-alt800) { display: none; }
+@media (max-width: 1439px) and (min-width: 641px) { .pk-table .px-alt1440 { display: block; } }
+@media (max-width: 1279px) and (min-width: 641px) { .pk-table .px-alt1280 { display: block; } }
+@media (max-width: 799px) and (min-width: 641px) { .pk-table .px-alt800 { display: block; } }
+/* missing block "long value in a cell": a name breaks between words, a domain after its dots (px.wbr), so
+   the table stays as wide as its panel; the column keeps the width of the longest part, so a word is
+   never cut in two (an address beside it keeps px-nowrap) */
+.px-break { overflow-wrap: break-word; }
+/* German words of a name or a reason (Buchhaltung, Wiederholung) are hyphenated in a narrow column
+   (never a domain or an address: those break only at px.wbr) */
+.px-hyph { hyphens: auto; }
 
 /* missing block: the words of a search marked in the hits (pk-combo__option mark has it only in the dropdown) */
 .pk mark { border-radius: 2px; background: var(--pk-yellow-bg); color: var(--pk-yellow-ink); }
 
 /* missing block: never break an address or a target (192.0.2.21:443) inside a table cell */
 .px-nowrap { white-space: nowrap; }
-/* a long web address breaks only where px.wbr() allows it (after / . ? & =), in an emergency anywhere */
+/* a number cell (pk-table__num never wraps) whose parts may stand one below the other */
+.pk-table .px-wrap { white-space: normal; }
+/* a long web address breaks where px.wbr() allows it (after / . ? & =), in an emergency anywhere */
 .px-url { overflow-wrap: break-word; }
 
-/* missing block: one line per entry inside a table cell (several certificates, several domains) */
-.px-line, .px-domain { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.px-domain > a:first-child { font-weight: 500; overflow-wrap: anywhere; }
-@media (min-width: 641px) { .px-domain > a:first-child, .px-line { white-space: nowrap; } }
+/* missing block: one line per entry inside a table cell (several certificates, several domains); a long
+   domain breaks rather than widen the table */
+.px-line, .px-domain { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-wrap: break-word; }
+.px-domain > a:first-child { min-width: 0; font-weight: 500; }
 .px-domain > .pk-iconbtn { flex: none; width: 28px; height: 28px; }
+/* the certificate of a host below its target while the column "Zertifikat" gives way */
+.px-certline { margin-top: var(--pk-space-1); }
 .px-badges { margin-top: var(--pk-space-1); gap: var(--pk-space-1); }
 
 /* missing block: a small bar chart in a table cell (page views per day); the height comes from
@@ -96,6 +117,12 @@
 .px-charts { --pk-min: 420px; gap: var(--pk-space-5); }
 .px-caption { display: flex; justify-content: space-between; gap: var(--pk-space-3); }
 .px-charts figure { margin: 0; }
+
+/* missing block "chart table on a narrow screen": pk-chart is a grid with an auto column, so its opened
+   table ("Als Tabelle zeigen") made the chart and the page wider than the screen; the column now stays
+   as wide as the panel, and the long series names in the head may wrap, so the table fits from 641 px */
+.pk-chart { grid-template-columns: minmax(0, 1fr); }
+.pk-chart details .pk-table th { white-space: normal; }
 
 /* missing block: map and a top list side by side, the map twice as wide */
 @media (min-width: 1024px) { .px-origin { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); } }
@@ -153,8 +180,9 @@
 .px-fchip:hover { background: var(--pk-red-soft); color: var(--pk-red-ink); }
 
 /* missing block: one request per row with many columns; addresses never break, paths break at / */
-.px-log td.px-col-host { min-width: 12.5rem; }
-.px-log td.px-col-path { min-width: 11rem; }
+/* below 1280 px host and path share less room: a part of a domain ("nextcloud.") still fits in one line */
+@media (min-width: 1280px) { .px-log td.px-col-host { min-width: 12.5rem; } .px-log td.px-col-path { min-width: 11rem; } }
+@media (min-width: 641px) and (max-width: 1279px) { .px-log td.px-col-host { min-width: 6rem; } .px-log td.px-col-path { overflow-wrap: anywhere; } }
 @media (min-width: 641px) { .px-log.px-dense :is(th, td) { padding-inline: 8px; } }
 .px-log td.px-col-ua { min-width: 12rem; font-size: var(--pk-text-small); }
 .px-log tbody tr[data-row] { cursor: pointer; }
@@ -314,6 +342,8 @@
 /* missing block: pk-history inside a table cell; the 48 strokes of a day need a fixed width, otherwise
    the column shrinks them to the minimum of 2 px */
 .px-history { width: 240px; max-width: 100%; }
+/* between the cards and 1280 px the table has less room: 200 px still leave each stroke its 2 px */
+@media (min-width: 641px) and (max-width: 1279px) { .px-history { width: 200px; } }
 @media (max-width: 640px) { .px-history { width: 100%; } }
 
 /* missing block: the key of pk-history (one stroke per state beside its word), like pk-legend for charts */
