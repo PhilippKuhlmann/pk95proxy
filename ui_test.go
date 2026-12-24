@@ -184,7 +184,7 @@ func TestUIPagesRender(t *testing.T) {
 		script := `/static/pages/` + p.Key + `.js?v=`
 		for _, want := range []string{
 			`<meta name="csrf-token" content="` + csrf + `">`,
-			"<title>" + p.Label + " · PK95 Proxy</title>",
+			"<title>PK95 Proxy - " + p.Label + "</title>",
 			script,
 			`action="/logout"`,
 		} {

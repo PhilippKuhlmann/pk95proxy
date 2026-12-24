@@ -25,7 +25,7 @@
 <head>
     {{- template "head"}}
     <meta name="csrf-token" content="{{.CSRF}}">
-    <title>{{.Page.Label}} · PK95 Proxy</title>
+    <title>PK95 Proxy - {{.Page.Label}}</title>
     {{- template "scripts" .}}
     {{- with .Script}}
     <script src="{{.}}" defer></script>
