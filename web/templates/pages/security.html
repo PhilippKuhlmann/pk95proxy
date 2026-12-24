@@ -70,7 +70,7 @@
         <p class="pk-help pk-form__wide">Dafür braucht es kein Update: Jede über HTTPS erreichbare Liste mit IP-Adressen oder CIDR-Netzen funktioniert, auch als JSON oder CSV.</p>
         <div class="pk-field">
             <label class="pk-label pk-label--required" for="bl-name">Name</label>
-            <input class="pk-input" id="bl-name" name="name" type="text" maxlength="60" required placeholder="Meine Liste">
+            <input class="pk-input" id="bl-name" name="name" type="text" maxlength="60" required placeholder="Meine Liste" data-pk-error="Bitte einen Namen für die Liste angeben.">
         </div>
         <div class="pk-field">
             <label class="pk-label pk-label--required" for="bl-url">Adresse der Liste</label>
@@ -115,7 +115,7 @@
     <form class="pk-form" data-ban-form data-dirty-track>
         <div class="pk-field">
             <label class="pk-label pk-label--required" for="ban-ip">Adresse</label>
-            <input class="pk-input pk-mono" id="ban-ip" name="ip" type="text" required spellcheck="false" autocomplete="off" placeholder="203.0.113.7 oder 203.0.113.0/24">
+            <input class="pk-input pk-mono" id="ban-ip" name="ip" type="text" required spellcheck="false" autocomplete="off" placeholder="203.0.113.7 oder 203.0.113.0/24" data-pk-error="Bitte die IP-Adresse oder den CIDR-Bereich angeben, der gesperrt werden soll.">
             <span class="pk-help">Eine IP-Adresse oder ein CIDR-Bereich.</span>
         </div>
         <div class="pk-field">

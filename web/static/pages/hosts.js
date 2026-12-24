@@ -387,6 +387,20 @@
         else $$('input, select, textarea', el).forEach((c) => { c.disabled = !on; });
     };
 
+    // The arrow keys of pk95-ui.js also step onto tabs hidden for this kind (a redirect has no
+    // "Zugriff" and "Web-Firewall"); here they step over them. A click selects as usual.
+    $('[role="tablist"]', form).addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+        const tabs = $$('[role="tab"]', e.currentTarget).filter((t) => !t.hidden);
+        const at = tabs.indexOf(e.target.closest('[role="tab"]'));
+        if (at < 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const next = tabs[(at + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+        next.click();
+        next.focus();
+    });
+
     // layout: what the dialog shows for the kind, scheme and the switches. Hidden fields are disabled:
     // they are neither checked nor sent.
     function layout() {

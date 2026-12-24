@@ -100,9 +100,10 @@
 /* missing block: map and a top list side by side, the map twice as wide */
 @media (min-width: 1024px) { .px-origin { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); } }
 
-/* missing block: the world map; the five steps from the design's blue on the panel, lines in the panel colour */
-.px-map { --px-map-0: var(--pk-gray-bg); --px-map-1: color-mix(in srgb, var(--pk-blue) 22%, var(--pk-panel)); --px-map-2: color-mix(in srgb, var(--pk-blue) 40%, var(--pk-panel));
-  --px-map-3: color-mix(in srgb, var(--pk-blue) 60%, var(--pk-panel)); --px-map-4: color-mix(in srgb, var(--pk-blue) 80%, var(--pk-panel)); --px-map-5: var(--pk-blue); }
+/* missing block: the world map; five steps from the grey of a country without requests to the design's blue
+   (mixed with --pk-gray-bg, so that in dark mode a few requests never look darker than none), lines in the panel colour */
+.px-map { --px-map-0: var(--pk-gray-bg); --px-map-1: color-mix(in srgb, var(--pk-blue) 22%, var(--pk-gray-bg)); --px-map-2: color-mix(in srgb, var(--pk-blue) 40%, var(--pk-gray-bg));
+  --px-map-3: color-mix(in srgb, var(--pk-blue) 60%, var(--pk-gray-bg)); --px-map-4: color-mix(in srgb, var(--pk-blue) 80%, var(--pk-gray-bg)); --px-map-5: var(--pk-blue); }
 .px-map__svg { display: block; width: 100%; height: auto; }
 .px-map__svg path { stroke: var(--pk-panel); stroke-width: .3; }
 .px-map__svg path[data-country] { cursor: pointer; }
@@ -152,8 +153,8 @@
 .px-fchip:hover { background: var(--pk-red-soft); color: var(--pk-red-ink); }
 
 /* missing block: one request per row with many columns; addresses never break, paths break at / */
-.px-log td.px-col-path { min-width: 9rem; }
-.px-log td.px-col-host { min-width: 13rem; }
+.px-log td.px-col-host { min-width: 12.5rem; }
+.px-log td.px-col-path { min-width: 11rem; }
 @media (min-width: 641px) { .px-log.px-dense :is(th, td) { padding-inline: 8px; } }
 .px-log td.px-col-ua { min-width: 12rem; font-size: var(--pk-text-small); }
 .px-log tbody tr[data-row] { cursor: pointer; }
@@ -168,6 +169,11 @@
 .px-quick { width: 24px; height: 24px; opacity: 0; }
 .px-log tr:hover .px-quick, .px-quick:focus-visible { opacity: 1; }
 @media (max-width: 640px) { .px-quick { opacity: 1; } }
+/* from 641 px the quick button lies over the end of the cell, so it takes no width from the path column */
+@media (min-width: 641px) {
+  .px-log td.px-col-client { position: relative; padding-right: 12px; }
+  .px-log .px-quick { position: absolute; top: 6px; right: 2px; background: var(--pk-panel-2); }
+}
 
 /* ---------------------------------------------------------------- page: views */
 /* missing block: a heat table, one column per day, that scrolls sideways inside its frame (also on a

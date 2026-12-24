@@ -4,7 +4,7 @@
     <script src="{{asset "/static/passkeys.js"}}" defer></script>
 {{- end}}
 {{define "content"}}
-<div class="pk-pagehead"><div><h1>Passkeys</h1><p>Melde dich mit Fingerabdruck, Gesicht oder Geräte-PIN an statt mit dem Passwort. Das Passwort bleibt als Ersatz gültig.</p></div></div>
+<div class="pk-pagehead"><div><h1>Passkeys</h1><p>Melde dich mit Fingerabdruck, Gesicht oder Geräte-PIN an, statt mit dem Passwort. Das Passwort bleibt als Ersatz gültig.</p></div></div>
 
 <section class="pk-panel pk-panel--flush px-narrow" data-passkeys>
     <div class="pk-panel__head"><h2 class="pk-panel__title">Deine Passkeys</h2></div>
@@ -23,7 +23,7 @@
         <form class="pk-form" data-passkey-confirm data-dirty-track hidden>
             <div class="pk-field">
                 <label class="pk-label pk-label--required" for="passkey-password">Zur Sicherheit: aktuelles Passwort</label>
-                <div class="pk-inputwrap"><input class="pk-input" id="passkey-password" name="password" type="password" autocomplete="current-password" required><button type="button" class="pk-iconbtn" data-pk-password aria-pressed="false" aria-label="Passwort anzeigen">{{icon "eye"}}</button></div>
+                <div class="pk-inputwrap"><input class="pk-input" id="passkey-password" name="password" type="password" autocomplete="current-password" required data-pk-error="Bitte dein aktuelles Passwort eingeben."><button type="button" class="pk-iconbtn" data-pk-password aria-pressed="false" aria-label="Passwort anzeigen">{{icon "eye"}}</button></div>
             </div>
             <div class="pk-actions pk-actions--end pk-form__wide">
                 <button type="button" class="pk-btn pk-btn--plain" data-passkey-cancel>Abbrechen</button>

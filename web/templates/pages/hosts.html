@@ -93,7 +93,7 @@
                         </div>
                         <div class="pk-field">
                             <label class="pk-label pk-label--required" for="h-port">Port</label>
-                            <input class="pk-input" id="h-port" name="upstream_port" type="number" min="1" max="65535" placeholder="8080" required>
+                            <input class="pk-input" id="h-port" name="upstream_port" type="number" min="1" max="65535" placeholder="8080" required data-pk-error="Bitte den Port des Dienstes angeben, 1 bis 65535.">
                         </div>
                     </div>
                     <label class="pk-check" data-scheme-only="https"><input type="checkbox" name="skip_verify"><span>Zertifikat des Ziels nicht prüfen<small>Für selbstsignierte Zertifikate.</small></span></label>

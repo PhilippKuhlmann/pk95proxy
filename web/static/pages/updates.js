@@ -106,7 +106,7 @@
         $('[data-vuln-fix]', box).hidden = list.length === 0;
         px.fill($('[data-vuln-list]', box), list.map((x) => html`<li><a href="${'https://osv.dev/vulnerability/' + encodeURIComponent(x.id)}" target="_blank" rel="noopener noreferrer" class="pk-mono">${x.id}</a> ${'in ' + x.module + ' ' + x.version}</li>`));
         px.fill($('[data-modules-sum]', box), html`${icon('chevron-down')} ${'Gebaut mit ' + goVersion + ', ' + px.plural((modules || []).length, 'Bibliothek', 'Bibliotheken')}`);
-        px.fill($('[data-modules] tbody', box), (modules || []).map((m) => html`<tr><td class="px-url">${px.wbr(m.path)}</td><td class="pk-mono px-nowrap">${m.version}</td></tr>`));
+        px.fill($('[data-modules] tbody', box), (modules || []).map((m) => html`<tr><td class="px-url">${px.wbr(m.path)}</td><td class="pk-mono px-nowrap" data-label="Version">${m.version}</td></tr>`));
     }
 
     // ------------------------------------------------------------------ packages
@@ -188,7 +188,7 @@
             all.disabled = state.busy;
             px.fill($('[data-packages-sum]'), html`${icon('chevron-down')} ${'Alle ' + list.length + ' ausstehenden Pakete'}`);
             const sorted = [...list].sort((x, y) => (y.security - x.security) || x.package.localeCompare(y.package));
-            px.fill($('#upgrades').tBodies[0], sorted.map((u) => html`<tr><td>${u.package}</td><td class="pk-mono">${u.from || 'neu'}</td><td class="pk-mono">${u.to}</td><td>${u.security ? px.badge('red', 'Sicherheit') : px.tag('Update')}</td></tr>`));
+            px.fill($('#upgrades').tBodies[0], sorted.map((u) => html`<tr><td>${u.package}</td><td class="pk-mono" data-label="Von">${u.from || 'neu'}</td><td class="pk-mono" data-label="Auf">${u.to}</td><td data-label="Art">${u.security ? px.badge('red', 'Sicherheit') : px.tag('Update')}</td></tr>`));
         }
 
         const open = openDetails();

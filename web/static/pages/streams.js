@@ -105,7 +105,7 @@
             <td class="px-nowrap">${px.stamp(e.ts)}</td>
             <td data-label="Stream">${e.name + ' (' + proto + ')'}</td>
             <td data-label="Adresse" class="pk-mono px-nowrap"><span tabindex="0" data-pk-tip="${px.country(e.country)}" aria-label="${px.country(e.country)}">${px.flag(e.country)}</span> ${e.ip}</td>
-            <td data-label="Ergebnis">${e.denied ? px.state('red', 'Abgewiesen: ' + e.denied) : px.state('green', 'Verbunden')}</td>
+            <td data-label="Ergebnis">${e.denied ? html`${px.state('red', 'Abgewiesen')}<small>${e.denied}</small>` : px.state('green', 'Verbunden')}</td>
             <td data-label="Dauer" class="pk-table__num">${e.denied ? '–' : px.num(e.seconds) + ' s'}</td>
             <td data-label="Daten" class="pk-table__num">${e.denied ? '–' : '↑ ' + px.bytes(e.bytes_in) + ' ↓ ' + px.bytes(e.bytes_out)}</td></tr>`;
     }

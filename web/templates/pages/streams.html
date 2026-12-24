@@ -81,7 +81,7 @@
                 </div>
                 <div class="pk-field">
                     <label class="pk-label pk-label--required" for="s-port">Port auf diesem Server</label>
-                    <input class="pk-input" id="s-port" name="listen_port" type="number" min="1" max="65535" placeholder="25565" required>
+                    <input class="pk-input" id="s-port" name="listen_port" type="number" min="1" max="65535" placeholder="25565" required data-pk-error="Bitte den Port angeben, auf dem dieser Server lauscht, 1 bis 65535.">
                 </div>
             </div>
 
@@ -94,7 +94,7 @@
                     </div>
                     <div class="pk-field">
                         <label class="pk-label pk-label--required" for="s-tport">Ziel-Port</label>
-                        <input class="pk-input" id="s-tport" name="target_port" type="number" min="1" max="65535" placeholder="25565" required>
+                        <input class="pk-input" id="s-tport" name="target_port" type="number" min="1" max="65535" placeholder="25565" required data-pk-error="Bitte den Port des Ziels angeben, 1 bis 65535.">
                     </div>
                 </div>
             </fieldset>

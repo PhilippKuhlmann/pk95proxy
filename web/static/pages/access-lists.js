@@ -57,7 +57,7 @@
             <td data-label="Verwendet von" data-value="${String((l.used_by || []).length).padStart(4, '0')}">${(l.used_by || []).length ? names(l.used_by) : html`<span class="pk-muted">Noch kein Host</span>`}</td>
             <td class="pk-table__act">
                 <button type="button" class="pk-iconbtn" aria-label="${l.name + ' bearbeiten'}" data-pk-tip="Bearbeiten" data-list-edit="${l.id}">${icon('pencil')}</button>
-                ${l.is_internal ? '' : html`<button type="button" class="pk-iconbtn pk-iconbtn--red" aria-label="${l.name + ' löschen'}" data-pk-tip="Löschen" data-list-delete="${l.id}">${icon('trash')}</button>`}
+                ${l.is_internal ? html`<button type="button" class="pk-iconbtn" aria-disabled="true" aria-label="${l.name + ' lässt sich nicht löschen'}" data-pk-tip="Die eingebaute Liste lässt sich nicht löschen">${icon('trash')}</button>` : html`<button type="button" class="pk-iconbtn pk-iconbtn--red" aria-label="${l.name + ' löschen'}" data-pk-tip="Löschen" data-list-delete="${l.id}">${icon('trash')}</button>`}
             </td></tr>`;
     }
 
