@@ -73,20 +73,12 @@
 .px-certline { margin-top: var(--pk-space-1); }
 .px-badges { margin-top: var(--pk-space-1); gap: var(--pk-space-1); }
 
-/* missing block: a small bar chart in a table cell (page views per day); the height comes from
-   --px-h, set by the page script, the numbers stand beside it and in the tooltips */
-.px-spark { display: flex; align-items: flex-end; justify-content: flex-end; gap: 2px; height: 20px; margin-top: 4px; }
-.px-spark > span { width: 6px; height: var(--px-h, 8%); border-radius: 1px; background: var(--pk-blue); }
-.px-spark > .px-spark__none { background: var(--pk-gray-bg); }
-.px-spark > .px-spark__guess { opacity: .5; }
-@media (max-width: 640px) { .pk-table--stack .px-spark { justify-content: flex-start; } }
-
 /* missing block: a dense table with many columns: less padding in the cells, so that all columns and
    the row actions fit at 1280 px without scrolling sideways */
 @media (min-width: 641px) { .pk-table.px-dense :is(th, td) { padding-inline: 10px; } .pk-table.px-dense :is(th, td):first-child { padding-left: 16px; } }
 
 /* missing block: a card of pk-table--stack with three row actions; the first cell keeps clear of them */
-@media (max-width: 640px) { .pk-table--stack:is(.px-hosts, .px-three) td:first-child { padding-right: 112px; } }
+@media (max-width: 640px) { .pk-table--stack:is(.px-hosts, .px-three) :is(td:first-child:not(.pk-table__switch), .pk-table__switch + td) { padding-right: 112px; } }
 
 /* missing block: tabs at the top of a dialog stay in sight while its body scrolls. The wrapper is
    needed: pk-tabs is a scroll container (overflow-x), and in the grid of pk-stack a tall dialog

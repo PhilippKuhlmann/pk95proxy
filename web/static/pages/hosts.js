@@ -60,7 +60,6 @@
     const splitDomains = (text) => String(text || '').split(/[\n,]+/).map((v) => v.trim()).filter((v) => v !== '');
     const isInternal = (d) => INTERNAL_SUFFIXES.some((s) => d.toLowerCase().endsWith(s));
     const strs = (a) => (Array.isArray(a) ? a.map(String) : []);
-    const dayLabel = (day) => day.slice(8, 10) + '.' + day.slice(5, 7) + '.';
     const first = (h) => (h.domains || [])[0] || 'Host';
 
     // ------------------------------------------------------------------ state
@@ -161,20 +160,8 @@
         });
         const days = [...daily.days].sort();
         state.hosts.forEach((x) => {
-            const series = days.map((day) => {
-                const p = { pages: 0, visitors: 0, requests: 0, estimated: false };
-                (x.domains || []).forEach((d) => {
-                    const v = (byHost[d] || {})[day];
-                    if (!v) return;
-                    p.pages += v.pages || 0;
-                    p.visitors += v.visitors || 0;
-                    p.requests += v.requests || 0;
-                    p.estimated = p.estimated || !!v.estimated;
-                });
-                return { day, p };
-            });
-            out[x.id] = { series, today: series[series.length - 1].p.pages, total: series.reduce((n, s) => n + s.p.pages, 0),
-                max: Math.max(1, ...series.map((s) => s.p.pages)) };
+            const pages = days.map((day) => (x.domains || []).reduce((n, d) => n + (((byHost[d] || {})[day] || {}).pages || 0), 0));
+            out[x.id] = { today: pages[pages.length - 1], total: pages.reduce((n, p) => n + p, 0) };
         });
         return out;
     }
@@ -256,18 +243,16 @@
     function viewsCell(x) {
         const v = state.daily[x.id];
         if (!v) return html`<td data-label="Aufrufe" class="pk-table__num px-col1280" data-value="0"><span class="pk-muted">–</span></td>`;
-        const spoken = 'Seitenaufrufe pro Tag: ' + v.series.map((s) => dayLabel(s.day) + ' ' + px.num(s.p.pages)).join(', ');
         return html`<td data-label="Aufrufe" class="pk-table__num px-col1280" data-value="${String(v.total).padStart(12, '0')}">
-            <b>${px.num(v.today)}</b> heute<small>${px.num(v.total)} in 7 Tagen</small>
-            <span class="px-spark" role="img" aria-label="${spoken}">${v.series.map((s) => html`<span data-height="${s.p.pages > 0 ? Math.max(12, Math.round(100 * s.p.pages / v.max)) : 8}" class="${s.p.pages > 0 ? '' : 'px-spark__none'}${s.p.estimated ? ' px-spark__guess' : ''}" data-pk-tip="${dayLabel(s.day) + ': ' + px.num(s.p.pages) + ' Seitenaufrufe, ' + px.num(s.p.visitors) + ' Besucher, ' + px.num(s.p.requests) + ' Zugriffe' + (s.p.estimated ? '\nGeschätzt, vor Einführung der Seitenzählung' : '')}"></span>`)}</span></td>`;
+            <b>${px.num(v.today)}</b> heute<small>${px.num(v.total)} in 7 Tagen</small></td>`;
     }
 
     function row(x) {
         const name = first(x);
         return html`<tr data-host="${x.id}" class="${x.enabled ? '' : 'pk-table__off'}">
+            <td class="pk-table__switch" data-value="${x.enabled ? 1 : 0}"><button type="button" class="pk-switch" role="switch" data-pk-remote aria-checked="${String(!!x.enabled)}" aria-label="${name + ' aktiv'}" data-pk-tip="${x.enabled ? 'Ausschalten' : 'Einschalten'}" data-host-toggle="${x.id}"></button></td>
             ${domainCell(x)}${targetCell(x)}${certCell(x)}${viewsCell(x)}
             <td data-label="Zugriff" class="px-wide">${protection(x) || html`<span class="pk-muted">Öffentlich</span>`}</td>
-            <td data-label="Aktiv" data-value="${x.enabled ? 1 : 0}"><button type="button" class="pk-switch" role="switch" data-pk-remote aria-checked="${String(!!x.enabled)}" aria-label="${name + ' aktiv'}" data-pk-tip="${x.enabled ? 'Ausschalten' : 'Einschalten'}" data-host-toggle="${x.id}"></button></td>
             <td class="pk-table__act">
                 ${x.kind === 'proxy' ? html`<button type="button" class="pk-iconbtn" aria-pressed="${String(!!x.maintenance)}" aria-label="${name + ': ' + (x.maintenance ? 'Wartung beenden' : 'Wartung starten')}" data-pk-tip="${x.maintenance ? 'Wartung beenden' : 'Wartung starten'}" data-host-maintenance="${x.id}">${icon('warn')}</button>` : ''}
                 <button type="button" class="pk-iconbtn" aria-label="${name + ' bearbeiten'}" data-pk-tip="Bearbeiten" data-host-edit="${x.id}">${icon('pencil')}</button>
@@ -289,7 +274,6 @@
         $('[data-hosts-foot]').hidden = shown.length === 0;
         $('[data-hosts-count]').textContent = shown.length === state.hosts.length ? px.plural(shown.length, 'Host', 'Hosts') : px.num(shown.length) + ' von ' + px.num(state.hosts.length);
         px.rows(table, shown.map(row));
-        $$('.px-spark > span[data-height]', table).forEach((s) => s.style.setProperty('--px-h', s.dataset.height + '%'));
         const empty = $('[data-hosts-empty]');
         empty.hidden = shown.length > 0;
         if (shown.length > 0) return;
