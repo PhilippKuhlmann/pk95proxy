@@ -4233,16 +4233,21 @@ func checkJSBrackets(src string) error {
 }
 
 func TestWebScriptsBalanced(t *testing.T) {
-	// Die Skripte der Oberfläche (web/js); das UI-Kit (web/ui) kommt fertig gebaut aus Core.
+	// Die Skripte der Oberfläche in web/static; PK95 Design (web/ui) kommt fertig gebaut.
 	var files []string
-	err := filepath.WalkDir("web/js", func(path string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".js") {
-			files = append(files, path)
+	for _, dir := range []string{"web/static"} {
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && strings.HasSuffix(path, ".js") {
+				files = append(files, path)
+			}
+			return err
+		})
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
 		}
-		return err
-	})
-	if err != nil || len(files) < 2 {
-		t.Fatalf("%v %v", files, err)
+	}
+	if len(files) < 2 {
+		t.Fatalf("%v", files)
 	}
 	for _, f := range files {
 		raw, err := os.ReadFile(f)

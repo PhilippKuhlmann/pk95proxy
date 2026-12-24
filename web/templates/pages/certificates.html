@@ -1,168 +1,100 @@
+{{/* Zertifikate (Core: internal/modules/webproxy/certificates.templ, without certsync and LXC, which
+   only Core has): what each domain of the hosts gets, Let's Encrypt for other applications (download
+   of the full chain and the private key) and uploaded certificates. Refreshed every 30 s; the rows
+   come from web/static/pages/certificates.js. */}}
 {{define "content"}}
-{{/* Wie Core: resources/views/modules/proxy/certificates.blade.php (ohne certsync und LXC, das gibt es nur unter Core) */}}
-<div x-data="certificates">
-    {{template "page-header" "Zertifikate"}}
-
-    {{template "load-error"}}
-
-    {{/* Zertifikate der Hosts */}}
-    <div class="{{cls "panel" "p-normal"}} m-3 overflow-x-auto">
-        <div class="{{cls "h2"}}">Zertifikate deiner Hosts</div>
-        <p class="mt-1 max-w-3xl text-sm {{cls "muted"}}">Caddy holt und erneuert die Zertifikate automatisch, sobald eine Domain auf diesen Server zeigt und Port 80 erreichbar ist. Die Tabelle zeigt, was Besucher tatsächlich bekommen.</p>
-        <template x-if="loaded && !hosts.length">
-            <p class="mt-3 text-sm text-gray-500">Es gibt noch keine Hosts.</p>
-        </template>
-        <template x-if="hosts.length">
-            <table class="mt-3 w-full text-left text-sm">
-                <thead class="text-xs text-gray-500"><tr><th class="py-1 pr-3">Domain</th><th class="py-1 pr-3">Quelle</th><th class="py-1 pr-3">Aussteller</th><th class="py-1">Gültig bis</th></tr></thead>
-                <tbody class="{{cls "tbody"}}">
-                    <template x-for="x in hosts" :key="x.host_id + '-' + x.domain">
-                        <tr :class="x.enabled ? '' : 'opacity-60'">
-                            <td class="py-2 pr-3"><span x-text="x.domain"></span>
-                                <span x-show="x.kind !== 'proxy'" class="ml-1 rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-300" x-text="kinds[x.kind] || x.kind"></span>
-                            </td>
-                            <td class="py-2 pr-3">
-                                <span x-show="!x.enabled" class="{{cls "muted"}}">Host deaktiviert</span>
-                                <span x-show="x.enabled && x.status === 'http'" class="{{cls "muted"}}">Nur HTTP (interne Domain)</span>
-                                <span x-show="x.enabled && x.status !== 'ok' && x.status !== 'http'" class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot('warn')"></span>Wird noch geholt</span>
-                                <span x-show="x.enabled && x.status === 'ok'" x-text="sourceText(x)"></span>
-                            </td>
-                            <td class="py-2 pr-3" x-text="x.issuer || '–'"></td>
-                            <td class="whitespace-nowrap py-2">
-                                <span x-show="x.not_after" class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot(validity(x.not_after).tone)"></span><span x-text="validity(x.not_after).text"></span></span>
-                                <span x-show="!x.not_after">–</span>
-                            </td>
-                        </tr>
-                    </template>
-                </tbody>
-            </table>
-        </template>
-    </div>
-
-    {{/* Let's Encrypt für andere Anwendungen */}}
-    <div class="{{cls "panel" "p-normal"}} m-3 overflow-x-auto">
-        <div class="{{cls "h2"}}">Let's Encrypt für andere Anwendungen</div>
-        <p class="mt-1 max-w-3xl text-sm {{cls "muted"}}">Caddy holt das Zertifikat und erneuert es automatisch. Du lädst Zertifikat und Schlüssel herunter und bindest sie in deine Anwendung ein. Die Domain muss per DNS auf diesen Server zeigen und Port 80 aus dem Internet erreichbar sein. Pro Eintrag gibt es eine Domain, Wildcards sind damit nicht möglich. Nach jeder Erneuerung musst du die neuen Dateien selbst austauschen, das Panel benachrichtigt dich dann.</p>
-        <template x-if="acme.length">
-            <div>
-                <table class="mt-3 w-full text-left text-sm">
-                    <thead class="text-xs text-gray-500"><tr><th class="py-1 pr-3">Domain</th><th class="py-1 pr-3">Aussteller</th><th class="py-1 pr-3">Gültig bis</th><th class="py-1"></th></tr></thead>
-                    <tbody class="{{cls "tbody"}}">
-                        <template x-for="c in acme" :key="c.id">
-                            <tr>
-                                <td class="py-2 pr-3 align-top"><span x-text="c.domain"></span>
-                                    <div x-show="c.note" class="text-xs text-gray-500" x-text="c.note"></div>
-                                    <template x-if="c.status">
-                                        <div class="mt-1 flex flex-col items-start font-mono text-xs text-gray-500 dark:text-gray-400">
-                                            {{template "cert-copy" "c.path + '/fullchain.pem'"}}
-                                            {{template "cert-copy" "c.path + '/privkey.pem'"}}
-                                        </div>
-                                    </template>
-                                </td>
-                                <td class="py-2 pr-3 align-top" x-text="c.status ? c.status.issuer : '–'"></td>
-                                <td class="whitespace-nowrap py-2 pr-3 align-top">
-                                    <template x-if="c.status">
-                                        <span class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot(validity(c.status.not_after).tone)"></span><span x-text="validity(c.status.not_after).text"></span></span>
-                                    </template>
-                                    <template x-if="!c.status">
-                                        <span class="flex items-center gap-2" data-tip="Caddy versucht es automatisch weiter.">
-                                            <span class="h-2 w-2 rounded-full" :class="waiting(c) ? pf.dot('bad') : pf.dot('warn') + ' animate-pulse'"></span>
-                                            <span x-text="waiting(c) ? 'Noch nicht ausgestellt: DNS und Port 80 prüfen' : 'Wird geholt …'"></span><span class="sr-only">. Caddy versucht es automatisch weiter.</span>
-                                        </span>
-                                    </template>
-                                </td>
-                                <td class="py-2 align-top">
-                                    <div class="flex justify-end gap-1">
-                                        <template x-if="c.status">
-                                            <a :href="fileURL(c, 'fullchain.pem')" :download="c.domain + '.fullchain.pem'" class="{{cls "btn" "sm" "gray"}}">Zertifikat</a>
-                                        </template>
-                                        <template x-if="c.status">
-                                            <button type="button" x-on:click="askKey(c)" class="{{cls "btn" "sm" "gray"}}">Schlüssel</button>
-                                        </template>
-                                        <button type="button" :aria-label="c.domain + ' löschen'" x-on:click="removeAcme(c)" class="{{cls "btn" "sm" "gray"}}">{{icon "trash" "h-4 w-4"}}</button>
-                                    </div>
-                                </td>
-                            </tr>
-                        </template>
-                    </tbody>
-                </table>
-                <p x-show="acme.some((c) => c.status)" class="mt-2 text-xs {{cls "muted"}}">Für eigene Skripte, zum Beispiel per scp: Die Dateien dürfen root und Mitglieder der Gruppe pk95proxy-certs lesen. Bei einer Erneuerung bleibt der Pfad gleich, nur der Inhalt ändert sich.</p>
-            </div>
-        </template>
-
-        <form class="mt-4 grid grid-cols-1 items-end gap-3 md:grid-cols-[1fr_1fr_auto]" x-on:submit.prevent="askAcme()">
-            <div class="{{cls "field"}}">
-                <label class="{{cls "label"}}" for="acme-domain">Domain</label>
-                <input id="acme-domain" type="text" x-model="acmeDomain" required placeholder="mail.example.com" autocomplete="off" spellcheck="false" class="{{cls "input"}} font-mono">
-            </div>
-            <div class="{{cls "field"}}">
-                <label class="{{cls "label"}}" for="acme-note">Notiz</label>
-                <input id="acme-note" type="text" maxlength="200" x-model="acmeNote" placeholder="Wofür, zum Beispiel Mailserver" class="{{cls "input"}}">
-            </div>
-            <button type="submit" :disabled="busy" class="{{cls "btn" "blue"}} inline-flex shrink-0 whitespace-nowrap px-3 py-2 text-sm leading-6 border border-transparent">Zertifikat anlegen</button>
-        </form>
-    </div>
-
-    {{/* Eigene Zertifikate */}}
-    <div class="{{cls "panel" "p-normal"}} m-3 overflow-x-auto">
-        <div class="{{cls "h2"}}">Eigene Zertifikate</div>
-        <p class="mt-1 max-w-3xl text-sm {{cls "muted"}}">Ein eigenes Zertifikat, auch ein Wildcard, gilt automatisch für alle passenden Domains. Eigene Zertifikate erneuert niemand für dich, das Panel warnt 30, 14, 7 Tage und 1 Tag vorher. Läuft eines ab, übernimmt für öffentliche Domains wieder das automatische Zertifikat. Der Schlüssel lässt sich nach dem Hochladen nicht mehr abrufen.</p>
-        <template x-if="custom.length">
-            <table class="mt-3 w-full text-left text-sm">
-                <thead class="text-xs text-gray-500"><tr><th class="py-1 pr-3">Name</th><th class="py-1 pr-3">Domains</th><th class="py-1 pr-3">Aussteller</th><th class="py-1 pr-3">Gültig bis</th><th class="py-1"></th></tr></thead>
-                <tbody class="{{cls "tbody"}}">
-                    <template x-for="c in custom" :key="c.id">
-                        <tr>
-                            <td class="py-2 pr-3" x-text="c.name"></td>
-                            <td class="py-2 pr-3 text-xs" x-text="(c.domains || []).join(', ')"></td>
-                            <td class="py-2 pr-3"><span x-text="c.issuer"></span>
-                                <span x-show="!c.trusted" class="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900 dark:bg-amber-900 dark:text-amber-100" data-tip="Browser zeigen dafür eine Warnung, zum Beispiel bei selbstsignierten Zertifikaten.">nicht öffentlich vertraut<span class="sr-only">: Browser zeigen dafür eine Warnung, zum Beispiel bei selbstsignierten Zertifikaten.</span></span>
-                            </td>
-                            <td class="whitespace-nowrap py-2 pr-3"><span class="flex items-center gap-2"><span class="h-2 w-2 rounded-full" :class="pf.dot(validity(c.not_after, 30).tone)"></span><span x-text="validity(c.not_after, 30).text"></span></span></td>
-                            <td class="py-2 text-right">
-                                <button type="button" :aria-label="c.name + ' löschen'" x-on:click="removeCert(c)" class="{{cls "btn" "sm" "gray"}}">{{icon "trash" "h-4 w-4"}}</button>
-                            </td>
-                        </tr>
-                    </template>
-                </tbody>
-            </table>
-        </template>
-
-        <form class="mt-4" x-on:submit.prevent="upload()">
-            <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div class="{{cls "field"}}">
-                    <label class="{{cls "label"}}" for="cert-name">Name</label>
-                    <input id="cert-name" type="text" maxlength="80" x-model="certName" placeholder="Wird sonst aus der Domain gebildet" class="{{cls "input"}}">
-                </div>
-            </div>
-            <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div class="{{cls "field"}}">
-                    <label class="{{cls "label"}}" for="cert-pem">Zertifikat mit Zwischenzertifikaten (PEM)</label>
-                    <textarea id="cert-pem" rows="5" autocomplete="off" spellcheck="false" x-model="certPem" placeholder="-----BEGIN CERTIFICATE-----" class="{{cls "textarea"}}"></textarea>
-                    <input type="file" accept=".pem,.crt,.cer,.key,.txt" aria-label="Zertifikat aus Datei laden" x-on:change="loadFile($event, 'certPem')" class="mt-2 text-xs text-gray-500">
-                </div>
-                <div class="{{cls "field"}}">
-                    <label class="{{cls "label"}}" for="key-pem">Privater Schlüssel (PEM, ohne Passwort)</label>
-                    <textarea id="key-pem" rows="5" autocomplete="off" spellcheck="false" x-model="keyPem" placeholder="-----BEGIN PRIVATE KEY-----" class="{{cls "textarea"}}"></textarea>
-                    <input type="file" accept=".pem,.crt,.cer,.key,.txt" aria-label="Schlüssel aus Datei laden" x-on:change="loadFile($event, 'keyPem')" class="mt-2 text-xs text-gray-500">
-                </div>
-            </div>
-            <div class="mt-4 flex justify-end">
-                <button type="submit" :disabled="busy" class="{{cls "btn" "md" "blue"}}">Hochladen</button>
-            </div>
-        </form>
-    </div>
+<div class="pk-pagehead">
+    <div><h1>Zertifikate</h1><p>Was Besucher deiner Hosts bekommen, Let's Encrypt für andere Anwendungen und eigene Zertifikate.</p></div>
 </div>
-{{end}}
+{{template "load-error"}}
 
-{{/* Wert mit Knopf zum Kopieren wie x-copy in Core; Argument: Alpine-Ausdruck des Werts. */}}
-{{define "cert-copy"}}
-<span x-data="{ copied: false }" class="inline-flex min-w-0 items-center gap-1.5">
-    <span class="min-w-0 wrap-anywhere" x-text="{{.}}"></span>
-    <button type="button" data-tip="Kopieren" aria-label="Kopieren" x-on:click="$kopieren({{.}})"
-        class="shrink-0 text-gray-400 hover:text-cerulean-600 focus:outline-hidden dark:text-gray-500 dark:hover:text-gray-300">
-        <span x-show="!copied">{{icon "copy" "h-4 w-4"}}</span>
-        <span x-show="copied" x-cloak>{{icon "check" "h-4 w-4 text-green-600 dark:text-green-400"}}</span>
-    </button>
-</span>
+{{/* ---- the certificates of the hosts */}}
+<section class="pk-panel pk-panel--flush" data-certs-hosts>
+    <div class="pk-panel__head">
+        <div><h2 class="pk-panel__title">Zertifikate deiner Hosts</h2><p class="pk-help">Caddy holt und erneuert die Zertifikate automatisch, sobald eine Domain auf diesen Server zeigt und Port 80 erreichbar ist. Die Tabelle zeigt, was Besucher tatsächlich bekommen.</p></div>
+        <label class="pk-search">{{icon "search"}}<span class="pk-sr">Domains durchsuchen</span><input class="pk-input" type="search" placeholder="Domain oder Aussteller" autocomplete="off" spellcheck="false" data-cert-search></label>
+    </div>
+    {{template "loading"}}
+    <div class="pk-tablewrap" data-hosts-table hidden>
+        <table class="pk-table pk-table--stack" id="cert-hosts">
+            <thead>
+                <tr>
+                    <th aria-sort="ascending"><button type="button">Domain</button></th>
+                    <th><button type="button">Quelle</button></th>
+                    <th><button type="button">Aussteller</button></th>
+                    <th><button type="button">Gültig bis</button></th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+    <div class="px-pad" data-hosts-empty hidden></div>
+    <div class="pk-panel__foot" data-hosts-foot hidden><span role="status" data-hosts-count></span></div>
+</section>
+
+{{/* ---- Let's Encrypt for other applications */}}
+<section class="pk-panel pk-panel--flush" data-acme>
+    <div class="pk-panel__head"><div><h2 class="pk-panel__title">Let's Encrypt für andere Anwendungen</h2><p class="pk-help">Caddy holt das Zertifikat und erneuert es automatisch. Du lädst Zertifikat und Schlüssel herunter und bindest sie in deine Anwendung ein. Die Domain muss per DNS auf diesen Server zeigen und Port 80 aus dem Internet erreichbar sein. Pro Eintrag gibt es eine Domain, Wildcards sind damit nicht möglich. Nach jeder Erneuerung musst du die neuen Dateien selbst austauschen, das Panel benachrichtigt dich dann.</p></div></div>
+    <div class="pk-tablewrap" data-acme-table hidden>
+        <table class="pk-table pk-table--stack px-three" id="cert-acme">
+            <thead>
+                <tr>
+                    <th aria-sort="ascending"><button type="button">Domain</button></th>
+                    <th><button type="button">Aussteller</button></th>
+                    <th><button type="button">Gültig bis</button></th>
+                    <th><span class="pk-sr">Aktionen</span></th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+    <p class="px-pad pk-help" data-acme-files hidden>Für eigene Skripte, zum Beispiel per scp: Die Dateien dürfen root und Mitglieder der Gruppe pk95proxy-certs lesen. Bei einer Erneuerung bleibt der Pfad gleich, nur der Inhalt ändert sich.</p>
+    <form class="pk-form px-pad" data-acme-form data-dirty-track>
+        <div class="pk-field">
+            <label class="pk-label pk-label--required" for="acme-domain">Domain</label>
+            <input class="pk-input pk-mono" id="acme-domain" name="domain" type="text" required placeholder="mail.example.com" autocomplete="off" spellcheck="false" data-pk-error="Bitte die Domain angeben, für die Let's Encrypt das Zertifikat ausstellen soll.">
+        </div>
+        <div class="pk-field">
+            <label class="pk-label" for="acme-note">Notiz</label>
+            <input class="pk-input" id="acme-note" name="note" type="text" maxlength="200" placeholder="Wofür, zum Beispiel Mailserver">
+        </div>
+        <div class="pk-actions pk-actions--end pk-form__wide"><button type="submit" class="pk-btn">{{icon "plus"}} Zertifikat anlegen</button></div>
+    </form>
+</section>
+
+{{/* ---- uploaded certificates */}}
+<section class="pk-panel pk-panel--flush" data-custom>
+    <div class="pk-panel__head"><div><h2 class="pk-panel__title">Eigene Zertifikate</h2><p class="pk-help">Ein eigenes Zertifikat, auch ein Wildcard, gilt automatisch für alle passenden Domains. Eigene Zertifikate erneuert niemand für dich, das Panel warnt 30, 14, 7 Tage und 1 Tag vorher. Läuft eines ab, übernimmt für öffentliche Domains wieder das automatische Zertifikat. Der Schlüssel lässt sich nach dem Hochladen nicht mehr abrufen.</p></div></div>
+    <div class="pk-tablewrap" data-custom-table hidden>
+        <table class="pk-table pk-table--stack" id="cert-custom">
+            <thead>
+                <tr>
+                    <th aria-sort="ascending"><button type="button">Name</button></th>
+                    <th><button type="button">Domains</button></th>
+                    <th><button type="button">Aussteller</button></th>
+                    <th><button type="button">Gültig bis</button></th>
+                    <th><span class="pk-sr">Aktionen</span></th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+    <form class="pk-form px-pad" data-upload-form data-dirty-track>
+        <div class="pk-field pk-form__wide">
+            <label class="pk-label" for="cert-name">Name</label>
+            <input class="pk-input" id="cert-name" name="name" type="text" maxlength="80" placeholder="Wird sonst aus der Domain gebildet">
+        </div>
+        <div class="pk-field">
+            <label class="pk-label pk-label--required" for="cert-pem">Zertifikat mit Zwischenzertifikaten (PEM)</label>
+            <textarea class="pk-input pk-mono" id="cert-pem" name="certificate" rows="5" autocomplete="off" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----" required data-pk-error="Bitte das Zertifikat einfügen oder aus einer Datei laden."></textarea>
+            <input class="pk-input" type="file" accept=".pem,.crt,.cer,.key,.txt" aria-label="Zertifikat aus Datei laden" data-load-into="certificate">
+        </div>
+        <div class="pk-field">
+            <label class="pk-label pk-label--required" for="key-pem">Privater Schlüssel (PEM, ohne Passwort)</label>
+            <textarea class="pk-input pk-mono" id="key-pem" name="key" rows="5" autocomplete="off" spellcheck="false" placeholder="-----BEGIN PRIVATE KEY-----" required data-pk-error="Bitte den privaten Schlüssel einfügen oder aus einer Datei laden."></textarea>
+            <input class="pk-input" type="file" accept=".pem,.crt,.cer,.key,.txt" aria-label="Schlüssel aus Datei laden" data-load-into="key">
+        </div>
+        <div class="pk-actions pk-actions--end pk-form__wide"><button type="submit" class="pk-btn">{{icon "upload"}} Hochladen</button></div>
+    </form>
+</section>
 {{end}}

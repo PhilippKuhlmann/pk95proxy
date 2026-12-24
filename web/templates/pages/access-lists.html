@@ -1,141 +1,100 @@
+{{/* Zugriffslisten (Core: internal/modules/webproxy/access_lists.templ): lists with users and IP rules
+   that protect hosts, and the built-in list "Intern" with the internal networks; the list dialog.
+   Passwords are write-only. The rows and the dialog's values come from web/static/pages/access-lists.js. */}}
 {{define "content"}}
-{{/* Wie Core: resources/views/modules/proxy/access-lists.blade.php */}}
-<div x-data="accessLists">
-    <div class="{{cls "header"}}">
-        <div class="flex min-w-0 flex-col"><h1 class="{{cls "h1"}}">Zugriffslisten</h1></div>
-        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
-            <button type="button" x-show="!open" x-on:click="create()" class="{{cls "btn" "md" "blue"}}">{{icon "plus" "h-4 w-4"}}Liste hinzufügen</button>
-        </div>
-    </div>
-
-    {{template "load-error"}}
-
-    <div x-on:pk95-close="open = false" x-on:submit.prevent="save()">
-        <template x-if="open">
-            {{template "modal-open" (dict "id" "al-form" "title" "editing === 'new' ? 'Zugriffsliste hinzufügen' : 'Zugriffsliste bearbeiten'" "size" "sm:max-w-2xl")}}
-                <template x-if="internal">
-                    <p class="mt-2 text-sm {{cls "muted"}}">Diese Netze gelten überall als intern: für Hosts mit dieser Liste, für Streams mit „Nur intern“ und für die Wartungs-Ausnahme. Außerdem werden sie nie automatisch gesperrt.</p>
-                </template>
-                <template x-if="!internal">
-                    <div>
-                        <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-                            <div class="{{cls "field"}}">
-                                <label class="{{cls "label"}}" for="al-name">Name</label>
-                                <input id="al-name" type="text" maxlength="60" x-model="form.name" placeholder="Familie" class="{{cls "input"}}">
-                            </div>
-                        </div>
-
-                        <div class="{{cls "section"}}"><span class="{{cls "sectionT"}}">Bedingung</span></div>
-                        <div class="mt-2 flex flex-col gap-1 text-sm text-gray-700 dark:text-gray-300">
-                            <label class="inline-flex items-center gap-2"><input type="radio" value="all" x-model="form.mode" class="border-gray-300 text-cerulean-600 focus:ring-cerulean-500 dark:border-gray-600 dark:bg-gray-700">Beides nötig: erlaubte IP-Adresse und Anmeldung</label>
-                            <label class="inline-flex items-center gap-2"><input type="radio" value="any" x-model="form.mode" class="border-gray-300 text-cerulean-600 focus:ring-cerulean-500 dark:border-gray-600 dark:bg-gray-700">Eine Bedingung genügt: erlaubte IP-Adresse oder Anmeldung</label>
-                            <span class="{{cls "hilfe"}}">Gesperrte Adressen kommen nie durch. Steht bei „Beides nötig“ keine erlaubte Adresse in der Liste, reicht die Anmeldung von überall.</span>
-                        </div>
-
-                        <div class="{{cls "section"}}">
-                            <span class="{{cls "sectionT"}}">Benutzer</span>
-                            <button type="button" x-on:click="addUser()" class="{{cls "btn" "sm" "gray"}}">{{icon "plus" "h-3.5 w-3.5"}}Benutzer hinzufügen</button>
-                        </div>
-                        <div class="mt-3 flex flex-col gap-2">
-                            <template x-for="(u, i) in form.users" :key="u.key">
-                                <div class="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto]">
-                                    <input type="text" x-model="u.username" aria-label="Benutzername" autocomplete="off" maxlength="64" placeholder="Benutzername" class="w-full rounded-lg shadow-xs dark:bg-gray-700 dark:text-gray-100 disabled:opacity-60 border-gray-300 dark:border-gray-700 focus:border-cerulean-500 focus:ring-cerulean-500">
-                                    {{/* Passwörter gehen nie an den Browser zurück: leer lassen = unverändert. */}}
-                                    <input type="password" x-model="u.password" aria-label="Passwort" autocomplete="new-password" maxlength="72"
-                                        :placeholder="u.new ? 'Passwort, mindestens 8 Zeichen' : 'Unverändert lassen'" class="w-full rounded-lg shadow-xs dark:bg-gray-700 dark:text-gray-100 disabled:opacity-60 border-gray-300 dark:border-gray-700 focus:border-cerulean-500 focus:ring-cerulean-500">
-                                    <button type="button" x-on:click="removeUser(i)" class="items-center justify-center gap-1.5 rounded-lg font-DINPro-bold shadow-xs transition-colors focus:outline-hidden focus:ring-2 focus:ring-offset-2 disabled:opacity-50 dark:focus:ring-offset-gray-800 inline-flex shrink-0 whitespace-nowrap px-3 py-2 text-sm leading-6 {{cls "gray"}}">Entfernen</button>
-                                </div>
-                            </template>
-                            <span class="{{cls "hilfe"}}">Passwörter werden mit bcrypt gespeichert. Ein neues Passwort beendet die Sitzungen des Benutzers. Ohne Benutzer gibt es keine Login-Seite, dann zählen nur die IP-Regeln.</span>
-                        </div>
-                    </div>
-                </template>
-
-                <div class="{{cls "section"}}"><span class="{{cls "sectionT"}}">IP-Regeln</span></div>
-                <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <div class="{{cls "field"}}">
-                        <label class="{{cls "label"}}" for="al-allow" x-text="internal ? 'Interne Netze' : 'Erlaubt'"></label>
-                        <textarea id="al-allow" rows="3" spellcheck="false" x-model="form.allow" placeholder="192.0.2.0/24" class="{{cls "textarea"}}"></textarea>
-                    </div>
-                    <template x-if="!internal">
-                        <div class="{{cls "field"}}">
-                            <label class="{{cls "label"}}" for="al-deny">Gesperrt</label>
-                            <textarea id="al-deny" rows="3" spellcheck="false" x-model="form.deny" placeholder="203.0.113.7" class="{{cls "textarea"}}"></textarea>
-                        </div>
-                    </template>
-                </div>
-                <span class="{{cls "hilfe"}}">Eine Angabe pro Zeile, einzelne Adressen oder Bereiche wie 192.0.2.0/24.</span>
-
-                <template x-if="!internal">
-                    <div>
-                        <div class="{{cls "section"}}"><span class="{{cls "sectionT"}}">Login-Seite</span></div>
-                        <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2">
-                            <div class="{{cls "field"}}">
-                                <label class="{{cls "label"}}" for="al-title">Titel</label>
-                                <input id="al-title" type="text" maxlength="80" x-model="form.title" placeholder="Anmeldung" class="{{cls "input"}}">
-                            </div>
-                            <div class="{{cls "field"}}">
-                                <label class="{{cls "label"}}" for="al-hours">Anmeldung gilt für</label>
-                                <select id="al-hours" x-model="form.session_hours" class="{{cls "select"}}">
-                                    <template x-for="[v, label] in hourOptions()" :key="v"><option :value="v" x-text="label" :selected="form.session_hours === v"></option></template>
-                                </select>
-                            </div>
-                        </div>
-                    </div>
-                </template>
-            {{template "modal-close" (dict)}}
-        </template>
-    </div>
-
-    <template x-if="loaded && !lists.length && !loadError">
-        <div class="{{cls "panel" "p-weit"}} m-3">
-            <div class="text-center">
-                <div class="{{cls "h2"}}">Noch keine Zugriffslisten</div>
-                <p class="mx-auto mt-2 max-w-xl text-sm {{cls "muted"}}">Eine Zugriffsliste schützt Hosts mit Benutzern und IP-Regeln. Statt des Browser-Dialogs sehen Besucher eine eigene Login-Seite. Du kannst festlegen, ob beides nötig ist oder eine Bedingung genügt.</p>
-            </div>
-        </div>
-    </template>
-
-    <template x-if="lists.length">
-        <div class="{{cls "panel"}} m-3 overflow-x-auto">
-            <table class="w-full text-left text-sm">
-                <thead class="{{cls "thead"}}">
-                    <tr><th class="px-4 py-3">Name</th><th class="px-4 py-3">Bedingung</th><th class="px-4 py-3">Benutzer</th><th class="px-4 py-3">IP-Regeln</th><th class="px-4 py-3">Verwendet von</th><th class="px-4 py-3"></th></tr>
-                </thead>
-                <tbody class="{{cls "tbody"}}">
-                    <template x-for="l in lists" :key="l.id">
-                        <tr>
-                            <td class="px-4 py-3 align-top">
-                                <div class="font-medium text-gray-900 dark:text-gray-100" x-text="l.name"></div>
-                                <div x-show="l.is_internal" class="text-xs text-gray-500">Legt deine internen Netze fest</div>
-                            </td>
-                            <td class="px-4 py-3 align-top" x-text="l.is_internal ? 'Nur IP-Regeln' : (modes[l.mode] || l.mode)"></td>
-                            <td class="px-4 py-3 align-top">
-                                <span x-show="(l.users || []).length" x-text="(l.users || []).map((u) => u.username).join(', ')"></span>
-                                <span x-show="!(l.users || []).length" class="{{cls "muted"}}">Keine</span>
-                            </td>
-                            <td class="px-4 py-3 align-top text-xs">
-                                <div x-show="(l.allow || []).length" x-text="'Erlaubt: ' + (l.allow || []).join(', ')"></div>
-                                <div x-show="(l.deny || []).length" x-text="'Gesperrt: ' + (l.deny || []).join(', ')"></div>
-                                <span x-show="!(l.allow || []).length && !(l.deny || []).length" class="{{cls "muted"}}">Keine</span>
-                            </td>
-                            <td class="px-4 py-3 align-top text-xs">
-                                <span x-show="(l.used_by || []).length" x-text="(l.used_by || []).join(', ')"></span>
-                                <span x-show="!(l.used_by || []).length" class="{{cls "muted"}}">Noch kein Host</span>
-                            </td>
-                            <td class="px-4 py-3 align-top">
-                                <div class="flex justify-end gap-1">
-                                    <button type="button" x-on:click="edit(l)" class="{{cls "btn" "sm" "gray"}}">Bearbeiten</button>
-                                    <template x-if="!l.is_internal">
-                                        <button type="button" :aria-label="l.name + ' löschen'" x-on:click="remove(l)" class="{{cls "btn" "sm" "gray"}}">{{icon "trash" "h-4 w-4"}}</button>
-                                    </template>
-                                </div>
-                            </td>
-                        </tr>
-                    </template>
-                </tbody>
-            </table>
-        </div>
-    </template>
+<div class="pk-pagehead">
+    <div><h1>Zugriffslisten</h1><p>Schützen Hosts mit Benutzern und IP-Regeln. Besucher sehen statt des Browser-Dialogs eine eigene Login-Seite.</p></div>
+    <div class="pk-actions"><button type="button" class="pk-btn" data-list-new>{{icon "plus"}} Liste hinzufügen</button></div>
 </div>
+{{template "load-error"}}
+
+<section class="pk-panel pk-panel--flush" data-lists>
+    {{template "loading"}}
+    <div class="pk-tablewrap" data-lists-table hidden>
+        <table class="pk-table pk-table--stack" id="access-lists">
+            <thead>
+                <tr>
+                    <th aria-sort="ascending"><button type="button">Name</button></th>
+                    <th class="px-col800"><button type="button">Bedingung</button></th>
+                    <th><button type="button">Benutzer</button></th>
+                    <th>IP-Regeln</th>
+                    <th><button type="button">Verwendet von</button></th>
+                    <th><span class="pk-sr">Aktionen</span></th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+    <div class="px-pad" data-lists-empty hidden>
+        <div class="pk-empty">{{icon "lock"}}<div><b>Noch keine Zugriffslisten</b><p>Eine Zugriffsliste schützt Hosts mit Benutzern und IP-Regeln. Statt des Browser-Dialogs sehen Besucher eine eigene Login-Seite. Du kannst festlegen, ob beides nötig ist oder eine Bedingung genügt.</p></div><button type="button" class="pk-btn" data-list-new>{{icon "plus"}} Liste hinzufügen</button></div>
+    </div>
+    <div class="pk-panel__foot" data-lists-foot hidden><span role="status" data-lists-count></span><span>Welche Liste ein Host nutzt, stellst du im Host unter „Zugriff“ ein.</span></div>
+</section>
+
+<dialog class="pk-dialog pk-dialog--wide" id="list-dialog" aria-labelledby="list-dialog-title">
+    <div class="pk-dialog__head">
+        <h2 class="pk-dialog__title" id="list-dialog-title">Zugriffsliste hinzufügen</h2>
+        <button type="button" class="pk-iconbtn" data-pk-close aria-label="Schließen" data-pk-tip="Schließen">{{icon "x"}}</button>
+    </div>
+    <form data-list-form>
+        <div class="pk-dialog__body pk-stack">
+            <p class="pk-muted" data-internal-only>Diese Netze gelten überall als intern: für Hosts mit dieser Liste, für Streams mit „Nur intern“ und für die Wartungs-Ausnahme. Außerdem werden sie nie automatisch gesperrt.</p>
+
+            <div class="pk-form" data-normal-only>
+                <div class="pk-field">
+                    <label class="pk-label pk-label--required" for="al-name">Name</label>
+                    <input class="pk-input" id="al-name" name="name" type="text" maxlength="60" placeholder="Familie" required data-pk-error="Bitte gib der Liste einen Namen.">
+                </div>
+            </div>
+
+            <fieldset class="px-group pk-stack" data-normal-only>
+                <legend class="pk-panel__title">Bedingung</legend>
+                <label class="pk-check"><input type="radio" name="mode" value="all"><span>Beides nötig: erlaubte IP-Adresse und Anmeldung</span></label>
+                <label class="pk-check"><input type="radio" name="mode" value="any"><span>Eine Bedingung genügt: erlaubte IP-Adresse oder Anmeldung</span></label>
+                <span class="pk-help">Gesperrte Adressen kommen nie durch. Steht bei „Beides nötig“ keine erlaubte Adresse in der Liste, reicht die Anmeldung von überall.</span>
+            </fieldset>
+
+            <fieldset class="px-group pk-stack" data-normal-only>
+                <legend class="pk-panel__title">Benutzer</legend>
+                <ul class="pk-stack" data-users></ul>
+                <p class="pk-muted" data-no-users>Noch keine Benutzer.</p>
+                <div><button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-user-add>{{icon "plus"}} Benutzer hinzufügen</button></div>
+                <span class="pk-help">Passwörter werden mit bcrypt gespeichert. Ein neues Passwort beendet die Sitzungen des Benutzers. Ohne Benutzer gibt es keine Login-Seite, dann zählen nur die IP-Regeln.</span>
+            </fieldset>
+
+            <fieldset class="px-group pk-stack">
+                <legend class="pk-panel__title">IP-Regeln</legend>
+                <div class="pk-form">
+                    <div class="pk-field">
+                        <label class="pk-label" for="al-allow" data-allow-label>Erlaubt</label>
+                        <textarea class="pk-input pk-mono" id="al-allow" name="allow" rows="3" spellcheck="false" placeholder="192.0.2.0/24"></textarea>
+                    </div>
+                    <div class="pk-field" data-normal-only>
+                        <label class="pk-label" for="al-deny">Gesperrt</label>
+                        <textarea class="pk-input pk-mono" id="al-deny" name="deny" rows="3" spellcheck="false" placeholder="203.0.113.7"></textarea>
+                    </div>
+                </div>
+                <span class="pk-help">Eine Angabe pro Zeile, einzelne Adressen oder Bereiche wie 192.0.2.0/24.</span>
+            </fieldset>
+
+            <fieldset class="px-group pk-stack" data-normal-only>
+                <legend class="pk-panel__title">Login-Seite</legend>
+                <div class="pk-form">
+                    <div class="pk-field">
+                        <label class="pk-label" for="al-title">Titel</label>
+                        <input class="pk-input" id="al-title" name="title" type="text" maxlength="80" placeholder="Anmeldung">
+                    </div>
+                    <div class="pk-field">
+                        <label class="pk-label" for="al-hours">Anmeldung gilt für</label>
+                        <select class="pk-input" id="al-hours" name="session_hours"></select>
+                    </div>
+                </div>
+            </fieldset>
+        </div>
+        <div class="pk-dialog__foot">
+            <button type="button" class="pk-btn pk-btn--plain" data-pk-close>Abbrechen</button>
+            <button type="submit" class="pk-btn">Speichern</button>
+        </div>
+    </form>
+</dialog>
 {{end}}

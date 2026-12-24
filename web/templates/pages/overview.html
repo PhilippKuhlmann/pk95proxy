@@ -1,286 +1,94 @@
+{{/* Overview (Core: internal/modules/webproxy/overview.templ, charts.templ): problems first, then the
+   key figures (each a way to its page), the charts, the map and the top lists. Range, host and bots
+   stay in the address (?range=, ?host=, ?hide_bots=1); everything comes from web/static/pages/overview.js. */}}
 {{define "content"}}
-{{/* Wie Core: resources/views/modules/proxy/overview.blade.php, partials/top-card.blade.php, WafToday.php */}}
-<div x-data="overview">
-    <div class="{{cls "header"}}">
-        <div class="flex min-w-0 flex-col">
-            <h1 class="{{cls "h1"}}">Übersicht</h1>
-            <div class="mt-0.5 text-sm text-gray-500 dark:text-gray-400" x-show="d" x-cloak>
-                Stand <span x-text="d ? pf.time(d.computed_at) : ''"></span>
-                <span tabindex="0" role="img" aria-label="Lange Zeiträume werden seltener neu berechnet, um den Server zu schonen." data-tip="Lange Zeiträume werden seltener neu berechnet, um den Server zu schonen." class="cursor-help rounded focus:outline-hidden focus-visible:ring-2 focus-visible:ring-cerulean-500">ⓘ</span>
-            </div>
-        </div>
-        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
-            <div class="flex rounded-lg border border-gray-200 bg-white p-0.5 dark:border-gray-700 dark:bg-gray-800" role="group" aria-label="Zeitraum" data-segments="joined" :aria-busy="busy && pendingRange ? 'true' : null">
-                <template x-for="[k, label] in Object.entries(ranges)" :key="k">
-                    <button type="button" x-on:click="setRange(k)" :aria-pressed="String(range === k)" :data-loading="pendingRange === k ? '' : null"
-                        class="rounded-md px-3 py-1 text-sm" :class="pf.segment(range === k)" x-text="label"></button>
-                </template>
-            </div>
+<div class="pk-pagehead">
+    <div><h1>Übersicht</h1><p data-ov-sub>Anfragen über alle Hosts</p></div>
+    <div class="pk-actions">
+        <div class="pk-segments" role="group" aria-label="Zeitraum" data-ov-range>
+            <button type="button" value="1h" aria-pressed="false">1 Std.</button>
+            <button type="button" value="24h" aria-pressed="true">24 Std.</button>
+            <button type="button" value="7d" aria-pressed="false">7 Tage</button>
+            <button type="button" value="30d" aria-pressed="false">30 Tage</button>
         </div>
     </div>
+</div>
+<div class="pk-actions px-filterbar">
+    <div class="px-pick">
+        <label class="pk-sr" for="ov-host">Host</label>
+        <select class="pk-input" id="ov-host" data-pk-search="ja" data-placeholder="Alle Hosts" data-ov-host><option value="">Alle Hosts</option></select>
+    </div>
+    <label class="pk-check"><input type="checkbox" data-ov-bots><span>Bots ausblenden</span></label>
+</div>
 
-    {{/* Filter unter dem Kopf */}}
-    <div class="mx-3 mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-        {{template "combobox" (dict "class" "w-full sm:w-72" "search" true "id" "cb-ov-host" "label" "Host" "model" "host" "options" "hostOptions" "placeholder" "Alle Hosts" "reset" "Alle Hosts")}}
-        <label class="mt-1 inline-flex items-start gap-2">
-            <input type="checkbox" x-model="hideBots" class="{{cls "checkbox"}}">
-            <span class="text-sm text-gray-700 dark:text-gray-300">Bots ausblenden</span>
-        </label>
+{{/* problems, each with the way to fix it (filled by the script, empty when all is well) */}}
+<div class="pk-stack" data-ov-problems hidden></div>
+{{template "load-error"}}
+
+<div class="pk-stack px-loadarea" data-ov-body>
+    {{/* grey tiles until the first figures are there */}}
+    <div class="pk-grid px-tiles" aria-hidden="true" data-ov-loading>
+        <div class="pk-tile"><span class="pk-tile__icon"></span><span class="pk-stack px-grow"><span class="pk-skeleton px-w40"></span><span class="pk-skeleton px-w75"></span></span></div>
+        <div class="pk-tile"><span class="pk-tile__icon"></span><span class="pk-stack px-grow"><span class="pk-skeleton px-w40"></span><span class="pk-skeleton px-w75"></span></span></div>
+        <div class="pk-tile"><span class="pk-tile__icon"></span><span class="pk-stack px-grow"><span class="pk-skeleton px-w40"></span><span class="pk-skeleton px-w75"></span></span></div>
+        <div class="pk-tile"><span class="pk-tile__icon"></span><span class="pk-stack px-grow"><span class="pk-skeleton px-w40"></span><span class="pk-skeleton px-w75"></span></span></div>
+        <div class="pk-tile"><span class="pk-tile__icon"></span><span class="pk-stack px-grow"><span class="pk-skeleton px-w40"></span><span class="pk-skeleton px-w75"></span></span></div>
+        <div class="pk-tile"><span class="pk-tile__icon"></span><span class="pk-stack px-grow"><span class="pk-skeleton px-w40"></span><span class="pk-skeleton px-w75"></span></span></div>
     </div>
 
-    <template x-if="loadError">
-        <div class="{{cls "callout"}} m-3">
-            <div class="min-w-0 flex-1">
-                <div class="{{cls "calloutH"}}">Statistik konnte nicht geladen werden</div>
-                <div class="{{cls "calloutT"}}" x-text="loadError"></div>
-            </div>
-            <div class="flex shrink-0 items-center gap-2">
-                <button type="button" x-on:click="reload(true)" class="{{cls "btn" "sm" "gray"}}">Erneut laden</button>
-            </div>
-        </div>
-    </template>
+    <div class="pk-grid px-tiles" data-ov-tiles hidden></div>
 
-    {{/* Web-Firewall heute: drei Zahlen, jede ein Weg auf die Seite Web-Firewall */}}
-    <template x-if="waf">
-        <div class="m-3" data-waf-card>
-            <template x-if="!waf.active">
-                <p class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-800 text-sm text-gray-600 dark:text-gray-300" data-waf-inactive>
-                    Web-Firewall: auf keinem Host eingeschaltet.
-                    <a :href="wafUrl('einstellungen')" class="text-cerulean-700 underline hover:no-underline dark:text-cerulean-300">Einstellungen</a>
-                </p>
-            </template>
-            <template x-if="waf.active">
-                <div>
-                    <a :href="wafUrl('uebersicht')" class="inline-flex items-center gap-1 text-sm font-medium text-gray-700 hover:text-cerulean-700 dark:text-gray-300 dark:hover:text-cerulean-300" data-waf-card-link>
-                        Web-Firewall heute <span aria-hidden="true">›</span>
-                    </a>
-                    <div class="mt-2 grid grid-cols-3 gap-3">
-                        <a :href="wafUrl('protokoll', {action: 'block'})" class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-800 block transition-colors hover:border-cerulean-300 dark:hover:border-cerulean-700">
-                            <div class="text-xs text-gray-500">Blockiert</div>
-                            <div class="mt-1 text-xl font-DINPro-bold tabular-nums sm:text-2xl" :class="(waf.blocked || 0) > 0 ? 'text-rose-700 dark:text-rose-300' : ''" data-waf-blocked x-text="waf.blocked === null ? '–' : pf.num(waf.blocked)"></div>
-                        </a>
-                        <a :href="wafUrl('protokoll', {action: 'detect'})" class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-800 block transition-colors hover:border-cerulean-300 dark:hover:border-cerulean-700">
-                            <div class="text-xs text-gray-500">Nur erkannt</div>
-                            <div class="mt-1 text-xl font-DINPro-bold tabular-nums sm:text-2xl" data-waf-detected x-text="waf.detected === null ? '–' : pf.num(waf.detected)"></div>
-                        </a>
-                        <a href="/security" class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-800 block transition-colors hover:border-cerulean-300 dark:hover:border-cerulean-700">
-                            <div class="text-xs text-gray-500">IP-Sperren</div>
-                            <div class="mt-1 text-xl font-DINPro-bold tabular-nums sm:text-2xl" data-waf-bans x-text="bansToday === null ? '–' : pf.num(bansToday)"></div>
-                        </a>
+    <div data-ov-empty hidden></div>
+
+    <div class="pk-stack" data-ov-figures hidden>
+        <section class="pk-panel" aria-labelledby="ov-requests-title">
+            <div class="pk-panel__head"><h2 class="pk-panel__title" id="ov-requests-title">Anfragen im Zeitverlauf</h2><span class="pk-muted pk-small" data-ov-requests-total></span></div>
+            <div class="pk-chart" data-ov-chart="requests"></div>
+        </section>
+
+        <section class="pk-panel" aria-labelledby="ov-traffic-title">
+            <div class="pk-panel__head"><h2 class="pk-panel__title" id="ov-traffic-title">Datenmenge im Zeitverlauf</h2><span class="pk-muted pk-small">Jedes Diagramm hat eine eigene Skala</span></div>
+            <div class="pk-grid px-charts">
+                <figure class="pk-stack">
+                    <figcaption class="px-caption"><b>Download</b><span class="pk-muted" data-ov-total="bytes"></span></figcaption>
+                    <div class="pk-chart" data-ov-chart="bytes"></div>
+                </figure>
+                <figure class="pk-stack">
+                    <figcaption class="px-caption"><b>Upload</b><span class="pk-muted" data-ov-total="bytes_in"></span></figcaption>
+                    <div class="pk-chart" data-ov-chart="bytes_in"></div>
+                </figure>
+            </div>
+        </section>
+
+        <div class="pk-grid px-origin">
+            <section class="pk-panel" aria-labelledby="ov-map-title">
+                <div class="pk-panel__head">
+                    <h2 class="pk-panel__title" id="ov-map-title">Herkunft der Anfragen</h2>
+                    <div class="pk-segments" role="group" aria-label="Kartenausschnitt" data-ov-mapview>
+                        <button type="button" value="world" aria-pressed="true">Welt</button>
+                        <button type="button" value="europe" aria-pressed="false">Europa</button>
                     </div>
                 </div>
-            </template>
-        </div>
-    </template>
-
-    {{/* dunkelt ab, solange Zeitraum oder Filter laden (nicht beim Abfragen im Hintergrund) */}}
-    <div class="loading-area" :aria-busy="busy ? 'true' : null" data-loading-area>
-        <p class="loading-slow" role="status" data-loading-slow>Lange Zeiträume brauchen etwas …</p>
-
-        <template x-if="!loaded && !loadError">
-            <div class="m-3 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6" aria-hidden="true">
-                <template x-for="i in 6" :key="i"><div class="h-[6.5rem] animate-pulse rounded-xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800"></div></template>
-            </div>
-        </template>
-
-        <template x-if="d && d.requests === 0">
-            <div class="{{cls "panel" "p-weit"}} m-3">
-                <div class="text-center">
-                    <div class="{{cls "h2"}}">In diesem Zeitraum gab es keine Zugriffe</div>
-                    <template x-if="!configured.length">
-                        <div>
-                            <p class="mt-2 text-sm text-gray-500">Sobald ein Host eingerichtet ist und Anfragen eingehen, erscheinen sie hier.</p>
-                            <a href="/hosts" class="mt-3 inline-block text-sm text-cerulean-700 hover:underline dark:text-cerulean-300">Host einrichten</a>
-                        </div>
-                    </template>
-                    <template x-if="configured.length">
-                        <p class="mt-2 text-sm text-gray-500">Wähle einen längeren Zeitraum oder entferne die Filter.</p>
-                    </template>
-                </div>
-            </div>
-        </template>
-
-        <template x-if="d && d.requests > 0">
-            <div>
-                {{/* Kacheln */}}
-                <div class="m-3 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-                    <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-800">
-                        <div class="text-xs text-gray-500">Anfragen</div><div class="mt-1 text-2xl font-DINPro-bold" x-text="pf.compact(d.requests)"></div>
-                        <div class="text-xs text-gray-500" x-text="hideBots ? 'ohne Bots' : 'davon ' + pf.pct(d.bots / d.requests * 100) + ' Bots'"></div>
-                    </div>
-                    <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-800">
-                        <div class="text-xs text-gray-500">Besucher</div><div class="mt-1 text-2xl font-DINPro-bold" x-text="pf.compact(d.visitors)"></div>
-                        <div class="text-xs text-gray-500">verschiedene IP-Adressen</div>
-                    </div>
-                    <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-800" data-tip="Download: von deinen Diensten zu den Besuchern. Upload: von den Besuchern zu deinen Diensten.">
-                        <span class="sr-only">Download: von deinen Diensten zu den Besuchern. Upload: von den Besuchern zu deinen Diensten.</span>
-                        <div class="text-xs text-gray-500">Datenmenge</div>
-                        <div class="mt-1 space-y-0.5">
-                            <div class="flex flex-wrap items-baseline gap-x-1.5"><span class="whitespace-nowrap text-lg font-DINPro-bold" x-text="'↓ ' + pf.bytes(d.bytes)"></span><span class="text-xs text-gray-500">Download</span></div>
-                            <div class="flex flex-wrap items-baseline gap-x-1.5"><span class="whitespace-nowrap text-lg font-DINPro-bold" x-text="'↑ ' + pf.bytes(d.bytes_in)"></span><span class="text-xs text-gray-500">Upload</span></div>
-                        </div>
-                        <div x-show="d.upload_since > d.from" class="text-xs text-gray-500" x-text="'Upload seit ' + dayTime(d.upload_since)"></div>
-                    </div>
-                    <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-800">
-                        <div class="text-xs text-gray-500">Serverfehler</div><div class="mt-1 text-2xl font-DINPro-bold" x-text="pf.pct(d.errors_5xx / d.requests * 100)"></div>
-                        <div class="text-xs text-gray-500" x-text="pf.num(d.errors_5xx) + ' × 5xx, ' + pf.num(d.errors_4xx) + ' × 4xx'"></div>
-                    </div>
-                    <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-800">
-                        <div class="text-xs text-gray-500">Antwortzeit (P95)</div><div class="mt-1 text-2xl font-DINPro-bold" x-text="pf.ms(d.p95_ms)"></div>
-                        <div class="text-xs text-gray-500" x-text="'im Schnitt ' + pf.ms(d.avg_ms)"></div>
-                    </div>
-                    <template x-if="security">
-                        <a href="/security" class="rounded-xl border border-gray-200 bg-white p-4 shadow-xs dark:border-gray-700 dark:bg-gray-800 hover:border-cerulean-400">
-                            <div class="text-xs text-gray-500">Gesperrte Adressen</div><div class="mt-1 text-2xl font-DINPro-bold" x-text="pf.num(security.bans_total)"></div>
-                            <div class="text-xs text-gray-500" x-text="securityText()"></div>
-                        </a>
-                    </template>
-                </div>
-
-                {{/* Anfragen im Zeitverlauf */}}
-                <div class="{{cls "panel" "p-normal"}} m-3">
-                    <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-                        <div class="{{cls "h2"}} shrink-0">Anfragen im Zeitverlauf</div>
-                        <div class="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500">
-                            <template x-for="[k, s] in Object.entries(series)" :key="k">
-                                <span class="flex items-center gap-1.5 whitespace-nowrap"><i class="h-2.5 w-2.5 shrink-0 rounded-sm" :class="s[2]"></i><span x-text="s[0]"></span></span>
-                            </template>
-                        </div>
-                    </div>
-                    <svg class="mt-3 w-full text-gray-400" role="img" aria-label="Anfragen im Zeitverlauf nach Statusklasse" x-effect="drawRequests($el)"></svg>
-                    <details class="mt-2">
-                        <summary class="cursor-pointer text-sm text-cerulean-700 dark:text-cerulean-300">Als Tabelle anzeigen</summary>
-                        <div class="mt-2 max-h-72 overflow-auto">
-                            <table class="w-full text-right text-xs tabular-nums">
-                                <thead class="text-gray-500"><tr><th class="py-1 text-left">Zeitraum</th><th>Gesamt</th><th>2xx</th><th>3xx</th><th>4xx</th><th>5xx</th><th>Download</th><th>Upload</th></tr></thead>
-                                <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-                                    <template x-for="b in tableRows()" :key="b.ts">
-                                        <tr>
-                                            <td class="whitespace-nowrap py-1 text-left" x-text="bucketLabel(b)"></td><td x-text="pf.num(b.requests)"></td>
-                                            <td x-text="pf.num(b.s2xx)"></td><td x-text="pf.num(b.s3xx)"></td><td x-text="pf.num(b.s4xx)"></td><td x-text="pf.num(b.s5xx)"></td>
-                                            <td x-text="pf.bytes(b.bytes)"></td><td x-text="bucketEnd(b) <= d.upload_since ? '–' : pf.bytes(b.bytes_in)"></td>
-                                        </tr>
-                                    </template>
-                                </tbody>
+                <div class="pk-stack px-map">
+                    <svg class="px-map__svg" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Weltkarte der Anfragen nach Land. Die Werte stehen auch in der Tabelle darunter." data-ov-map></svg>
+                    <p class="pk-muted" data-ov-map-error hidden></p>
+                    <div class="px-scale" aria-hidden="true"><span>wenige</span><i class="px-map__l1"></i><i class="px-map__l2"></i><i class="px-map__l3"></i><i class="px-map__l4"></i><i class="px-map__l5"></i><span data-ov-map-most></span></div>
+                    <p class="pk-muted pk-small" data-ov-map-off hidden></p>
+                    <details class="px-summary">
+                        <summary>Alle Länder als Tabelle</summary>
+                        <div class="pk-tablewrap px-scrollbox">
+                            <table class="pk-table pk-table--stack">
+                                <thead><tr><th>Land</th><th class="pk-table__num">Anfragen</th><th class="pk-table__num">Download</th></tr></thead>
+                                <tbody data-ov-countries></tbody>
                             </table>
                         </div>
                     </details>
                 </div>
+            </section>
+            <section class="pk-panel" data-ov-top="countries"></section>
+        </div>
 
-                {{/* Datenmenge im Zeitverlauf: eigene Skala je Diagramm */}}
-                <div class="{{cls "panel" "p-normal"}} m-3">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div class="{{cls "h2"}}">Datenmenge im Zeitverlauf</div>
-                        <span class="text-xs text-gray-500">Jedes Diagramm hat eine eigene Skala</span>
-                    </div>
-                    <div class="mt-3 grid grid-cols-1 gap-6 lg:grid-cols-2">
-                        <figure>
-                            <figcaption class="flex justify-between text-sm"><span class="font-medium">Download</span><span class="text-gray-500" x-text="pf.bytes(d.bytes)"></span></figcaption>
-                            <svg class="mt-2 w-full text-gray-400" role="img" aria-label="Download im Zeitverlauf" x-effect="drawBytes($el, 'bytes', 'Download')"></svg>
-                        </figure>
-                        <figure>
-                            <figcaption class="flex justify-between text-sm"><span class="font-medium">Upload</span><span class="text-gray-500" x-text="pf.bytes(d.bytes_in)"></span></figcaption>
-                            <svg class="mt-2 w-full text-gray-400" role="img" aria-label="Upload im Zeitverlauf" x-effect="drawBytes($el, 'bytes_in', 'Upload')"></svg>
-                        </figure>
-                    </div>
-                </div>
-
-                {{/* Herkunft */}}
-                <div class="grid grid-cols-1 lg:grid-cols-[2fr_1fr]">
-                    <div class="{{cls "panel" "p-normal"}} m-3">
-                        <div x-ref="map" x-init="initMap()">
-                            <div class="flex flex-wrap items-center justify-between gap-2">
-                                <div class="{{cls "h2"}}">Herkunft der Anfragen</div>
-                                <div class="flex rounded-lg border border-gray-200 p-0.5 dark:border-gray-700" role="group" aria-label="Kartenausschnitt">
-                                    <button type="button" x-on:click="setMapView('world')" :aria-pressed="String(mapView === 'world')" :class="mapView === 'world' ? 'bg-cerulean-600 text-white' : 'text-gray-600 dark:text-gray-300'" class="rounded-md px-3 py-1 text-xs">Welt</button>
-                                    <button type="button" x-on:click="setMapView('europe')" :aria-pressed="String(mapView === 'europe')" :class="mapView === 'europe' ? 'bg-cerulean-600 text-white' : 'text-gray-600 dark:text-gray-300'" class="rounded-md px-3 py-1 text-xs">Europa</button>
-                                </div>
-                            </div>
-                            <div class="relative mt-3" x-ref="mapBox" x-on:pointerleave="mapTip = null">
-                                <svg class="h-auto w-full" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Weltkarte der Anfragen nach Land. Die Werte stehen auch in der Tabelle darunter." x-effect="drawMap($el)"></svg>
-                                <div x-show="mapTip" x-cloak class="pointer-events-none absolute rounded-md bg-gray-900/90 px-2 py-1 text-xs text-white shadow" :style="mapTip ? {left: mapTip.x + 'px', top: mapTip.y + 'px'} : {}" x-text="mapTip && mapTip.text"></div>
-                                <p x-show="mapError" x-text="mapError" class="text-sm text-gray-500"></p>
-                            </div>
-                            <div class="mt-2 flex items-center gap-1 text-xs text-gray-500">
-                                <span>wenige</span>
-                                <template x-for="i in 5" :key="i"><i class="h-2.5 w-4 rounded-sm" :style="{background: 'var(--proxy-map-' + i + ')'}"></i></template>
-                                <span x-text="pf.num(mapMax()) + ' Anfragen'"></span>
-                            </div>
-                            <p class="mt-1 text-xs text-gray-500" x-show="mapOff" x-text="mapOff"></p>
-                        </div>
-                        <details class="mt-2">
-                            <summary class="cursor-pointer text-sm text-cerulean-700 dark:text-cerulean-300">Alle Länder als Tabelle</summary>
-                            <div class="mt-2 max-h-72 overflow-auto">
-                                <table class="w-full text-xs tabular-nums">
-                                    <thead class="text-gray-500"><tr><th class="py-1 text-left">Land</th><th class="text-right">Anfragen</th><th class="text-right">Download</th></tr></thead>
-                                    <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-                                        <template x-for="ct in d.countries || []" :key="ct.key">
-                                            <tr><td class="py-1" x-text="pf.label(ct.key)"></td><td class="text-right" x-text="pf.num(ct.count)"></td><td class="text-right" x-text="pf.bytes(ct.bytes || 0)"></td></tr>
-                                        </template>
-                                    </tbody>
-                                </table>
-                            </div>
-                        </details>
-                    </div>
-                    {{template "overview-top" "countryCard()"}}
-                </div>
-
-                {{/* Ranglisten */}}
-                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
-                    <template x-for="card in topCards()" :key="card.title">
-                        {{template "overview-top" "card"}}
-                    </template>
-                </div>
-            </div>
-        </template>
+        <div class="pk-grid" data-ov-tops></div>
     </div>
 </div>
 {{end}}
-
-{{/* Rangliste wie partials/top-card.blade.php. Argument: Ausdruck für {title, items, label(k), href(k), unknown(k)}. */}}
-{{define "overview-top"}}
-<div class="{{cls "panel" "p-normal"}} m-3" x-data="{ get c() { return {{.}} } }">
-    <div class="font-DINPro-bold text-gray-900 dark:text-gray-100" x-text="c.title"></div>
-    <template x-if="!c.items.length">
-        <p class="mt-2 text-sm text-gray-500">Keine Daten</p>
-    </template>
-    <template x-if="c.items.length">
-        <ol class="mt-2 flex flex-col gap-0.5 text-sm">
-            <template x-for="it in c.items" :key="it.key">
-                <li>
-                    <template x-if="c.href && it.key !== ''">
-                        <a :href="c.href(it.key)" data-top-link class="-mx-2 block rounded-md px-2 py-1 group transition-colors hover:bg-cerulean-50 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-cerulean-500 dark:hover:bg-gray-700/60">
-                            <div class="flex items-baseline justify-between gap-3">
-                                <div class="flex min-w-0 items-center gap-2">
-                                    <span :data-tip="it.key" class="truncate text-cerulean-700 group-hover:underline group-focus-visible:underline dark:text-cerulean-300" x-text="c.label(it.key)"></span>
-                                    <template x-if="c.unknown && c.unknown(it.key)">
-                                        <span class="shrink-0 rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-300" data-tip="Dieser Hostname ist nicht eingerichtet. Solche Anfragen erhalten eine 404.">unbekannt<span class="sr-only">: Dieser Hostname ist nicht eingerichtet. Solche Anfragen erhalten eine 404.</span></span>
-                                    </template>
-                                </div>
-                                <span class="flex shrink-0 items-baseline gap-1 tabular-nums text-gray-500">
-                                    <span x-text="pf.num(it.count)"></span>
-                                    <span aria-hidden="true" class="text-cerulean-600 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 dark:text-cerulean-300">›</span>
-                                    <span class="sr-only">, Zugriffe anzeigen</span>
-                                </span>
-                            </div>
-                            <div class="mt-1 h-1.5 rounded-full bg-gray-100 dark:bg-gray-700"><div class="h-1.5 rounded-full bg-cerulean-500" :style="{width: barWidth(it, c.items) + '%'}"></div></div>
-                        </a>
-                    </template>
-                    <template x-if="!(c.href && it.key !== '')">
-                        <div class="-mx-2 block rounded-md px-2 py-1">
-                            <div class="flex items-baseline justify-between gap-3">
-                                <div class="flex min-w-0 items-center gap-2">
-                                    <span :data-tip="it.key" class="truncate" x-text="c.label(it.key)"></span>
-                                </div>
-                                <span class="flex shrink-0 items-baseline gap-1 tabular-nums text-gray-500" x-text="pf.num(it.count)"></span>
-                            </div>
-                            <div class="mt-1 h-1.5 rounded-full bg-gray-100 dark:bg-gray-700"><div class="h-1.5 rounded-full bg-cerulean-500" :style="{width: barWidth(it, c.items) + '%'}"></div></div>
-                        </div>
-                    </template>
-                </li>
-            </template>
-        </ol>
-    </template>
-</div>
-{{end}}
-

@@ -38,8 +38,10 @@ Internet → Caddy (:80, :443) → Dienste im Netz
 | `exploits.go` | Regeln für „Häufige Angriffe blockieren“ |
 | `api.go` | HTTP-API |
 | `ui.go` | Oberfläche ohne Core: Seiten, Anmeldung (Formular, Sitzung, CSRF) |
-| `web/ui/` | UI-Kit aus PK95 Core (fertig gebaut, nicht von Hand ändern) |
-| `web/templates/`, `web/js/` | Seitenrahmen, Anmeldung und eine Vorlage plus ein Skript pro Seite |
+| `web/ui/` | Paket von PK95 Design (unverändert kopiert, nicht von Hand ändern) |
+| `web/templates/` | Seitenrahmen, Anmeldung, Fehlerseiten, Bausteine und eine Vorlage pro Seite |
+| `web/static/` | Eigenes CSS (`proxy.css`) und JS (`proxy.js`), ein Skript pro Seite unter `pages/` |
+| `ui_web.go` | Vorlagen, Dateien mit Cache-Busting, Fehlerseiten der Oberfläche |
 | `demo_mode.go`, `demo*.go` | Demo-Modus (`PK95_DEMO=1`, `pk95proxy demo`): Schalter, Sperre nach außen, gesperrte Aktionen; Beispieldaten der Muster GmbH (`demo_traffic.go`: Zugriffe und WAF-Treffer wie ProxyDemo.php in Core) |
 | `deploy/` | systemd-Dienste, `install.sh` und die Umstellung `migrate-name.sh` |
 | `tools/` | Erzeugung der Kartendaten, Screenshots für das README, Update-Test von 1.11 (`upgrade-test.sh`) |
@@ -49,19 +51,14 @@ Internet → Caddy (:80, :443) → Dienste im Netz
 
 ## Oberfläche
 
-Die Oberfläche hat das Design von PK95 Core und nutzt dessen UI-Kit (`web/ui/`, Stand Core v1.42.1).
-Aktualisieren, von den Grafiken der Anmeldeseiten (`plans/`) nur die beiden eigenen:
+Die Oberfläche nutzt PK95 Design: `web/ui/` ist eine unveränderte Kopie von dessen Ordner `ui/`, nur mit Logo und
+Zeichnung von Proxy. Aktualisieren: den Ordner neu kopieren und die Logos und Zeichnungen der anderen Apps entfernen.
+Jede Seite ist eine Go-Vorlage unter `web/templates/pages/`, ihr Skript unter `web/static/pages/` lädt die Daten wie
+bisher über `/api`. Gemeinsames steht in `web/static/proxy.js` (`window.px`). Eigenes CSS gibt es nur, wo PK95 Design
+keinen Baustein hat, in `web/static/proxy.css`; jede Stelle ist mit `missing block` markiert.
 
-```bash
-git -C <PK95Core> archive <tag> ui-kit/dist | tar -x --strip-components=2 -C web/ui --exclude 'ui-kit/dist/plans'
-```
-
-```bash
-git -C <PK95Core> archive <tag> ui-kit/dist/plans/proxy.svg ui-kit/dist/plans/proxy-dark.svg | tar -x --strip-components=2 -C web/ui
-```
-
-Die Seiten entsprechen den Proxy-Seiten in Core (`app/Modules/Proxy`, `resources/views/modules/proxy`).
-`pk95.css` ist fertig gebaut: Es wirken nur Klassen, die dort vorkommen; `TestUIClassesExistInKit` prüft das.
+`TestUIDesignOnly` schlägt an, wenn Klassen oder Dateien des alten Kits (Tailwind, Alpine, `pk95.css`) oder
+Farben als Hex-Wert zurückkommen. Die Seiten entsprechen den Proxy-Seiten in Core.
 
 Zum Ausprobieren ohne Caddy und ohne echte Daten, wie `PK95_DEMO=1` ([Demo](../README.md#demo)):
 

@@ -86,6 +86,9 @@ func (t *routeTable) HandleFunc(pattern string, h func(http.ResponseWriter, *htt
 func (a *App) routes() http.Handler {
 	table := a.routeTable()
 	h := sameOrigin(table)
+	if !a.core.Enabled {
+		h = sameOriginPage(table)
+	}
 	if a.demo {
 		h = demoReadOnly(table, h)
 	}
@@ -202,13 +205,21 @@ func securityHeaders(next http.Handler) http.Handler {
 }
 
 // sameOrigin weist schreibende Anfragen fremder Seiten ab (zusätzlich zu SameSite=Strict).
-func sameOrigin(next http.Handler) http.Handler {
+func sameOrigin(next http.Handler) http.Handler { return checkOrigin(next, nil) }
+
+// sameOriginPage: sameOrigin, but a refused form of the own web interface (login, logout) gets the
+// 403 page of the interface instead of JSON (refusedForm).
+func sameOriginPage(next http.Handler) http.Handler { return checkOrigin(next, refusedForm) }
+
+func checkOrigin(next http.Handler, page func(http.ResponseWriter, *http.Request) bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if origin := r.Header.Get("Origin"); origin != "" {
 				u, err := url.Parse(origin)
 				if err != nil || u.Host != r.Host {
-					writeError(w, http.StatusForbidden, "Anfrage von fremder Seite abgewiesen")
+					if page == nil || !formPath(r) || !page(w, r) {
+						writeError(w, http.StatusForbidden, "Anfrage von fremder Seite abgewiesen")
+					}
 					return
 				}
 			}
@@ -309,6 +320,19 @@ func (l *loginLimiter) blocked(ip string) bool {
 		return false
 	}
 	return e.fails >= maxLoginFails
+}
+
+// wait: how long ip still has to wait before the next login, 0 when it may try now.
+func (l *loginLimiter) wait(ip string) time.Duration {
+	if !l.blocked(ip) {
+		return 0
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if e := l.entries[limiterKey(ip)]; e != nil {
+		return time.Until(e.until)
+	}
+	return 0
 }
 
 func (l *loginLimiter) fail(ip string) {
