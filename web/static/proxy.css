@@ -78,7 +78,7 @@
 @media (min-width: 641px) { .pk-table.px-dense :is(th, td) { padding-inline: 10px; } .pk-table.px-dense :is(th, td):first-child { padding-left: 16px; } }
 
 /* missing block: a card of pk-table--stack with three row actions; the first cell keeps clear of them */
-@media (max-width: 640px) { .pk-table--stack:is(.px-hosts, .px-three) :is(td:first-child:not(.pk-table__switch), .pk-table__switch + td) { padding-right: 112px; } }
+@media (max-width: 640px) { .pk-table--stack:is(.px-hosts, .px-three) td:first-child:not(.pk-table__switch) { padding-right: 112px; } }
 
 /* missing block: tabs at the top of a dialog stay in sight while its body scrolls. The wrapper is
    needed: pk-tabs is a scroll container (overflow-x), and in the grid of pk-stack a tall dialog
