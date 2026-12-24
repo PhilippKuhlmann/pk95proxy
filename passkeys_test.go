@@ -513,7 +513,7 @@ func TestLoginAndAccountMarkup(t *testing.T) {
 		t.Error("Benutzermenü ohne Passkeys")
 	}
 	acc := get(h, "/account", token)
-	if acc.Code != 200 || !strings.Contains(acc.Body.String(), "<title>Passkeys · PK95 Proxy</title>") || strings.Contains(acc.Body.String(), "/js/pages/account.js") {
+	if acc.Code != 200 || !strings.Contains(acc.Body.String(), "<title>PK95 Proxy - Passkeys</title>") || strings.Contains(acc.Body.String(), "/js/pages/account.js") {
 		t.Errorf("GET /account: %d", acc.Code)
 	}
 	if w := get(h, "/account", ""); w.Code != http.StatusSeeOther {
