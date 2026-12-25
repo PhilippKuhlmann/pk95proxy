@@ -11,9 +11,6 @@
 .px-w40 { width: 40%; }
 .px-w75 { width: 75%; }
 
-/* missing block: the width of a page of settings or one card (site/seiten/einstellungen.html sets max-width: 780px inline) */
-.px-narrow { width: 100%; max-width: 780px; }
-
 /* missing block: a group of fields with a heading (fieldset and legend without the browser's frame);
    the design example sets border, margin and padding inline */
 .px-group { min-width: 0; margin: 0; padding: 0; border: 0; }

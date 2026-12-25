@@ -130,8 +130,8 @@
     <div role="tabpanel" id="waf-einstellungen" aria-labelledby="wt-einstellungen" class="pk-stack" hidden>
         <div class="pk-note pk-note--yellow" data-settings-old hidden><div><b>Keine zentralen Einstellungen</b>Zentrale Einstellungen gibt es ab PK95 Proxy 1.9.0. Die Web-Firewall stellst du pro Host unter Hosts ein.</div><a class="pk-btn pk-btn--plain pk-btn--small" href="/hosts">Zu den Hosts</a></div>
         <div class="pk-note pk-note--yellow" data-settings-error hidden><div><b>Einstellungen konnten nicht geladen werden</b><span></span></div></div>
-        <section class="pk-panel pk-panel--flush px-narrow" data-settings-loading>{{template "loading"}}</section>
-        <section class="pk-panel px-narrow" data-waf-settings hidden>
+        <section class="pk-panel pk-panel--flush" data-settings-loading>{{template "loading"}}</section>
+        <section class="pk-panel" data-waf-settings hidden>
             <div class="pk-panel__head"><h3 class="pk-panel__title" data-settings-title>Zentrale Einstellungen</h3></div>
             <form class="pk-stack" data-settings-form data-dirty-track>
                 <fieldset class="px-group pk-stack" data-central-only>
