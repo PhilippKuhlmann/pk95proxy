@@ -96,6 +96,7 @@
     function row(x) {
         const n = st(x);
         return html`<tr data-stream="${x.id}" class="${x.enabled ? '' : 'pk-table__off'}">
+            <td class="pk-table__switch" data-value="${x.enabled ? 1 : 0}"><button type="button" class="pk-switch" role="switch" data-pk-remote aria-checked="${String(!!x.enabled)}" aria-label="${x.name + ' aktiv'}" data-pk-tip="${x.enabled ? 'Ausschalten' : 'Einschalten'}" data-stream-toggle="${x.id}"></button></td>
             <td data-value="${x.name}" class="px-break px-hyph"><b>${x.name}</b>${x.notes ? html`<small>${x.notes}</small>` : ''}</td>
             <td data-label="Port" data-value="${String(x.listen_port).padStart(5, '0')}">${x.listen_port}<small>${PROTOS[x.protocol] || x.protocol}</small></td>
             <td data-label="Ziel"><span class="pk-mono px-nowrap">${target(x)}</span><small class="px-alt1280">${'Zugriff: '}${access(x)}</small></td>
@@ -103,7 +104,6 @@
             ${statusCell(x)}
             <td data-label="Verbindungen" class="pk-table__num px-wrap px-col800" data-value="${String(n.active || 0).padStart(9, '0')}"><span class="px-nowrap">${px.num(n.active || 0) + ' offen,'}</span> <span class="px-nowrap">${px.num(n.total || 0) + ' gesamt'}</span><small>${px.num(n.denied || 0)} abgewiesen</small><small class="px-alt1440">${traffic(n)}</small></td>
             <td data-label="Daten" class="pk-table__num px-wide" data-value="${String((n.bytes_in || 0) + (n.bytes_out || 0)).padStart(15, '0')}">↑ ${px.bytes(n.bytes_in || 0)}<small>↓ ${px.bytes(n.bytes_out || 0)}</small></td>
-            <td data-label="Aktiv" data-value="${x.enabled ? 1 : 0}"><button type="button" class="pk-switch" role="switch" data-pk-remote aria-checked="${String(!!x.enabled)}" aria-label="${x.name + ' aktiv'}" data-pk-tip="${x.enabled ? 'Ausschalten' : 'Einschalten'}" data-stream-toggle="${x.id}"></button></td>
             <td class="pk-table__act">
                 <button type="button" class="pk-iconbtn" aria-label="${x.name + ' bearbeiten'}" data-pk-tip="Bearbeiten" data-stream-edit="${x.id}">${icon('pencil')}</button>
                 <button type="button" class="pk-iconbtn pk-iconbtn--red" aria-label="${x.name + ' löschen'}" data-pk-tip="Löschen" data-stream-delete="${x.id}">${icon('trash')}</button>

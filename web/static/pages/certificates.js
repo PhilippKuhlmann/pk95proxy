@@ -106,7 +106,7 @@
         return html`<tr data-custom="${c.id}">
             <td data-value="${c.name}"><b>${c.name}</b></td>
             <td data-label="Domains">${(c.domains || []).map((d) => html`<span class="px-line pk-mono">${px.wbr(d)}</span>`)}</td>
-            <td data-label="Aussteller">${c.issuer}${c.trusted ? '' : html` <span class="pk-badge pk-badge--yellow" tabindex="0" data-pk-tip="${tip}">nicht öffentlich vertraut<span class="pk-sr">${': ' + tip}</span></span>`}</td>
+            <td data-label="Aussteller">${c.issuer}${c.trusted ? '' : html` <span class="pk-badge pk-badge--yellow" tabindex="0" data-pk-tip="${tip}">Nicht öffentlich vertraut<span class="pk-sr">${': ' + tip}</span></span>`}</td>
             <td data-label="Gültig bis" data-value="${sortDate(c.not_after)}">${validity(c.not_after, 30)}</td>
             <td class="pk-table__act"><button type="button" class="pk-iconbtn pk-iconbtn--red" aria-label="${c.name + ' löschen'}" data-pk-tip="Löschen" data-custom-delete="${c.id}">${icon('trash')}</button></td></tr>`;
     }

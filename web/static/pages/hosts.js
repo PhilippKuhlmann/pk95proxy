@@ -60,7 +60,6 @@
     const splitDomains = (text) => String(text || '').split(/[\n,]+/).map((v) => v.trim()).filter((v) => v !== '');
     const isInternal = (d) => INTERNAL_SUFFIXES.some((s) => d.toLowerCase().endsWith(s));
     const strs = (a) => (Array.isArray(a) ? a.map(String) : []);
-    const dayLabel = (day) => day.slice(8, 10) + '.' + day.slice(5, 7) + '.';
     const first = (h) => (h.domains || [])[0] || 'Host';
 
     // ------------------------------------------------------------------ state
@@ -161,47 +160,44 @@
         });
         const days = [...daily.days].sort();
         state.hosts.forEach((x) => {
-            const series = days.map((day) => {
-                const p = { pages: 0, visitors: 0, requests: 0, estimated: false };
-                (x.domains || []).forEach((d) => {
-                    const v = (byHost[d] || {})[day];
-                    if (!v) return;
-                    p.pages += v.pages || 0;
-                    p.visitors += v.visitors || 0;
-                    p.requests += v.requests || 0;
-                    p.estimated = p.estimated || !!v.estimated;
-                });
-                return { day, p };
-            });
-            out[x.id] = { series, today: series[series.length - 1].p.pages, total: series.reduce((n, s) => n + s.p.pages, 0),
-                max: Math.max(1, ...series.map((s) => s.p.pages)) };
+            const pages = days.map((day) => (x.domains || []).reduce((n, d) => n + (((byHost[d] || {})[day] || {}).pages || 0), 0));
+            out[x.id] = { today: pages[pages.length - 1], total: pages.reduce((n, p) => n + p, 0) };
         });
         return out;
     }
 
-    function badges(x) {
+    // facts: the one line below the domain, what is wrong first, the note last; [text, tone, words for the tip]
+    function facts(x) {
         const out = [];
-        if (x.kind !== 'proxy') out.push(px.tag(KINDS[x.kind] || x.kind));
-        if (x.maintenance) out.push(px.badge('yellow', x.maintenance_bypass ? 'Wartung, intern erreichbar' : 'Wartung'));
-        if (state.wafErrors[x.id]) out.push(html`<span class="pk-badge pk-badge--red" tabindex="0" data-pk-tip="${state.wafErrors[x.id]}">WAF-Fehler</span>`);
-        else if (x.kind === 'proxy' && x.waf_mode === 'block') out.push(px.badge('green', 'WAF blockiert'));
-        else if (x.kind === 'proxy' && x.waf_mode === 'detect') out.push(px.tag('WAF erkennt'));
-        if (x.kind === 'proxy' && x.waf_inherit === false) out.push(px.tag('Eigene WAF-Einstellungen'));
-        return out.length ? html`<span class="pk-actions px-badges">${out}</span>` : '';
+        const error = state.wafErrors[x.id];
+        const more = (x.domains || []).slice(1);
+        if (error) out.push(['WAF-Fehler', 'red', 'WAF-Fehler: ' + error]);
+        if (x.maintenance) out.push([x.maintenance_bypass ? 'Wartung, intern erreichbar' : 'Wartung', 'yellow']);
+        if (x.kind !== 'proxy') out.push([KINDS[x.kind] || x.kind]);
+        if (more.length) {
+            // the search may have found another domain than the first
+            const words = state.q.trim().toLowerCase().split(/\s+/).filter((w) => w !== '');
+            const has = (d) => words.some((w) => d.toLowerCase().includes(w));
+            const found = has(first(x)) ? '' : more.find(has);
+            out.push([found ? html`auch ${highlight(found)}` : px.plural(more.length, 'weitere Domain', 'weitere Domains'), '', 'auch ' + more.join(', ')]);
+        }
+        if (!error && x.kind === 'proxy' && x.waf_mode === 'block') out.push(['WAF blockiert']);
+        else if (!error && x.kind === 'proxy' && x.waf_mode === 'detect') out.push(['WAF erkennt']);
+        if (x.kind === 'proxy' && x.waf_inherit === false) out.push(['eigene Regeln']);
+        if (x.notes) out.push([x.notes]);
+        return out;
     }
 
     function domainCell(x) {
-        return html`<td data-value="${first(x)}">
-            ${(x.domains || []).map((d) => html`<span class="px-domain"><a href="${'/log?host=' + encodeURIComponent(d)}" data-pk-tip="Zugriffe ansehen">${highlight(d)}</a>${siteURL(d)
-                ? html`<a class="pk-iconbtn" href="${siteURL(d)}" target="_blank" rel="noopener noreferrer" data-pk-tip="${x.enabled ? siteURL(d) + ' in neuem Tab öffnen' : 'Host ist deaktiviert'}" aria-label="${siteURL(d) + ' in neuem Tab öffnen' + (x.enabled ? '' : ' (Host ist deaktiviert)')}">${icon('external')}</a>` : ''}</span>`)}
-            ${badges(x)}
-            ${x.notes ? html`<small>${x.notes}</small>` : ''}${viewsLine(x)}</td>`;
+        const list = facts(x);
+        return html`<td data-value="${first(x)}"><a class="pk-clamp pk-clamp--1" href="${'/log?host=' + encodeURIComponent(first(x))}" data-pk-tip="${first(x) + ': Zugriffe ansehen'}">${highlight(first(x))}</a>${list.length
+            ? html`<small class="pk-clamp pk-clamp--1" data-pk-tip="${list.map((f) => f[2] || f[0]).join(' · ')}">${list.map(([text, tone], n) => html`${n ? ' · ' : ''}<span class="${tone ? 'px-' + tone : ''}">${text}</span>`)}</small>` : ''}</td>`;
     }
 
-    // viewsLine: the page views in a line of the domain cell while the column "Aufrufe" gives way (641–1279 px)
-    function viewsLine(x) {
-        const v = state.daily[x.id];
-        return v ? html`<small class="px-alt1280">${'Aufrufe: ' + px.num(v.today) + ' heute, ' + px.num(v.total) + ' in 7 Tagen'}</small>` : '';
+    // domainLinks: the domains of the host in its dialog, the log of each and the site itself; a wildcard has no single address
+    function domainLinks(x) {
+        return (x.domains || []).map((d) => html`<li><span>${px.wbr(d)}</span><a href="${'/log?host=' + encodeURIComponent(d)}" aria-label="${'Zugriffe von ' + d + ' ansehen'}">Zugriffe</a>${siteURL(d)
+            ? html`<a href="${siteURL(d)}" target="_blank" rel="noopener noreferrer" data-pk-tip="${x.enabled ? siteURL(d) + ' in neuem Tab öffnen' : 'Host ist deaktiviert'}" aria-label="${siteURL(d) + ' in neuem Tab öffnen' + (x.enabled ? '' : ' (Host ist deaktiviert)')}">${icon('external')} Öffnen</a>` : ''}</li>`);
     }
 
     // targetText: the address of a proxy target; it may break after "://", never inside the address
@@ -213,61 +209,59 @@
 
     function targetCell(x) {
         let inner;
-        if (x.kind === 'redirect') inner = html`<span class="pk-mono px-url">${px.wbr(x.redirect_url)}</span><small>${'Status ' + x.redirect_code + (x.redirect_keep_path ? ', Pfad bleibt erhalten' : '')}</small>`;
+        if (x.kind === 'redirect') inner = html`<span class="pk-clamp pk-clamp--1 pk-mono" data-pk-tip="${x.redirect_url}">${x.redirect_url}</span><small>${'Status ' + x.redirect_code + (x.redirect_keep_path ? ', Pfad bleibt erhalten' : '')}</small>`;
         else if (x.kind === 'dead') inner = html`<span class="pk-muted">Antwortet mit 404</span>`;
         else if (x.kind === 'status') inner = px.plural((x.status_hosts || []).length, 'Dienst', 'Dienste') + ' öffentlich sichtbar';
         else {
             const c = state.checks[x.id];
             const known = x.enabled && c && c.upstream_known;
             inner = known
-                ? html`<span class="pk-state pk-state--${c.upstream_up ? 'green' : 'red'} pk-mono" tabindex="0" data-pk-tip="${c.upstream_up ? 'Ziel erreichbar' : 'Ziel nicht erreichbar'}">${targetText(x)}</span>${c.upstream_up ? html`<span class="pk-sr">, erreichbar</span>` : html`<small class="pk-error">${c.upstream_error || 'Ziel nicht erreichbar'}</small>`}`
+                ? html`<span class="pk-state pk-state--${c.upstream_up ? 'green' : 'red'} pk-mono" tabindex="0" data-pk-tip="${c.upstream_up ? 'Ziel erreichbar' : 'Ziel nicht erreichbar'}">${targetText(x)}</span>${c.upstream_up ? html`<span class="pk-sr">, erreichbar</span>` : html`<small class="pk-clamp pk-clamp--1 px-red" data-pk-tip="${c.upstream_error || 'Ziel nicht erreichbar'}">${c.upstream_error || 'Ziel nicht erreichbar'}</small>`}`
                 : html`<span class="pk-mono">${targetText(x)}</span>`;
         }
-        // the certificate below the target while its column gives way (641–1279 px)
-        return html`<td data-label="Ziel" data-value="${x.kind === 'proxy' ? target(x) : x.redirect_url || x.kind}">${inner}<div class="px-alt1280 px-certline">${certInner(x)}</div></td>`;
+        return html`<td data-label="Ziel" data-value="${x.kind === 'proxy' ? target(x) : x.redirect_url || x.kind}">${inner}</td>`;
     }
 
     function certCell(x) {
         const c = state.checks[x.id];
-        const sort = !x.enabled ? 'z' : !c ? 'y' : String((c.domains || [])[0]?.not_after || 0).padStart(12, '0');
-        return html`<td data-label="Zertifikat" class="px-col1280" data-value="${sort}">${certInner(x)}</td>`;
+        const sort = !x.enabled ? 'z' : !c ? 'y' : String(Math.min(...(c.domains || []).map((d) => d.not_after || 0), 9e11)).padStart(12, '0');
+        return html`<td data-label="Zertifikat" class="pk-nowrap" data-value="${sort}">${certInner(x, c)}</td>`;
     }
 
-    function certInner(x) {
-        const c = state.checks[x.id];
-        let inner;
-        if (!x.enabled) inner = px.state('', 'Deaktiviert');
-        else if (!c) inner = px.state('blue', 'Wird geprüft');
-        else {
-            const many = (c.domains || []).length > 1;
-            inner = (c.domains || []).map((d) => {
-                const name = many ? d.domain + ': ' : '';
-                if (d.status === 'ok') {
-                    const soon = daysLeft(d.not_after) < 14;
-                    return html`<span class="px-line" tabindex="0" data-pk-tip="${'Ausgestellt von ' + (d.issuer || '')}">${px.state(soon ? 'yellow' : 'green', name + (soon ? 'läuft ab am ' : 'gültig bis ') + px.date(d.not_after * 1000))}<span class="pk-sr">${', ausgestellt von ' + (d.issuer || '')}</span></span>`;
-                }
-                if (d.status === 'http') return html`<span class="px-line" tabindex="0" data-pk-tip="Für interne Domains gibt es kein Zertifikat. Erreichbar über http://, außer unter Zertifikate liegt ein eigenes.">${px.state('', name + 'Nur HTTP (interne Domain)')}</span>`;
-                return html`<span class="px-line" tabindex="0" data-pk-tip="${PENDING}">${px.state('yellow', name + 'Zertifikat ausstehend')}<span class="pk-sr">${'. ' + PENDING}</span></span>`;
-            });
-        }
-        return inner;
+    // certInner shows the certificate that needs attention first: a missing one, then the one that ends soonest. The tip has all.
+    function certInner(x, c) {
+        if (!x.enabled) return px.state('', 'Deaktiviert');
+        if (!c) return px.state('blue', 'Wird geprüft');
+        const list = c.domains || [];
+        if (!list.length) return '';
+        const missing = list.filter((d) => d.status !== 'ok' && d.status !== 'http');
+        const valid = list.filter((d) => d.status === 'ok');
+        const tip = list.map((d) => d.domain + ': ' + (d.status === 'ok' ? 'gültig bis ' + px.date(d.not_after * 1000) + (d.issuer ? ', ausgestellt von ' + d.issuer : '')
+            : d.status === 'http' ? 'nur HTTP. Für interne Domains gibt es kein Zertifikat, außer unter Zertifikate liegt ein eigenes' : 'Zertifikat ausstehend')).join('. ') + (missing.length ? '. ' + PENDING : '');
+        const cell = (tone, word, below) => html`<span tabindex="0" data-pk-tip="${tip}">${px.state(tone, word)}${below ? html`<small>${below}</small>` : ''}<span class="pk-sr">${tip}</span></span>`;
+        if (missing.length) return cell('yellow', 'ausstehend', list.length > 1 ? missing.length + ' von ' + list.length + ' Domains' : '');
+        if (!valid.length) return cell('', 'nur HTTP', 'interne Domain');
+        const until = Math.min(...valid.map((d) => d.not_after));
+        const left = daysLeft(until);
+        const day = px.date(until * 1000);
+        if (left < 0) return cell('red', 'abgelaufen', 'am ' + day);
+        if (left < 14) return cell('yellow', left === 0 ? 'endet heute' : 'noch ' + px.plural(left, 'Tag', 'Tage'), 'bis ' + day);
+        return cell('green', 'gültig', 'bis ' + day);
     }
 
     function viewsCell(x) {
         const v = state.daily[x.id];
-        if (!v) return html`<td data-label="Aufrufe" class="pk-table__num px-col1280" data-value="0"><span class="pk-muted">–</span></td>`;
-        const spoken = 'Seitenaufrufe pro Tag: ' + v.series.map((s) => dayLabel(s.day) + ' ' + px.num(s.p.pages)).join(', ');
-        return html`<td data-label="Aufrufe" class="pk-table__num px-col1280" data-value="${String(v.total).padStart(12, '0')}">
-            <b>${px.num(v.today)}</b> heute<small>${px.num(v.total)} in 7 Tagen</small>
-            <span class="px-spark" role="img" aria-label="${spoken}">${v.series.map((s) => html`<span data-height="${s.p.pages > 0 ? Math.max(12, Math.round(100 * s.p.pages / v.max)) : 8}" class="${s.p.pages > 0 ? '' : 'px-spark__none'}${s.p.estimated ? ' px-spark__guess' : ''}" data-pk-tip="${dayLabel(s.day) + ': ' + px.num(s.p.pages) + ' Seitenaufrufe, ' + px.num(s.p.visitors) + ' Besucher, ' + px.num(s.p.requests) + ' Zugriffe' + (s.p.estimated ? '\nGeschätzt, vor Einführung der Seitenzählung' : '')}"></span>`)}</span></td>`;
+        if (!v) return html`<td data-label="Aufrufe" class="pk-table__num px-col1200" data-value="0"><span class="pk-muted">–</span></td>`;
+        return html`<td data-label="Aufrufe" class="pk-table__num px-col1200" data-value="${String(v.total).padStart(12, '0')}">
+            <b>${px.num(v.today)}</b> heute<small>${px.num(v.total)} in 7 Tagen</small></td>`;
     }
 
     function row(x) {
         const name = first(x);
         return html`<tr data-host="${x.id}" class="${x.enabled ? '' : 'pk-table__off'}">
+            <td class="pk-table__switch" data-value="${x.enabled ? 1 : 0}"><button type="button" class="pk-switch" role="switch" data-pk-remote aria-checked="${String(!!x.enabled)}" aria-label="${name + ' aktiv'}" data-pk-tip="${x.enabled ? 'Ausschalten' : 'Einschalten'}" data-host-toggle="${x.id}"></button></td>
             ${domainCell(x)}${targetCell(x)}${certCell(x)}${viewsCell(x)}
-            <td data-label="Zugriff" class="px-wide">${protection(x) || html`<span class="pk-muted">Öffentlich</span>`}</td>
-            <td data-label="Aktiv" data-value="${x.enabled ? 1 : 0}"><button type="button" class="pk-switch" role="switch" data-pk-remote aria-checked="${String(!!x.enabled)}" aria-label="${name + ' aktiv'}" data-pk-tip="${x.enabled ? 'Ausschalten' : 'Einschalten'}" data-host-toggle="${x.id}"></button></td>
+            <td data-label="Zugriff" class="px-wide">${protection(x) ? html`<span class="pk-clamp" data-pk-tip="${protection(x)}">${protection(x)}</span>` : html`<span class="pk-muted">Öffentlich</span>`}</td>
             <td class="pk-table__act">
                 ${x.kind === 'proxy' ? html`<button type="button" class="pk-iconbtn" aria-pressed="${String(!!x.maintenance)}" aria-label="${name + ': ' + (x.maintenance ? 'Wartung beenden' : 'Wartung starten')}" data-pk-tip="${x.maintenance ? 'Wartung beenden' : 'Wartung starten'}" data-host-maintenance="${x.id}">${icon('warn')}</button>` : ''}
                 <button type="button" class="pk-iconbtn" aria-label="${name + ' bearbeiten'}" data-pk-tip="Bearbeiten" data-host-edit="${x.id}">${icon('pencil')}</button>
@@ -289,7 +283,6 @@
         $('[data-hosts-foot]').hidden = shown.length === 0;
         $('[data-hosts-count]').textContent = shown.length === state.hosts.length ? px.plural(shown.length, 'Host', 'Hosts') : px.num(shown.length) + ' von ' + px.num(state.hosts.length);
         px.rows(table, shown.map(row));
-        $$('.px-spark > span[data-height]', table).forEach((s) => s.style.setProperty('--px-h', s.dataset.height + '%'));
         const empty = $('[data-hosts-empty]');
         empty.hidden = shown.length > 0;
         if (shown.length > 0) return;
@@ -476,6 +469,9 @@
         form.reset();
         set('kind', h.kind);
         set('domains', (h.domains || []).join('\n'));
+        const links = $('[data-domain-links]', form);
+        links.hidden = !h.id;
+        px.fill(links, h.id ? domainLinks(h) : '');
         set('scheme', h.scheme || 'http');
         set('upstream_host', h.upstream_host || '');
         set('upstream_port', h.upstream_port ? String(h.upstream_port) : '');

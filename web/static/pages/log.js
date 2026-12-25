@@ -281,8 +281,11 @@
         if (document.activeElement !== dayInput) { dayInput.value = f.day; dayInput.dispatchEvent(new Event('pk-sync')); }
         const active = f.range !== '' ? f.range : f.day === '' && f.from === '' ? 'all' : null;
         $$('button', rangeGroup).forEach((b) => b.setAttribute('aria-pressed', String(b.value === active)));
-        const n = FILTERS.filter((k) => f[k] !== '' && f[k] !== false).length + state.hidden.length;
-        $('[data-filters-toggle] span').textContent = 'Filter' + (n ? ' (' + n + ')' : '');
+        // the number of set filters behind the button
+        const n = FILTERS.filter((k) => !['host', 'status', 'range', 'from'].includes(k) && f[k] !== '' && f[k] !== false).length + state.hidden.length;
+        const set = $('[data-filters-set]');
+        set.hidden = n === 0;
+        set.textContent = String(n);
         options();
     }
 
@@ -343,12 +346,11 @@
         changed();
     });
 
-    // the filters open with a button below 768 px, above they are always there
+    // time span, host and status are always there, a button opens the rest
     const filters = $('[data-filters]');
     $('[data-filters-toggle]').addEventListener('click', (e) => {
-        const open = !filters.hasAttribute('data-open');
-        filters.toggleAttribute('data-open', open);
-        e.currentTarget.setAttribute('aria-expanded', String(open));
+        filters.hidden = !filters.hidden;
+        e.currentTarget.setAttribute('aria-expanded', String(!filters.hidden));
     });
 
     // ------------------------------------------------------------------ chips
@@ -379,18 +381,14 @@
         return out;
     }
 
+    // the time span has no chip, its button shows it
     function chips() {
-        const list = chipList();
+        const list = chipList().filter((c) => c.key !== 'range');
         const box = $('[data-filter-chips]');
-        box.hidden = list.length === 0;
+        box.hidden = list.length + state.hidden.length === 0;
         px.fill(box, html`${list.map((c) => html`<button type="button" class="pk-tag px-fchip" data-filter-chip="${c.key}" aria-label="${'Filter ' + c.text + ' entfernen'}" data-pk-tip="Filter entfernen"><span>${c.text}</span>${icon('x')}</button>`)}
-            ${list.length > 1 ? html`<button type="button" class="pk-link pk-small" data-clear-filters>Alle entfernen</button>` : ''}`);
-        const n = state.hidden.length;
-        const hiddenBox = $('[data-client-chips]');
-        hiddenBox.hidden = n === 0;
-        px.fill(hiddenBox, html`<span class="pk-small pk-muted">${n === 1 ? '1 Client ausgeblendet:' : n + ' Clients ausgeblendet:'}</span>
-            ${state.hidden.map((c) => html`<button type="button" class="pk-tag px-fchip" data-show-client="${c}" aria-label="${'Client ' + c + ' wieder zeigen'}" data-pk-tip="Wieder zeigen"><span>${c}</span>${icon('x')}</button>`)}
-            <button type="button" class="pk-link pk-small" data-show-all>Alle zeigen</button>`);
+            ${state.hidden.map((c) => html`<button type="button" class="pk-tag px-fchip" data-show-client="${c}" aria-label="${'Client ' + c + ' wieder zeigen'}" data-pk-tip="Wieder zeigen"><span>${'Ohne ' + c}</span>${icon('x')}</button>`)}
+            ${list.length + state.hidden.length > 1 ? html`<button type="button" class="pk-link pk-small" data-clear-filters>Alle entfernen</button>` : ''}`);
     }
 
     // ------------------------------------------------------------------ clients
@@ -546,7 +544,9 @@
         } else if ((el = hit('[data-clear-filters]'))) {
             FILTERS.forEach((k) => { f[k] = k === 'hide_bots' ? false : ''; });
             state.pathExact = false;
-            changed();
+            // the hidden clients stand in the same row
+            if (state.hidden.length) setHidden([]);
+            else changed();
         } else if ((el = hit('[data-show-client]'))) {
             setHidden(state.hidden.filter((x) => x !== el.dataset.showClient));
         } else if ((el = hit('[data-show-all]'))) {

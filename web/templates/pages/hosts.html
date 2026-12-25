@@ -25,15 +25,15 @@
     </div>
     {{template "loading"}}
     <div class="pk-tablewrap" data-hosts-table hidden>
-        <table class="pk-table pk-table--stack px-dense px-hosts" id="hosts">
+        <table class="pk-table pk-table--stack pk-table--even px-dense px-hosts" id="hosts">
             <thead>
                 <tr>
+                    <th class="pk-table__switch">Aktiv</th>
                     <th aria-sort="ascending"><button type="button">Domains</button></th>
                     <th><button type="button">Ziel</button></th>
-                    <th class="px-col1280"><button type="button">Zertifikat</button></th>
-                    <th class="pk-table__num px-col1280"><button type="button" data-pk-tip="Seitenaufrufe ohne Bots">Aufrufe</button></th>
+                    <th><button type="button">Zertifikat</button></th>
+                    <th class="pk-table__num px-col1200"><button type="button" data-pk-tip="Seitenaufrufe ohne Bots">Aufrufe</button></th>
                     <th class="px-wide"><button type="button">Zugriff</button></th>
-                    <th>Aktiv</th>
                     <th><span class="pk-sr">Aktionen</span></th>
                 </tr>
             </thead>
@@ -77,6 +77,7 @@
                         <textarea class="pk-input pk-mono" id="h-domains" name="domains" rows="2" spellcheck="false" placeholder="app.example.com" required data-pk-error="Bitte mindestens eine Domain angeben."></textarea>
                         <span class="pk-help">Eine pro Zeile. Der Name muss per DNS auf diesen Server zeigen.</span>
                     </div>
+                    <ul class="px-domains pk-form__wide" data-domain-links hidden></ul>
                     <div class="pk-note pk-note--yellow pk-form__wide" data-internal-note hidden><div></div></div>
                 </div>
 
