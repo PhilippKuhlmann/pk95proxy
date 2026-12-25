@@ -37,9 +37,10 @@
 /* missing block "column priority": less important columns give their room between the stacked cards
    (up to 640 px) and a wide enough panel, so that no table scrolls sideways and switches and row actions
    stay in sight. From 1024 px the sidebar takes 256 px: the panel is no wider there than at 800 px.
-   px-wide shows from 1440 px, px-col1280 from 1280 px, px-col800 from 800 px; the phone cards show all. */
+   px-wide shows from 1440 px, px-col1280 from 1280 px, px-col1200 from 1200 px, px-col800 from 800 px; the phone cards show all. */
 @media (max-width: 1439px) and (min-width: 641px) { .pk-table .px-wide { display: none; } }
 @media (max-width: 1279px) and (min-width: 641px) { .pk-table .px-col1280 { display: none; } }
+@media (max-width: 1199px) and (min-width: 641px) { .pk-table .px-col1200 { display: none; } }
 @media (max-width: 799px) and (min-width: 641px) { .pk-table .px-col800 { display: none; } }
 /* the stand-in of a hidden column: what it shows, as a line in a cell beside it, only while it is hidden */
 .pk-table :is(.px-alt1440, .px-alt1280, .px-alt800) { display: none; }
@@ -66,12 +67,18 @@
 
 /* missing block: one line per entry inside a table cell (several certificates, several domains); a long
    domain breaks rather than widen the table */
-.px-line, .px-domain { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-wrap: break-word; }
-.px-domain > a:first-child { min-width: 0; font-weight: 500; }
-.px-domain > .pk-iconbtn { flex: none; width: 28px; height: 28px; }
-/* the certificate of a host below its target while the column "Zertifikat" gives way */
-.px-certline { margin-top: var(--pk-space-1); }
-.px-badges { margin-top: var(--pk-space-1); gap: var(--pk-space-1); }
+.px-line { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-wrap: break-word; }
+/* the domains of a host in its dialog, each with its log and the site */
+.px-domains { margin: 0; padding: 0; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); list-style: none; }
+.px-domains[hidden] { display: none; }
+.px-domains > li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 8px 12px; }
+.px-domains > li + li { border-top: 1px solid var(--pk-line-soft); }
+.px-domains > li > span { flex: 1; min-width: 0; overflow-wrap: break-word; }
+.px-domains > li > a { display: inline-flex; align-items: center; gap: 6px; }
+.px-domains .pk-icon { width: 16px; height: 16px; }
+/* a part of a line that needs attention */
+.pk .px-red { color: var(--pk-red-text); }
+.pk .px-yellow { color: var(--pk-yellow-text); }
 
 /* missing block: a dense table with many columns: less padding in the cells, so that all columns and
    the row actions fit at 1280 px without scrolling sideways */
