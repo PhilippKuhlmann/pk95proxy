@@ -149,15 +149,17 @@
 .px-scrollbox { max-height: 320px; margin-top: 8px; overflow-y: auto; }
 
 /* ---------------------------------------------------------------- page: log */
-/* missing block: a panel of many filters; below 768 px a button opens it (Core: "Filter (n)") */
-.px-filtergrid { --pk-min: 220px; gap: var(--pk-space-3) var(--pk-space-4); }
-@media (min-width: 640px) { .px-span2 { grid-column: span 2; } }
-.px-filtertoggle { display: none; }
-@media (max-width: 767px) {
-  .px-filtertoggle { display: inline-flex; }
-  .px-filters:not([data-open]) { display: none; }
-}
-.px-day { width: 11rem; }
+/* missing block: many filters on top of a table; the first ones are always there, a button opens the rest */
+.px-logbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; }
+.px-logbar > .pk-segments { max-width: 100%; }
+.px-logbar__field { flex: 1 1 150px; min-width: 0; }
+@media (min-width: 641px) { .px-logbar__field { max-width: 220px; } }
+.px-filtertoggle { margin-left: auto; }
+.px-filtertoggle > .pk-icon { transition: transform .15s; }
+.px-filtertoggle[aria-expanded="true"] > .pk-icon { transform: rotate(180deg); }
+.px-filtergrid { --pk-min: 220px; gap: var(--pk-space-3) var(--pk-space-4); padding: 14px 16px; border-top: 1px solid var(--pk-line); background: var(--pk-panel-2); }
+.px-filtergrid[hidden], .px-fchips[hidden], .px-filtertoggle [hidden] { display: none; }
+[data-log] { border-top: 1px solid var(--pk-line); }
 /* a label with a small check box at its right end (Pfad … exakt) */
 .px-labelrow { display: flex; align-items: center; justify-content: space-between; gap: var(--pk-space-2); }
 .px-checkcell { justify-content: flex-end; padding-bottom: 10px; }
@@ -173,7 +175,7 @@
 .pk-menu__box p.px-columns__note { margin: 0; padding: 4px 16px 6px; border: 0; }
 
 /* missing block: removable filter chips (a grey tag with an x) and the link "Alle entfernen" */
-.px-fchips { gap: var(--pk-space-2); }
+.px-fchips { gap: var(--pk-space-2); padding: 10px 16px; border-top: 1px solid var(--pk-line); }
 .px-fchip { max-width: min(20rem, 100%); border: 0; font: inherit; font-size: var(--pk-text-small); cursor: pointer; }
 .px-fchip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .px-fchip:hover { background: var(--pk-red-soft); color: var(--pk-red-ink); }

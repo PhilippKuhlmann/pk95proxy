@@ -5,7 +5,6 @@
 <div class="pk-pagehead">
     <div><h1>Zugriffe</h1><p data-log-sub>Jede Anfrage über den Proxy, die neueste oben</p></div>
     <div class="pk-actions px-anchor">
-        <button type="button" class="pk-btn pk-btn--plain px-filtertoggle" aria-expanded="false" aria-controls="log-filters" data-filters-toggle>{{icon "search"}}<span>Filter</span></button>
         <details class="pk-menu px-columns" data-columns>
             <summary class="pk-btn pk-btn--plain" data-columns-button>{{icon "list"}} Spalten</summary>
             <div class="pk-menu__box" role="group" aria-label="Spalten der Tabelle">
@@ -19,29 +18,22 @@
     </div>
 </div>
 
-<section class="pk-panel px-filters" id="log-filters" aria-label="Filter" data-filters>
-    <div class="pk-grid px-filtergrid">
-        <div class="pk-field px-span2">
-            <span class="pk-label" id="log-range-label">Zeitraum</span>
-            <div class="pk-actions">
-                <div class="pk-segments" role="group" aria-labelledby="log-range-label" data-log-range>
-                    <button type="button" value="all" aria-pressed="true">Alle</button>
-                    <button type="button" value="1h" aria-pressed="false">1 Std.</button>
-                    <button type="button" value="24h" aria-pressed="false">24 Std.</button>
-                    <button type="button" value="7d" aria-pressed="false">7 Tage</button>
-                    <button type="button" value="30d" aria-pressed="false">30 Tage</button>
-                </div>
-                <div class="px-day"><label class="pk-sr" for="log-day">Tag</label><input class="pk-input" type="date" id="log-day" data-day-input></div>
-            </div>
+{{template "load-error"}}
+<section class="pk-panel pk-panel--flush">
+    <div class="px-logbar">
+        <div class="pk-segments" role="group" aria-label="Zeitraum" data-log-range>
+            <button type="button" value="all" aria-pressed="true">Alle</button>
+            <button type="button" value="1h" aria-pressed="false">1 Std.</button>
+            <button type="button" value="24h" aria-pressed="false">24 Std.</button>
+            <button type="button" value="7d" aria-pressed="false">7 Tage</button>
+            <button type="button" value="30d" aria-pressed="false">30 Tage</button>
         </div>
-        <div class="pk-field">
-            <label class="pk-label" for="log-host">Host</label>
-            <select class="pk-input" id="log-host" data-pk-search="ja" data-placeholder="Alle Hosts" data-filter="host"><option value="">Alle Hosts</option></select>
-        </div>
-        <div class="pk-field">
-            <label class="pk-label" for="log-status">Status</label>
-            <select class="pk-input" id="log-status" data-placeholder="Alle Status" data-filter="status"><option value="">Alle Status</option></select>
-        </div>
+        <div class="px-logbar__field"><select class="pk-input" id="log-host" aria-label="Host" data-pk-search="ja" data-placeholder="Alle Hosts" data-filter="host"><option value="">Alle Hosts</option></select></div>
+        <div class="px-logbar__field"><select class="pk-input" id="log-status" aria-label="Status" data-placeholder="Alle Status" data-filter="status"><option value="">Alle Status</option></select></div>
+        <button type="button" class="pk-btn pk-btn--plain px-filtertoggle" aria-expanded="false" aria-controls="log-filters" data-filters-toggle>Filter <span class="pk-badge pk-badge--blue" data-filters-set hidden></span>{{icon "chevron-down"}}</button>
+    </div>
+    <div class="pk-grid px-filtergrid" id="log-filters" role="group" aria-label="Weitere Filter" data-filters hidden>
+        <div class="pk-field"><label class="pk-label" for="log-day">Tag</label><input class="pk-input" type="date" id="log-day" data-day-input></div>
         <div class="pk-field">
             <label class="pk-label" for="log-proto">HTTP-Version</label>
             <select class="pk-input" id="log-proto" data-pk-search="nein" data-placeholder="Alle Versionen" data-filter="proto"><option value="">Alle Versionen</option></select>
@@ -81,14 +73,9 @@
             <label class="pk-check"><input type="checkbox" data-filter="hide_bots"><span>Bots ausblenden</span></label>
         </div>
     </div>
-</section>
-
-{{/* the filters set, each removable; the hidden clients, each shown again with a click */}}
-<div class="pk-actions px-fchips" data-filter-chips hidden></div>
-<div class="pk-actions px-fchips" data-client-chips hidden></div>
-{{template "load-error"}}
-
-<section class="pk-panel pk-panel--flush px-loadarea" data-log>
+    {{/* the filters set and the hidden clients, each removable */}}
+    <div class="pk-actions px-fchips" data-filter-chips hidden></div>
+    <div class="px-loadarea" data-log>
     {{template "loading"}}
     <div class="pk-tablewrap" data-log-wrap hidden>
         <table class="pk-table pk-table--stack px-dense px-log" data-log-table>
@@ -100,6 +87,7 @@
     <div class="pk-panel__foot" data-log-foot hidden>
         <span role="status" data-log-count></span>
         <button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-older>Ältere laden</button>
+    </div>
     </div>
 </section>
 {{end}}
