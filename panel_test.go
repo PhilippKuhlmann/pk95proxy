@@ -1364,6 +1364,49 @@ func TestQueryOSVMergesAliases(t *testing.T) {
 	}
 }
 
+// GHSA-fjhj-hvgg-j937: Der fehlerhafte Code steckte nur bis 1.2.0 in otlptrace. Die Datenbank kennt
+// dort keine reparierte Version, OSV meldet darum auch 1.48.0.
+func TestQueryOSVLastKnownAffected(t *testing.T) {
+	const mod = "go.opentelemetry.io/otel/exporters/otlp/otlptrace"
+	entry := func(name, last string) string {
+		return fmt.Sprintf(`{"package":{"name":%q},"database_specific":{"last_known_affected_version_range":%q}}`, name, last)
+	}
+	for _, c := range []struct {
+		name, version, affected string
+		want                    int
+	}{
+		{"neuer als der letzte betroffene Stand", "v1.48.0", entry(mod+"/otlptracehttp", "") + "," + entry(mod, "< 1.3.0"), 0},
+		{"genau die Grenze", "v1.3.0", entry(mod, "< 1.3.0"), 0},
+		{"betroffen", "v1.2.0", entry(mod, "< 1.3.0"), 1},
+		{"Grenze gehört dazu", "v1.3.0", entry(mod, "<= 1.3.0"), 1},
+		{"ohne Angabe", "v1.48.0", entry(mod, ""), 1},
+		{"Angabe nur für ein anderes Modul", "v1.48.0", entry(mod+"/otlptracehttp", "< 1.3.0"), 1},
+		{"zweiter Eintrag ohne Angabe", "v1.48.0", entry(mod, "< 1.3.0") + "," + entry(mod, ""), 1},
+		{"unlesbare Angabe", "v1.48.0", entry(mod, ">= 1.0.0, < 1.3.0"), 1},
+		{"Vorabversion", "v1.48.0-rc.1", entry(mod, "< 1.3.0"), 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := testApp(t)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/querybatch" {
+					fmt.Fprint(w, `{"results":[{},{"vulns":[{"id":"GHSA-fjhj-hvgg-j937"}]}]}`)
+					return
+				}
+				fmt.Fprintf(w, `{"aliases":["CVE-2026-162186"],"affected":[%s]}`, c.affected)
+			}))
+			defer srv.Close()
+			a.osvAPI = srv.URL
+			vulns, err := a.queryOSVFor(context.Background(), componentCaddy, "go1.26.12", []ModuleVersion{{mod, c.version}}, map[string]bool{mod: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(vulns) != c.want {
+				t.Errorf("%d Funde, erwartet %d: %+v", len(vulns), c.want, vulns)
+			}
+		})
+	}
+}
+
 func TestVulnNotifyKey(t *testing.T) {
 	for _, c := range []struct {
 		v    Vuln
