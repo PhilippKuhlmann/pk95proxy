@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,6 +84,58 @@ func (a *App) caddyModules() (string, []ModuleVersion, error) {
 type vulnDetail struct {
 	imports []string
 	aliases []string
+	// known: je Modul die Bereiche, bis zu denen es betroffen ist ("< 1.3.0"). Die GitHub-Datenbank
+	// nennt sie, wenn es für ein Modul keine reparierte Version gibt, etwa weil der fehlerhafte Code
+	// in ein anderes Modul gezogen ist. OSV wertet sie nicht aus und meldet jede neuere Version.
+	// Leer steht für einen Eintrag ohne diese Angabe.
+	known map[string][]string
+}
+
+// outdated: Die Version liegt hinter allen Bereichen, die für das Modul bekannt sind. Fehlt eine
+// Angabe oder ist sie nicht eindeutig lesbar, zählt die Schwachstelle.
+func (d vulnDetail) outdated(m ModuleVersion) bool {
+	ranges := d.known[m.Path]
+	for _, r := range ranges {
+		if !beyondRange(m.Version, r) {
+			return false
+		}
+	}
+	return len(ranges) > 0
+}
+
+// beyondRange prüft, ob version über einer Obergrenze wie "< 1.3.0" oder "<= 1.2.9" liegt. Nur
+// einfache Versionen aus drei Zahlen; alles andere gilt als nicht darüber.
+func beyondRange(version, limit string) bool {
+	bound, inclusive := strings.CutPrefix(strings.TrimSpace(limit), "<=")
+	if !inclusive {
+		var ok bool
+		if bound, ok = strings.CutPrefix(bound, "<"); !ok {
+			return false
+		}
+	}
+	v, okV := plainVersion(version)
+	b, okB := plainVersion(bound)
+	if !okV || !okB {
+		return false
+	}
+	c := slices.Compare(v, b)
+	return c > 0 || c == 0 && !inclusive
+}
+
+func plainVersion(s string) ([]int, bool) {
+	parts := strings.Split(strings.TrimPrefix(strings.TrimSpace(s), "v"), ".")
+	if len(parts) != 3 {
+		return nil, false
+	}
+	out := make([]int, len(parts))
+	for i, p := range parts {
+		n, err := strconv.ParseUint(p, 10, 31)
+		if err != nil {
+			return nil, false
+		}
+		out[i] = int(n)
+	}
+	return out, true
 }
 
 // vulnDetails fragt die Einzelheiten einer Schwachstelle ab. Fehlt die Antwort, bleibt beides leer:
@@ -104,6 +157,12 @@ func (a *App) vulnDetails(ctx context.Context, id string) vulnDetail {
 	var doc struct {
 		Aliases  []string `json:"aliases"`
 		Affected []struct {
+			Package struct {
+				Name string `json:"name"`
+			} `json:"package"`
+			DatabaseSpecific struct {
+				LastKnown string `json:"last_known_affected_version_range"`
+			} `json:"database_specific"`
 			EcosystemSpecific struct {
 				Imports []struct {
 					Path string `json:"path"`
@@ -115,12 +174,14 @@ func (a *App) vulnDetails(ctx context.Context, id string) vulnDetail {
 		return vulnDetail{}
 	}
 	paths := []string{}
+	known := map[string][]string{}
 	for _, af := range doc.Affected {
+		known[af.Package.Name] = append(known[af.Package.Name], af.DatabaseSpecific.LastKnown)
 		for _, i := range af.EcosystemSpecific.Imports {
 			paths = append(paths, i.Path)
 		}
 	}
-	return vulnDetail{imports: paths, aliases: doc.Aliases}
+	return vulnDetail{imports: paths, aliases: doc.Aliases, known: known}
 }
 
 // vulnGroup ist eine Schwachstelle mit allen IDs, unter denen OSV sie für ein Modul führt.
@@ -327,6 +388,9 @@ func (a *App) queryOSVFor(ctx context.Context, component, goVersion string, mods
 		for _, v := range r.Vulns {
 			if _, ok := details[v.ID]; !ok {
 				details[v.ID] = a.vulnDetails(ctx, v.ID)
+			}
+			if details[v.ID].outdated(all[i]) {
+				continue
 			}
 			ids = append(ids, v.ID)
 		}
