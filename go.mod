@@ -5,8 +5,8 @@ go 1.26.12
 require (
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/oschwald/maxminddb-golang v1.13.1
-	golang.org/x/crypto v0.59.0
-	modernc.org/sqlite v1.61.1
+	golang.org/x/crypto v0.62.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
@@ -23,7 +23,7 @@ require (
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/tinylib/msgp v1.6.4 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/tools v0.52.1-0.20261106145633-d407941a339a // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
